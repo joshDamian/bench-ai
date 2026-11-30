@@ -96,7 +96,9 @@ encryption against the `web-push` package's own decrypter.
   `service.go`, `runtime.go`, `claude.go` (the CLI protocol), `tools.go` and `ask.go` (the
   MCP tools; their schemas are in `mcp_manifests.json`, captured from the Node server's zod
   definitions), `loop.go` (loop and resume), `notes.go`, `check.go`, `routing.go` (routing
-  and limits), `terminal.go`, `metrics.go` (metrics and update), `push.go`, `server.go`.
+  and limits), `terminal.go`, `metrics.go` (metrics and update), `push.go`, `social_tools.go`
+  (social_read: a pasted X, Hacker News, Reddit or YouTube link, read through FxTwitter,
+  Hacker News's API, the Arctic Shift archive or YouTube's page and a caption front end), `server.go`.
 - `obj.go`: an ordered JSON object, so answers keep JavaScript's key order.
 
 ## Taking turns on the same data

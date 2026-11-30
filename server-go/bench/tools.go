@@ -26,7 +26,7 @@ var manifestsJSON []byte
 
 var manifests = func() *Obj { return ParseJSON(string(manifestsJSON)).(*Obj) }()
 
-var ReadOnlyTools = map[string]bool{"task_status": true, "task_diff": true, "list_tasks": true, "get_task": true, "list_sessions": true, "session_status": true, "list_models": true, "wait_for_session": true, "list_artifacts": true}
+var ReadOnlyTools = map[string]bool{"task_status": true, "task_diff": true, "list_tasks": true, "get_task": true, "list_sessions": true, "session_status": true, "list_models": true, "wait_for_session": true, "list_artifacts": true, "social_read": true}
 
 const toolPrefix = "mcp__bench__"
 
@@ -1644,7 +1644,7 @@ func BenchServer(svc *Service, sessionID string) *MCPServer {
 		// machine can draw a page, so the model is never told of a tool that cannot work.
 		mcp.Manifest = withoutTool(mcp.Manifest, "bench_render")
 	}
-	return withDevices(svc, sessionID, mcp)
+	return withSocial(withDevices(svc, sessionID, mcp))
 }
 
 // withoutTool is a manifest that lists the same tools but one.
