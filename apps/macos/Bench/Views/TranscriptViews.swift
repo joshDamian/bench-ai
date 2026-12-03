@@ -1,6 +1,22 @@
 import MarkdownUI
 import SwiftUI
 
+/// Parsed Markdown, kept by its text. `Markdown(String)` parses again every time a view is
+/// made, and the thread makes every reply's view again each time a session is opened.
+@MainActor
+enum ParsedMarkdown {
+    private final class Box { let content: MarkdownContent; init(_ c: MarkdownContent) { content = c } }
+    private static let cache: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 400; return c }()
+
+    static func of(_ text: String) -> MarkdownContent {
+        let key = text as NSString
+        if let hit = cache.object(forKey: key) { return hit.content }
+        let content = MarkdownContent(text)
+        cache.setObject(Box(content), forKey: key)
+        return content
+    }
+}
+
 /// Claude's replies, typeset for reading: 14.5pt with generous leading, headings that
 /// step down clearly, roomy lists, code and tables on tonal wells.
 struct BenchMarkdown: View {
@@ -8,10 +24,13 @@ struct BenchMarkdown: View {
     @Environment(\.findQuery) private var find
     @Environment(\.findCurrent) private var current
     let text: String
+    /// Text still streaming in changes at every flush: kept, it would push finished replies out.
+    var cached = true
 
     var body: some View {
         let c = theme.colors
-        Markdown(find.isEmpty ? text : FindMark.mark(text, find))
+        let shown = find.isEmpty ? text : FindMark.mark(text, find)
+        Markdown(cached ? ParsedMarkdown.of(shown) : MarkdownContent(shown))
             .markdownCodeSyntaxHighlighter(BenchHighlighter(dark: theme.dark, base: c.wellText))
             .markdownTextStyle { FontFamily(.custom(BenchFont.reading)); ForegroundColor(c.text); FontSize(15) }
             // While a search is on, matches arrive as ~~ ~~ and are drawn as highlights;
@@ -218,6 +237,7 @@ struct TurnView: View {
     var body: some View {
         let count = Transcript.stepCount(steps)
         let done = label != nil
+        let changed = TurnChanges.of(steps, cwd: cwd)
         let prose = done ? [] : steps.compactMap { r -> String? in if case .text(_, let t, false) = r { t } else { nil } }
         VStack(alignment: .leading, spacing: 10) {
             if live && !done {
@@ -240,7 +260,7 @@ struct TurnView: View {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 9, weight: .semibold))
                                 .rotationEffect(.degrees(open ? 90 : 0))
-                            let files = TurnChanges.of(steps, cwd: cwd).count
+                            let files = changed.count
                             Text([label, count > 0 ? "\(count) step\(count == 1 ? "" : "s")" : nil, files > 0 ? "\(files) file\(files == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: " · "))
                                 .foregroundStyle(ok ? theme.colors.muted : theme.colors.bad)
                         }
@@ -266,7 +286,6 @@ struct TurnView: View {
             ForEach(Array(prose.enumerated()), id: \.offset) { _, t in BenchMarkdown(text: t) }
             if !reply.isEmpty { BenchMarkdown(text: reply) }
             if done {
-                let changed = TurnChanges.of(steps, cwd: cwd)
                 if !changed.isEmpty { ChangedFilesCard(files: changed) }
             }
             // Cost and actions only on hover: repeated on every turn they were noise.

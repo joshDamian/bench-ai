@@ -231,7 +231,7 @@ enum Format {
 
 /// One block of the conversation as the design draws it: your message, or one turn of
 /// Claude's work folded to a line, its reply, and what it cost.
-enum Block: Identifiable {
+enum Block: Identifiable, Equatable {
     case user(Row)
     case turn(id: String, steps: [Row], reply: String, label: String?, ok: Bool, cost: String?)
     case note(Row)
