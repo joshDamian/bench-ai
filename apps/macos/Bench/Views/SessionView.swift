@@ -38,7 +38,9 @@ struct SessionView: View {
     /// one: a lazy list guesses the heights of rows it hasn't drawn, and when it guesses
     /// wrong after a jump it shows a blank pane until something makes it lay out again.
     /// Drawing everything is only affordable for a bounded tail, so older ones wait for a tap.
-    @State private var shown = 80
+    /// Every block is laid out again each time the session is opened, so the tail is short.
+    @State private var shown = SessionView.page
+    static let page = 40
     @State private var composerHeight: CGFloat = 110
     @State private var position = ScrollPosition(idType: String.self)
     /// The artifact panel's width, as last dragged.
@@ -241,7 +243,7 @@ struct SessionView: View {
                         .onDisappear { scrolled = true }
                     if model.blocks.count > shown || model.hasOlder {
                         Button("Show earlier messages") {
-                            if model.blocks.count > shown { shown += 80 } else { Task { await model.loadOlder() } }
+                            if model.blocks.count > shown { shown += SessionView.page } else { Task { await model.loadOlder() } }
                         }
                             .buttonStyle(.link)
                             .frame(maxWidth: .infinity)
@@ -259,23 +261,14 @@ struct SessionView: View {
                     ForEach(Array(blocks.enumerated()), id: \.element.id) { i, b in
                         // A time at the top, and wherever the session paused for an hour or more.
                         if let d = divider(i, blocks) { TimeDivider(text: d) }
-                        blockView(b, live: running && b.id == blocks.last?.id, cwd: cwd)
+                        ThreadBlock(block: b, live: running && b.id == blocks.last?.id, cwd: cwd, model: model).equatable()
                             .environment(\.findCurrent, currentHit == b.id)
                             .id(b.id)
                             .onAppear { model.visible.insert(b.id) }
                             .onDisappear { model.visible.remove(b.id); model.tops[b.id] = nil }
                             .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).minY }) { model.tops[b.id] = $0 }
                     }
-                    if !model.streamText.isEmpty || !model.streamThinking.isEmpty {
-                        VStack(alignment: .leading, spacing: Space.xs) {
-                            if model.streamText.isEmpty {
-                                Text("Thinking…").foregroundStyle(theme.colors.muted).font(.system(size: TypeScale.sm))
-                            } else {
-                                BenchMarkdown(text: model.streamText)
-                            }
-                        }
-                        .id("stream")
-                    }
+                    StreamingReply(model: model)
                     if let p = session?.pause {
                         Text(p.message ?? "Paused by the usage limit")
                             .font(.system(size: TypeScale.sm))
@@ -292,6 +285,7 @@ struct SessionView: View {
                         .id("approval")
                     }
                     Color.clear.frame(height: approvals.isEmpty ? max(150, composerHeight + 40) : 24).id("bottom")
+                        .background { StreamFollower(model: model, follow: follow, proxy: proxy) }
                         .onAppear { follow = true; model.followingEnd = true }
                         .onDisappear { follow = false; model.followingEnd = model.atEnd }
                 }
@@ -326,7 +320,6 @@ struct SessionView: View {
             }
             // Find searches the whole thread, so draw all of it while the bar is open.
             .onChange(of: finding) { _, on in if on { shown = max(shown, model.blocks.count) } }
-            .onChange(of: model.streamText.count / 120) { _, _ in if follow { proxy.scrollTo("bottom", anchor: .bottom) } }
             .onChange(of: approvals.first?.id) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             // A taller composer: the end of the thread stays in view if that's where you were.
             .onChange(of: composerHeight) { _, _ in if follow { proxy.scrollTo("bottom", anchor: .bottom) } }
@@ -432,18 +425,6 @@ struct SessionView: View {
         case .turn(_, let steps, let reply, _, _, _):
             let prose = steps.compactMap { r -> String? in if case .text(_, let t, _) = r { t } else { nil } }
             return ([reply] + prose).joined(separator: "\n")
-        }
-    }
-
-    @ViewBuilder private func blockView(_ b: Block, live: Bool, cwd: String) -> some View {
-        switch b {
-        case .user(let r), .note(let r): RowView(row: r, cwd: cwd, model: model)
-        case .turn(_, let steps, let reply, let label, let ok, let cost):
-            VStack(alignment: .leading, spacing: Space.md) {
-                TurnView(steps: steps, reply: reply, label: label, ok: ok, cost: cost, live: live, cwd: cwd, model: model, id: b.id)
-                ArtifactCards(reply: reply)
-                PreviewChips(reply: reply)
-            }
         }
     }
 
@@ -955,5 +936,63 @@ struct ComposerCard: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// One block of the thread. Equatable, so the thread redrawing (a session elsewhere changing,
+/// a reply streaming in) leaves alone the blocks whose content did not change, rather than
+/// laying out every reply's Markdown again.
+private struct ThreadBlock: View, Equatable {
+    let block: Block
+    let live: Bool
+    let cwd: String
+    let model: SessionModel
+
+    nonisolated static func == (a: ThreadBlock, b: ThreadBlock) -> Bool {
+        a.block == b.block && a.live == b.live && a.cwd == b.cwd && a.model === b.model
+    }
+
+    var body: some View {
+        switch block {
+        case .user(let r), .note(let r): RowView(row: r, cwd: cwd, model: model)
+        case .turn(_, let steps, let reply, let label, let ok, let cost):
+            VStack(alignment: .leading, spacing: Space.md) {
+                TurnView(steps: steps, reply: reply, label: label, ok: ok, cost: cost, live: live, cwd: cwd, model: model, id: block.id)
+                ArtifactCards(reply: reply)
+                PreviewChips(reply: reply)
+            }
+        }
+    }
+}
+
+/// The reply as it streams in. Only this view reads the streaming text, so the thread above
+/// it is not drawn again at every flush.
+private struct StreamingReply: View {
+    @Environment(\.theme) private var theme
+    let model: SessionModel
+
+    var body: some View {
+        if !model.streamText.isEmpty || !model.streamThinking.isEmpty {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                if model.streamText.isEmpty {
+                    Text("Thinking…").foregroundStyle(theme.colors.muted).font(.system(size: TypeScale.sm))
+                } else {
+                    BenchMarkdown(text: model.streamText, cached: false)
+                }
+            }
+            .id("stream")
+        }
+    }
+}
+
+/// Keeps the end in view while a reply streams in, if that is where you were.
+private struct StreamFollower: View {
+    let model: SessionModel
+    let follow: Bool
+    let proxy: ScrollViewProxy
+
+    var body: some View {
+        Color.clear
+            .onChange(of: model.streamText.count / 120) { _, _ in if follow { proxy.scrollTo("bottom", anchor: .bottom) } }
     }
 }
