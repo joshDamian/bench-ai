@@ -178,6 +178,32 @@ func (r *Registry) CheckDue() {
 	}
 	partWg.Wait()
 
+	// A promise on a part Bench itself runs reads the state the supervisor wrote: the runner
+	// owns that part, and a check must not start a second status read that disagrees with it.
+	upParts := map[string]*Obj{}
+	for k, v := range partResults {
+		upParts[k] = v
+	}
+	for _, c := range due {
+		if c.promise.Check.Kind != "up" {
+			continue
+		}
+		name := partOf(c.promise)
+		pt := c.unit.part(name)
+		if pt == nil || pt.Kind == "observed" {
+			continue
+		}
+		k := c.key + "\x1f" + name
+		if upParts[k] != nil {
+			continue
+		}
+		if st := states[c.key]; st != nil {
+			if ps := st.parts.ObjAt(name); ps != nil {
+				upParts[k] = ps
+			}
+		}
+	}
+
 	// Promise checks run with the parts already known.
 	results := make([]struct {
 		c   *checkItem
@@ -198,7 +224,7 @@ func (r *Registry) CheckDue() {
 			var res *Obj
 			switch c.promise.Check.Kind {
 			case "up":
-				res = r.upResult(c, partResults[c.key+"\x1f"+partOf(c.promise)])
+				res = r.upResult(c, upParts[c.key+"\x1f"+partOf(c.promise)])
 			case "http":
 				res = r.httpResult(ctx, c)
 			}
@@ -454,8 +480,8 @@ func (r *Registry) upResult(c *checkItem, part *Obj) *Obj {
 	name := partOf(c.promise)
 	if part == nil {
 		if pt := c.unit.part(name); pt != nil && pt.Kind != "observed" {
-			return result("warn", fmt.Sprintf("Bench does not run %s parts yet: it can only watch the ones the machine already runs.", pt.Kind),
-				O("part", name, "kind", pt.Kind), "")
+			return result("warn", fmt.Sprintf("Bench has not started the %s part %s yet.", pt.Kind, name),
+				O("part", name, "kind", pt.Kind), "Check that the unit is live and the supervisor runs.")
 		}
 		return result("warn", "There is no observed part named "+name+" to look at.", O("part", name), "")
 	}
@@ -602,6 +628,10 @@ func (r *Registry) recordChecks(rows []*Obj, states map[string]*unitStateRow, by
 	if len(byKey) == 0 && len(parts) == 0 && len(unsupported) == 0 {
 		return
 	}
+	// One read-modify-write of unit_state at a time, so a supervisor round and a check round do
+	// not lose each other's parts.
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
 	db := r.svc.Store.DB
 	tx, err := db.Begin()
 	if err != nil {

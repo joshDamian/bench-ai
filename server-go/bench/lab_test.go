@@ -38,6 +38,10 @@ func labProject(t *testing.T, svc *Service, name string, files map[string]string
 	if _, err := Git(dir, []string{"init", "-q"}); err != nil {
 		t.Fatal(err)
 	}
+	// A manifest Bench writes is committed as the actor; a repository needs an identity for
+	// that even when a test is the one changing it.
+	Git(dir, []string{"config", "user.email", "bench@localhost"})
+	Git(dir, []string{"config", "user.name", "Bench"})
 	for p, text := range files {
 		full := filepath.Join(dir, p)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -863,7 +867,7 @@ func TestLabToolsAnswerInProse(t *testing.T) {
 		".bench/types/fx.yaml":    "schema: bench/type@1\nname: fx\nversion: 1\nkind: system\npurpose: A node.\n",
 	})
 	tools := map[string]func(context.Context, *Obj) *Obj{}
-	labTools(svc, tools)
+	labTools(svc, tools, "test-session")
 	for _, name := range []string{"unit_list", "unit_get", "events_query", "type_list"} {
 		if tools[name] == nil {
 			t.Fatalf("no tool %s", name)

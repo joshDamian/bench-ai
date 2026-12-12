@@ -1279,7 +1279,7 @@ func TestVerifyToolsAreReadOnly(t *testing.T) {
 	})
 	svc.Lab.CheckDue()
 	tools := map[string]func(context.Context, *Obj) *Obj{}
-	labTools(svc, tools)
+	labTools(svc, tools, "test-session")
 	eventsBefore := fmt.Sprint(svc.Lab.Events(LabEventQuery{Limit: 100}).Get("count"))
 	stateBefore := string(ToJSON(svc.Lab.Units(UnitQuery{}, true).Get("units")))
 	calls := []struct {
@@ -1415,10 +1415,10 @@ promises:
 	if st := promise["systemd"]; st.Str("state") != "kept" {
 		t.Fatalf("systemd promise: %s", ToJSON(st))
 	}
-	// A part Bench does not run is warned about, not passed and not failed: phase 1 cannot
-	// start it, so it cannot say whether it runs.
+	// A service part Bench manages but has not started cannot be passed or failed: its state
+	// is unknown until the supervisor starts it. Phase 2 says which step is missing.
 	if st := promise["unreachable"]; st.Str("state") != "unknown" ||
-		!strings.Contains(st.ObjAt("result").Str("summary"), "does not run service parts yet") {
+		!strings.Contains(st.ObjAt("result").Str("summary"), "has not started the service part web") {
 		t.Fatalf("service promise: %s", ToJSON(st))
 	}
 	if st := promise["portal"]; st.Str("state") != "kept" {

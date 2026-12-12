@@ -205,6 +205,9 @@ func NewStore(root string) (*Store, error) {
 	for _, c := range []string{"watch", "watch_hash", "checked_at"} {
 		s.addColumn("schedules", c, "TEXT")
 	}
+	// hold: a part the person stopped on purpose. The supervisor leaves it stopped until the
+	// person starts it again; the manifest alone does not undo a stop.
+	s.addColumn("supervised", "hold", "TEXT NOT NULL DEFAULT ''")
 	// archived_at: a deleted schedule, kept for the archive (Go only; it is also turned off,
 	// so a Node server reading the same database shows it as Off and never runs it).
 	s.addColumn("schedules", "archived_at", "TEXT")

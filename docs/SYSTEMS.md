@@ -287,7 +287,9 @@ Every action on a Unit, from any actor, passes one function:
 Gate(actor, unit, action, amount?) → allow | ask(reason) | deny(reason)
 ```
 
-Policy comes from three layers, and the strictest wins: Bench defaults, the Unit's `policy`, then the person's overrides, which are stored in the database and shown on the Unit's page. Actions include `restart`, `stop`, `manifest_change`, `secret_read`, `spend`, `send` and `delete`.
+Policy comes from three layers. Between Bench's defaults and the Unit's `policy` the strictest wins, so a manifest cannot loosen a rule the lab set for it. A decision the person stores for one Unit and action replaces both layers, or "always allow fixes like this" would not mean what the person answered. The stored decisions are shown on the Unit's page and can be revoked. Actions include `restart`, `stop`, `manifest_change`, `secret_read`, `spend`, `send` and `delete`.
+
+A part that can spend gets at least an ask from any actor other than the person, even when the manifest says `allow`. Only the person's own stored allow, made for that Unit and action, clears this floor.
 
 `ask` writes an approval and an `approval.asked` event, and notifies the person's devices. The action waits for the answer. "Always allow fixes like this" is a person override that the gate records with its scope, so it is visible and can be revoked.
 

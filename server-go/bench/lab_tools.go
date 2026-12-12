@@ -14,8 +14,9 @@ import (
 // Every one of them is read-only. Changing a unit goes through the gate, never a tool that
 // writes directly.
 
-func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj) {
+func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, sessionID string) {
 	lab := svc.Lab
+	agent := gateActor{Kind: "agent", ID: sessionID}
 
 	tools["unit_list"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
 		q := UnitQuery{Kind: a.Str("kind"), Stage: a.Str("stage"), Area: a.Str("area"),
@@ -50,6 +51,54 @@ func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj) {
 
 	tools["type_list"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
 		return labTypesText(lab.Types(a.Str("kind"))), nil
+	})
+
+	tools["unit_apply"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
+		ref := a.Str("unit")
+		if ref == "" {
+			ref = a.Str("id")
+		}
+		patch := a.Get("patch")
+		text := ""
+		switch v := patch.(type) {
+		case string:
+			text = v
+		case *Obj:
+			text = string(ToJSON(v))
+		}
+		if text == "" {
+			return "", fail("Give a patch: a mapping of manifest keys to set.", 400)
+		}
+		res, err := lab.applyPatch(ref, text, agent)
+		if err != nil {
+			return "", err
+		}
+		return labApplyText(res), nil
+	})
+
+	tools["part_control"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
+		ref := a.Str("unit")
+		if ref == "" {
+			ref = a.Str("id")
+		}
+		action := a.Str("action")
+		res, err := lab.Control(ref, a.Str("project"), a.Str("part"), action, agent)
+		if err != nil {
+			return "", err
+		}
+		return labControlText(res), nil
+	})
+
+	tools["part_logs"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
+		ref := a.Str("unit")
+		if ref == "" {
+			ref = a.Str("id")
+		}
+		res, err := lab.PartLogs(ref, a.Str("project"), a.Str("part"), int(a.Num("lines")), a.Str("since"))
+		if err != nil {
+			return "", err
+		}
+		return labLogsText(res), nil
 	})
 }
 
@@ -256,6 +305,58 @@ func labTypesText(page *Obj) string {
 		}
 	}
 	return b.String()
+}
+
+// labApplyText renders a manifest change for an agent: what happened, the commit, or the
+// question that waits for the person.
+func labApplyText(res *Obj) string {
+	var b strings.Builder
+	if d := res.Str("decision"); d == "ask" {
+		fmt.Fprintf(&b, "Waiting for the person's answer before anything changes.\n%s\n", res.Str("reason"))
+		if ap := res.ObjAt("approval"); ap != nil {
+			fmt.Fprintf(&b, "approval #%v  %s", ap.Get("id"), ap.Str("action"))
+		}
+		return b.String()
+	}
+	if res.Get("changed") == false {
+		fmt.Fprintf(&b, "No change: the manifest already says that.")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Applied to %s (%s): %s.\ncommit %s", res.Str("unit"), res.Str("slug"),
+		res.Str("summary"), res.Str("commit"))
+	return b.String()
+}
+
+func labControlText(res *Obj) string {
+	var b strings.Builder
+	switch res.Str("decision") {
+	case "ask":
+		fmt.Fprintf(&b, "%s is waiting for the person's answer: %s", res.Str("part"), res.Str("reason"))
+		if ap := res.ObjAt("approval"); ap != nil {
+			fmt.Fprintf(&b, "\napproval #%v", ap.Get("id"))
+		}
+		return b.String()
+	case "allow":
+		fmt.Fprintf(&b, "%s %s: %s. %s", res.Str("action"), res.Str("part"), dash(res.Str("state")), res.Str("detail"))
+		return b.String()
+	}
+	fmt.Fprintf(&b, "%s %s: %s", dash(res.Str("action")), res.Str("part"), res.Str("decision"))
+	return b.String()
+}
+
+func labLogsText(res *Obj) string {
+	if h := res.Str("hint"); h != "" && res.Str("logs") == "" {
+		return h
+	}
+	text := res.Str("logs")
+	if strings.TrimSpace(text) == "" {
+		return "The log is empty (the runner gave no lines)."
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Log of %s in %s, through %s (%v lines):\n", res.Str("part"), res.Str("unit"),
+		dash(res.Str("runner")), res.Get("lines"))
+	b.WriteString(text)
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // --- small text helpers ---------------------------------------------------------------------

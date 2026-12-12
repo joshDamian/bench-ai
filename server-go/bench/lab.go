@@ -50,6 +50,28 @@ const labSchema = `
   CREATE INDEX IF NOT EXISTS events_by_unit ON events(unit_id, at);
   CREATE INDEX IF NOT EXISTS events_by_kind ON events(kind, at);
   CREATE INDEX IF NOT EXISTS events_by_actor ON events(actor_id, at);
+  -- The parts the supervisor started on this machine, so it can keep them in line and stop
+  -- the ones a manifest no longer declares. A part Bench only watches is not here.
+  CREATE TABLE IF NOT EXISTS supervised(key TEXT PRIMARY KEY,unit_id TEXT NOT NULL DEFAULT '',
+    unit_key TEXT NOT NULL DEFAULT '',slug TEXT NOT NULL DEFAULT '',part TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',runner TEXT NOT NULL DEFAULT '',unit_name TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL DEFAULT '',applied_at TEXT NOT NULL DEFAULT '',
+    hold TEXT NOT NULL DEFAULT '');
+  CREATE INDEX IF NOT EXISTS supervised_by_unit ON supervised(unit_key);
+  -- Asks that wait for the person. The request is the action to run when the answer is allow.
+  CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT NOT NULL,
+    unit_id TEXT NOT NULL DEFAULT '',unit_name TEXT NOT NULL DEFAULT '',part TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,actor_kind TEXT NOT NULL DEFAULT '',actor_id TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending',request TEXT NOT NULL DEFAULT '{}',
+    decision TEXT NOT NULL DEFAULT '',answered_at TEXT NOT NULL DEFAULT '',answered_by TEXT NOT NULL DEFAULT '',
+    result TEXT NOT NULL DEFAULT '');
+  CREATE INDEX IF NOT EXISTS approvals_by_status ON approvals(status, at);
+  CREATE INDEX IF NOT EXISTS approvals_by_unit ON approvals(unit_id, at);
+  -- What the person has decided for a unit and an action. An explicit decision by the person
+  -- wins over the Bench default and the unit's policy.
+  CREATE TABLE IF NOT EXISTS policy_overrides(unit_id TEXT NOT NULL,action TEXT NOT NULL,
+    decision TEXT NOT NULL,scope TEXT NOT NULL DEFAULT '',at TEXT NOT NULL,by TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(unit_id,action));
 `
 
 // Registry keeps the index, the observed state, and the event stream. One is made per
@@ -58,13 +80,15 @@ type Registry struct {
 	svc *Service
 
 	indexMu sync.Mutex // one index run at a time
+	stateMu sync.Mutex // one read-modify-write of unit_state at a time
 	mu      sync.Mutex // protects everything below, and sends to subscribers
 
-	started    bool
-	stop       chan struct{}
-	wg         sync.WaitGroup
-	indexEvery time.Duration
-	checkEvery time.Duration
+	started      bool
+	stop         chan struct{}
+	wg           sync.WaitGroup
+	indexEvery   time.Duration
+	checkEvery   time.Duration
+	superviseEvery time.Duration
 
 	lastIndexAt  string
 	lastIndexErr string
@@ -72,6 +96,12 @@ type Registry struct {
 	checkedAt    string
 	checkErr     string
 	checking     bool
+	supervising  bool
+	superviseErr string
+	supervisedAt string
+
+	machine string       // this machine's name, for a part's `on:`
+	runner  PartRunner   // how a part on this machine is run; systemd unless a test says otherwise
 
 	subs map[chan *Obj]bool
 
@@ -84,13 +114,28 @@ type Registry struct {
 }
 
 func NewRegistry(svc *Service) *Registry {
+	machine, _ := os.Hostname()
 	return &Registry{
-		svc:        svc,
-		indexEvery: 30 * time.Second,
-		checkEvery: 10 * time.Second,
-		subs:       map[chan *Obj]bool{},
+		svc:            svc,
+		indexEvery:     30 * time.Second,
+		checkEvery:     10 * time.Second,
+		superviseEvery: 15 * time.Second,
+		machine:        machine,
+		runner:         newSystemdRunner(),
+		subs:           map[chan *Obj]bool{},
 	}
 }
+
+// SetRunner replaces how parts on this machine are run. The server uses systemd; a test uses
+// a fake so it never starts a real process.
+func (r *Registry) SetRunner(runner PartRunner) {
+	r.mu.Lock()
+	r.runner = runner
+	r.mu.Unlock()
+}
+
+// Machine is this server's name, as a part's `on:` may name it.
+func (r *Registry) Machine() string { return r.machine }
 
 // Start indexes once and then keeps the index and the observed state current. It is safe to
 // call more than once.
@@ -106,9 +151,18 @@ func (r *Registry) Start() {
 	r.mu.Unlock()
 
 	r.IndexAll()
-	r.wg.Add(2)
+	r.wg.Add(3)
 	go r.loop(r.indexEvery, r.IndexAll, stop)
 	go r.loop(r.checkEvery, r.CheckDue, stop)
+	go r.loop(r.superviseEvery, r.Supervise, stop)
+	// Reconcile once now, so a part declared live starts when Bench does, not 15 seconds later.
+	if os.Getenv("BENCH_NO_SUPERVISOR") == "1" {
+		r.mu.Lock()
+		r.superviseErr = "The supervisor is off: BENCH_NO_SUPERVISOR=1."
+		r.mu.Unlock()
+	} else {
+		r.Supervise()
+	}
 }
 
 func (r *Registry) loop(every time.Duration, fn func(), stop chan struct{}) {
@@ -793,7 +847,9 @@ func (r *Registry) Meta() *Obj {
 	}
 	return O("at", r.lastIndexAt, "every_seconds", float64(r.indexEvery/time.Second), "error", r.lastIndexErr,
 		"projects", projects, "checked_at", r.checkedAt, "check_every_seconds", float64(r.checkEvery/time.Second),
-		"check_error", r.checkErr)
+		"check_error", r.checkErr, "machine", r.machine, "runner", r.runner.Name(),
+		"supervised_at", r.supervisedAt, "supervise_every_seconds", float64(r.superviseEvery/time.Second),
+		"supervise_error", r.superviseErr, "supervising", r.supervising)
 }
 
 // --- the person's own types ------------------------------------------------------------------

@@ -1659,6 +1659,93 @@ func (s *Server) labRoutes() {
 		lab.CheckDue()
 		return lab.Meta(), nil
 	})
+	// A manifest change: the patch is {patch: <yaml text or object>}, merged, gated, committed.
+	s.route("POST", "/api/v1/units/:id/apply", func(c *ctxt) (any, error) {
+		text := ""
+		switch v := c.body.Get("patch").(type) {
+		case string:
+			text = v
+		case *Obj:
+			text = string(ToJSON(v))
+		}
+		if text == "" && len(c.body.Keys()) > 0 {
+			text = string(ToJSON(c.body))
+		}
+		if text == "" {
+			return nil, fail("Give a patch: a mapping of manifest keys to set.", 400)
+		}
+		return lab.applyPatch(c.params[0], text, ctxtActor(c))
+	})
+	// start, restart and stop go through the gate; an ask comes back with the approval.
+	s.route("POST", "/api/v1/units/:id/parts/:name/:action", func(c *ctxt) (any, error) {
+		return lab.Control(c.params[0], q(c, "project"), c.params[1], c.params[2], ctxtActor(c))
+	})
+	s.route("GET", "/api/v1/units/:id/parts/:name/logs", func(c *ctxt) (any, error) {
+		lines, err := intParam(c, "lines")
+		if err != nil {
+			return nil, err
+		}
+		return lab.PartLogs(c.params[0], q(c, "project"), c.params[1], lines, q(c, "since"))
+	})
+	// Takeover: an observed part becomes one Bench runs, in one step that can be undone.
+	s.route("POST", "/api/v1/units/:id/parts/:name/takeover", func(c *ctxt) (any, error) {
+		req := TakeoverRequest{Become: c.body.ObjAt("become"), Force: c.body.Bool("force")}
+		for _, v := range arr(c.body.Get("remove_cron")) {
+			if s, ok := v.(string); ok {
+				req.RemoveCron = append(req.RemoveCron, s)
+			}
+		}
+		for _, v := range arr(c.body.Get("stop_systemd")) {
+			if s, ok := v.(string); ok {
+				req.StopSystemd = append(req.StopSystemd, s)
+			}
+		}
+		return lab.Takeover(c.params[0], q(c, "project"), c.params[1], req, ctxtActor(c))
+	})
+	// The person answers an approval. An agent cannot: there is no tool for this and the
+	// handler refuses a caller that is not the person.
+	s.route("GET", "/api/v1/approvals", func(c *ctxt) (any, error) {
+		if !c.auth.local && c.auth.device == nil {
+			return nil, fail("Only the person can read the approvals", 403)
+		}
+		return lab.Approvals(q(c, "status")), nil
+	})
+	s.route("POST", "/api/v1/approvals/:id", func(c *ctxt) (any, error) {
+		if !c.auth.local && c.auth.device == nil {
+			return nil, fail("Only the person can answer an approval", 403)
+		}
+		id, err := strconv.ParseInt(c.params[0], 10, 64)
+		if err != nil {
+			return nil, fail("The approval id must be a whole number", 400)
+		}
+		return lab.AnswerApproval(id, c.body.Str("decision"), "person", c.body.Bool("always"))
+	})
+	s.route("GET", "/api/v1/units/:id/overrides", func(c *ctxt) (any, error) {
+		return O("overrides", lab.StoredOverrides(c.params[0])), nil
+	})
+	s.route("DELETE", "/api/v1/units/:id/overrides/:action", func(c *ctxt) (any, error) {
+		if !c.auth.local && c.auth.device == nil {
+			return nil, fail("Only the person can revoke a policy decision", 403)
+		}
+		lab.RevokeOverride(c.params[0], c.params[1])
+		return O("ok", true), nil
+	})
+}
+
+// ctxtActor is who made an HTTP call: the person on this machine or their own device, a worker,
+// or another client acting as an agent.
+func ctxtActor(c *ctxt) gateActor {
+	if c.auth.local || c.auth.device != nil {
+		return personActor()
+	}
+	if c.auth.worker != nil {
+		id := c.auth.worker.Str("id")
+		if id == "" {
+			id = c.auth.worker.Str("name")
+		}
+		return gateActor{Kind: "worker", ID: id}
+	}
+	return gateActor{Kind: "agent", ID: "api"}
 }
 
 // intParam reads a whole number from the query, or 0 when it is absent.

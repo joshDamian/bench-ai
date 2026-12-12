@@ -89,9 +89,9 @@ func (m *UnitMatch) empty() bool {
 
 // UnitPart is one runnable thing in a Unit.
 type UnitPart struct {
-	Name, Kind, Says, Run, Listen, Every, Cron, Restart, On, Prompt, Spends, Timeout string
-	Needs                                                                            []string
-	Match                                                                            *UnitMatch
+	Name, Kind, Says, Run, Listen, Every, Cron, Restart, On, Prompt, Spends, Timeout, TakeoverAfter string
+	Needs                                                                                           []string
+	Match                                                                                           *UnitMatch
 }
 
 // UnitCheck is what a promise checks. Kind is one of checkKinds; Arg is the check's own value.
@@ -302,7 +302,7 @@ func objInt(o *Obj, k string) int { return int(o.Num(k)) }
 func partFrom(name string, o *Obj) *UnitPart {
 	p := &UnitPart{Name: name, Kind: o.Str("kind"), Says: o.Str("says"), Run: o.Str("run"), Listen: o.Str("listen"), Every: o.Str("every"),
 		Cron: o.Str("cron"), Restart: o.Str("restart"), On: o.Str("on"), Prompt: o.Str("prompt"), Spends: o.Str("spends"),
-		Timeout: o.Str("timeout"), Needs: objStrings(o, "needs")}
+		Timeout: o.Str("timeout"), TakeoverAfter: o.Str("takeover_after"), Needs: objStrings(o, "needs")}
 	if m := o.ObjAt("match"); m != nil {
 		p.Match = &UnitMatch{Process: m.Str("process"), Cwd: m.Str("cwd"), Cron: m.Str("cron"), Systemd: m.Str("systemd")}
 	}
