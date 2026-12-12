@@ -1,7 +1,7 @@
 # Design brief
 
 **For:** the one person who runs Bench on their own machine or VPS and drives it from a laptop or a phone. They arrive in Settings to change one thing and leave: the model new sessions start on, a provider to switch on or test, a phone to pair, notifications for this device, a restart after an update. **Core action:** run Claude sessions in tasks and land their work - Settings exists to shape how those sessions start. **Vibe:** quiet, dense, trustworthy - a tool, not a showroom (from `Design.md` and the themes' own descriptions).
-**Shell:** page-shell as Bench already has it: a 260px left sidebar on `--surface-rail` (projects, then Dashboard / Add project / Settings at the bottom); a bottom tab bar under 860px. Not changed by this brief.
+**Shell:** page-shell: a 260px left sidebar on `--surface-rail` - **Lab** first, with the Systems that need attention nested under it, then projects, then Dashboard / Add project / Settings at the bottom; a bottom tab bar under 860px - **Lab · Inbox · Sessions · Projects · Settings**. Dashboard moves into the drawer. Changed for the Lab (2026-12-12): the work is the Systems, so the shell leads with them.
 
 ## View: the shell (every route)
 
@@ -22,7 +22,7 @@
 - **Happy path:** three or four projects, one with active tasks and a checkout session, a session running, one item waiting.
 
 **Layout - desktop (1280):** `.shell` is a two-column grid, `260px minmax(0,1fr)`, full height. Sidebar `--surface-rail` with a `--line` right border, padding 16px/12px; it scrolls on its own. The content column is `--bg`; a project's folded head shows a status dot summarising its sessions, and every nested row is a link that ellipsises rather than wraps.
-**Layout - phone (390):** under 860px the sidebar becomes a `min(300px,85vw)` drawer over a `--scrim`, opened from the topbar's menu button; the topbar is sticky, `--surface-rail`, with the current view's name and a back control on any screen that is not top-level. A bottom tab bar - Inbox · Sessions · Dashboard · Projects · Settings, icon over an 11px label, with a `9+`-capped badge - is pinned below, padded for the safe area, and shown **only on the five top-level screens**: a task or a conversation keeps the whole height and leaves by the topbar's back control. The scroller is padded so nothing ends under the bar.
+**Layout - phone (390):** under 860px the sidebar becomes a `min(300px,85vw)` drawer over a `--scrim`, opened from the topbar's menu button; the topbar is sticky, `--surface-rail`, with the current view's name and a back control on any screen that is not top-level. A bottom tab bar - Lab · Inbox · Sessions · Projects · Settings, icon over an 11px label, with a `9+`-capped badge - is pinned below, padded for the safe area, and shown **only on the five top-level screens**: a task or a conversation keeps the whole height and leaves by the topbar's back control. The scroller is padded so nothing ends under the bar.
 **Avoid:** a second navigation on the phone that does the same job as the drawer; a filled button in the furniture; the tab bar on a conversation, where it would take a row from the transcript to say what the back button already says; a shell that is the same colour as the content with a border between them.
 **Chosen, not asked:**
 - *The tab bar is for destinations, not for tasks.* Five top-level screens is what fits a thumb; anything deeper is a place you were sent to, and a back control is the honest way out of it. This also keeps the composer off the bottom edge, where the keyboard arrives.
@@ -32,7 +32,77 @@
 - *The sidebar's theme pill names the theme; it does not preview it.* The header row is 219px of room for an 89px mark and this pill, and the longest theme Bench ships asks the pill for 145px. The name is what the pill is for, so it stays whole and the three colour dots stand down there - the sidebar they would sit on is already painted in the theme. Cut instead, `Quiet Temple`, the light default, read "Quiet T…" on every screen. Settings' own pill has the room and keeps its dots.
 - *The picker's open panel follows its pill through a resize; it is not dismissed by one.* A window changing shape is not the person closing the picker. The panel is anchored to a pill that is still there, and it re-reads that pill's rectangle on render, so it is put back under it - on a rotation, on a dragged window edge, and when the browser grows the page to photograph it, which is what was losing it. A destination change is different: that moves the page out from under the panel and closes it.
 
-## View: Home - projects (`#/`)
+## View: Home - the Lab (`#/`)
+
+**Job:** the person's lab at a glance - what needs them, what is running and whether it is keeping its promises, the Apps they open - and one place to say what they want next. This is the screen Bench opens to, on every device. It replaces the projects grid as Home (that moves to `#/projects`), because the work is the Systems, not the folders they live in (`docs/SYSTEMS.md`, `notes/agentic-home-lab-vision.md`).
+**Pattern:** `dashboard` for the Systems, an action list for **Needs you**, a launcher row for **Apps**, and a command input at the foot.
+**Primary action:** **the intent input** - "What do you want to do?" - the one filled control on the page, focused with `/` or `⌘K`. It starts a session that is told the lab's state, so it can act on an existing System or start a Draft. A **Needs you** row carries its own one decision, as an Inbox card does; the page itself has one primary.
+**Hierarchy:**
+1. The greeting line (20px) - "Evening, Joshua" - and under it one muted sentence that sums up the lab: "8 Systems, 3 Drafts, 4 Apps on 1 machine. 2 promises broken."
+2. **Needs you** (16px) with a `--warn` count: broken promises with severity high first, then missing parts, then session approvals from the Inbox (capped at three, with "N more in Inbox"). Each row: what is wrong in one sentence, the System it belongs to, how long, and its one action (**Open** for a broken promise, the approval's own buttons for an approval). Tinted, because it is the only part of the page that asks.
+3. **Systems** (16px): one tile per live System, sorted by attention (broken, at risk, then by area and name). A tile: name (650), a health dot, the purpose clamped to one line in `--muted`, and one fact line - the worst promise in words when it is not kept ("Stream silent for 12 days"), else the parts count ("7 parts, all running"). The whole tile is the link to the System.
+4. **Apps** (16px): standalone and pinned Apps as launcher chips - an icon tile with its initial and the name under it - each with a small health dot. A tap opens the App inside Bench.
+5. **Drafts** (16px, folded when there are none): smaller rows, the same facts as a tile, "Draft" chip.
+6. The intent input, pinned to the foot of the content column on desktop and above the tab bar on the phone.
+
+**States:**
+- **Loading:** the page paints from the store's cached `lab` snapshot; with none, the section headings draw and a muted `Reading the lab…` sits under **Systems**. No skeleton tiles: the count is unknown and a grid of grey boxes would lie about it.
+- **Empty (no manifests anywhere):** the first-run empty, centred: `Nothing in the lab yet` (16px), "Systems are the things that keep running for you - a bot, a dashboard, a scheduled job. Say what you want and Bench will set it up, or ask it to find what already runs on this machine." The input is the action, pre-filled with "Find what already runs on this machine and add it to the lab".
+- **All well:** **Needs you** is not drawn at all. The summary line says "All promises kept." A green banner would be noise.
+- **Error:** the lab read fails - a `.notice-bad` above **Systems** with the reason, the last snapshot still drawn under it with its time.
+- **Manifest problems:** a System whose manifest has problems still shows, with a `--warn` "Manifest has N problems" fact line; the problems are listed on its page.
+- **Happy path:** 2 needs-you rows (a broken high-severity promise, one approval), 8 System tiles with one red and one amber, 4 Apps, 3 Drafts folded.
+
+**Layout - desktop (1280):** `.page` (1100px) → greeting and summary → Needs you as a `--surface-1` `.list` with a `--warn` tint per row → Systems as a counted-at-breakpoint grid of `minmax(240px,1fr)` tiles, 12px apart → Apps as a single wrapping row of 88px launcher chips → Drafts → the input in a sticky footer band on `--bg` with a top `--line`, the same width as `.page`.
+**Layout - phone (390):** one column, 16px padding. Needs you rows stack the action under the sentence. System tiles become full-width rows: dot, name and fact on one line, purpose hidden (the fact is what a phone reader needs). Apps scroll sideways in one row of chips - the only sideways scroller on the page, and it is marked by the next chip half visible. The input sits above the tab bar.
+**Avoid:** a chat list on Home; a tile that is a dashboard (charts, the last ten events); colour as the only signal of health - the fact line always says it in words; a "+ New System" tile in the grid - the input is how things are made; repeating the whole Inbox.
+**Chosen, not asked:**
+- *Attention sorts the grid, not the alphabet.* A lab of eight is readable either way, a lab of eighty is not, and the person opens Home to find what is wrong.
+- *The fact line is the worst thing, in words.* A dot says that something is wrong; the line says what, so the tile can be read without opening it.
+- *Apps are chips, Systems are tiles.* An App is a thing you open; a System is a thing you check. The shapes say which gesture each one takes.
+
+## View: System and App (`#/u/:id`, `#/u/:id/:tab`)
+
+**Job:** one Unit, whole - what it is for, whether it keeps its promises, what it is made of and where each part runs, what happened to it and who did it, and the Apps it opens. It is where the person goes when Home says something is wrong.
+**Pattern:** `page-shell` with a tab row - **Overview**, **Parts**, **History**, **Manifest** - and `list-detail` inside each tab.
+**Primary action:** **Ask about this** - a filled button that starts a session already told this Unit's manifest, runbook, promise states and recent events. For an App the primary is **Open** instead, because opening it is what an App is for. Restart, stop and the rest arrive with the supervisor and live in the parts' own rows, never beside the primary.
+**Hierarchy:**
+1. The name (20px) with the health dot, the kind and stage chips (`System`, `Draft`), the area, and the purpose as one muted line under it.
+2. **Promises** (Overview, first): one row per promise - its sentence as written in the manifest (the promise is the person's words), a state chip (`Kept`, `At risk`, `Broken`, `Recovering`, `Not checked yet`), the result summary in `--muted`, and "since 12 days" when it is not kept.
+3. **Parts** (Overview shows the first six, the tab all): name, kind chip, its `says` line, status in words with a dot, and the run facts - PID and uptime, the cron schedule in words ("every 5 min"), the port - in mono.
+4. **Uses** and **Used by** - chips that link to the other Units, each with its dot, so a broken Vault is visible from every System that needs it.
+5. **Apps** - launcher chips for the Apps this System owns or references.
+6. **History** - the event stream, newest first, grouped by day: the time, the event in a sentence, its actor ("Bench", "you", "agent in *session*"). A `caused_by` chain reads as one indented thread.
+7. **Manifest** - the YAML as committed, in mono, with its problems listed above it and the repository path and commit in the footer. Read-only in this phase.
+
+**States:**
+- **Loading:** name and dot from the lab snapshot at once; the tabs' contents say `Reading…` until the unit answers.
+- **Not found:** `No such System or App` with a link back to the Lab.
+- **No promises:** the Promises section says "No promises yet. A promise is a sentence and a check, like *Rates are less than 10 minutes old*." - and the primary still works.
+- **Not checked yet:** a promise just indexed shows `Not checked yet`, never a false `Kept`.
+- **Error:** a failed read keeps the snapshot and shows a `.notice-bad` with the reason.
+- **Happy path:** the Hyperliquid trader - 3 promises (one broken), 7 parts (one systemd service running for 13 days, six cron parts scheduled), uses Vault and the knowledge base, opens the Trader dashboard, 30 events.
+
+**Layout - desktop (1280):** `.page` → header (name row, purpose) with the primary on the right → the tab row → content: on Overview, Promises then Parts as `.list`s on `--surface-1`, then Uses / Used by / Apps as a three-column row of chip groups. The path to the folder and the git commit sit in a muted mono footer line - they are for agents, not the person.
+**Layout - phone (390):** the primary becomes a full-width button under the purpose; tabs scroll sideways; part rows stack the run facts under the name; the chip groups stack.
+**Avoid:** paths and branches in the header; a raw JSON dump as the state of a part; promising health the checks did not measure; actions that do nothing in this phase.
+**Chosen, not asked:**
+- *The promise's own sentence is the row title.* It is the person's language for what "working" means. The check behind it is detail, shown in the Manifest tab.
+- *History says who did it.* Bench, an operator, an agent session or the person. The supervisor phases make this the audit trail, so it is shaped as one from the start.
+
+## View: App frame (`#/u/:id/open`)
+
+**Job:** use an App without leaving Bench.
+**Pattern:** a full-bleed frame under a thin bar.
+**Primary action:** none inside Bench's bar beyond **Back**; the App's own UI is the content. The bar carries the App's name with its dot, **Reload**, and **Open in browser** as a secondary.
+**States:** the App is down - the frame is replaced by "The *Vault* is not answering" with the promise's last result and a link to the App's page. Loading - the App's name and a muted "Opening…" until the first byte.
+**Layout:** desktop - the bar is 44px on `--surface-rail`, the frame fills the rest of the content column. Phone - the bar becomes the topbar; the tab bar is hidden, as on a conversation.
+**Chosen, not asked:** *each App runs on its own origin.* Through the App proxy (`docs/SYSTEMS.md` section 10) the App cannot read Bench's token or another App's storage; the Vault, which handles wallets, gets no Bench bridge at all.
+
+## View: Projects (`#/projects`, formerly Home)
+
+The former Home moved here unchanged: Projects are where Units live on disk, and the person reaches them from the sidebar and the phone's tab bar, not from Home. Read "Home" below as this screen.
+
 
 **Job:** the projects on this machine, and what is waiting on you right now - the screen a phone opens to.
 **Pattern:** `cards-grid` for the projects, with an `list-detail`-style attention list above them.
