@@ -1,8 +1,14 @@
 {
-  "$why": "Run through .bench/design-check.sh, which starts a fresh Bench on its own data folder with the fake SDK, seeds it (.bench/design-check.seed.mjs) and fills the {project}/{task}/{taskSession}/{session}/{paused}/{emptyProject}/{ask} ids in these routes. grid 4 is Design.md's Space decision. bodyPx 11 is Design.md's Type decision: --text-xs is the smallest step of the scale and is deliberate chrome (counts, badges), so 11 is the floor this project sets itself; the defects it catches are the off-scale 10px/12px literals that belong to no step. Both are the project's own recorded numbers, not exemptions for this app.",
+  "$why": "Run through .bench/design-check.sh, which starts a fresh Bench on its own data folder with the fake SDK, seeds it (.bench/design-check.seed.mjs) and fills the {project}/{task}/{taskSession}/{session}/{paused}/{emptyProject}/{ask} ids in these routes, and - on a Bench that serves the lab - the {unit} and {app} ids; a route whose id a live Bench does not have is skipped, never gated with a literal placeholder. grid 4 is Design.md's Space decision. bodyPx 11 is Design.md's Type decision: --text-xs is the smallest step of the scale and is deliberate chrome (counts, badges), so 11 is the floor this project sets itself; the defects it catches are the off-scale 10px/12px literals that belong to no step. Both are the project's own recorded numbers, not exemptions for this app.",
   "url": "http://127.0.0.1:4399",
   "routes": [
     "/#/",
+    "/#/u/{unit}",
+    "/#/u/{unit}/parts",
+    "/#/u/{unit}/history",
+    "/#/u/{unit}/manifest",
+    "/#/u/{app}",
+    "/#/u/{app}/open",
     "/#/inbox",
     "/#/sessions",
     "/#/dashboard",
@@ -20,11 +26,17 @@
     "/#/settings",
     "/#/pair/BENCH-CODE"
   ],
-  "themes": ["light", "dark"],
+  "themes": [
+    "light",
+    "dark"
+  ],
   "themeScript": ".bench/design-check.theme.js",
   "grid": 4,
   "bodyPx": 11,
   "$ignoreWhy": "`.xterm` is the vendored emulator (web/components/terminal.mjs, xterm.js). It writes its own 256-colour DOM the moment it opens - the `xterm-fg-*`/`xterm-bg-*` palette classes and its scrollbar slider - and those are a library's values, not Bench's components, so the tokens, target and semantics rules have nothing of Bench's to judge in there. `xterm.css` is the same library's stylesheet: terminal.mjs injects the <link> into the head when an emulator first boots, so it is linked rather than written inside the widget and the `ownerNode` subtree test cannot see it - naming the file is what skips it. Bench's part of the terminal is outside both and still checked: .terminal-frame, .terminal-bar, .terminal-key and the box around the emulator. The one thing inside that is Bench's to get right is the cursor blink, and that is fixed in terminal.mjs rather than left to the gate: cursorBlink is off under prefers-reduced-motion.",
-  "ignore": [".xterm", "xterm.css"],
+  "ignore": [
+    ".xterm",
+    "xterm.css"
+  ],
   "wait": 30000
 }

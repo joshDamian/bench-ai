@@ -211,6 +211,21 @@ export const api = {
   pushUnsubscribe: (/** @type {string} */ endpoint) => post('/api/push/unsubscribe', { endpoint }),
   pushChoices: (/** @type {string} */ endpoint, /** @type {any} */ choices) => post('/api/push/choices', { endpoint, choices }),
   status: () => get('/api/server/status'),
+  // The lab (docs/SYSTEMS.md sections 4 and 12). The list is read with its manifests so a
+  // tile can say the worst promise in words without a second call for each System.
+  units: (/** @type {{full?:boolean, kind?:string, stage?:string, health?:string, q?:string}} */ q = {}) => {
+    const s = new URLSearchParams(/** @type {any} */ ({ ...q, full: q.full === false ? '0' : '1' }));
+    return get(`/api/v1/units?${s}`);
+  },
+  unit: (/** @type {string} */ ref) => get(`/api/v1/units/${enc(ref)}`),
+  unitEvents: (/** @type {{unit?:string, kind?:string, before?:number, limit?:number}} */ q = {}) => {
+    // A parameter that is not set is left out; URLSearchParams would send the word undefined.
+    const s = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') s.set(k, String(v));
+    return get(`/api/v1/events?${s}`);
+  },
+  openUnit: (/** @type {string} */ ref) => post(`/api/v1/units/${enc(ref)}/open`),
+  checkLab: () => post('/api/v1/check'),
   restart: () => post('/api/server/restart'),
   updateStatus: () => get('/api/server/update'),
   startUpdate: () => post('/api/server/update'),
@@ -269,8 +284,16 @@ export function terminalUrl(q) {
  *   projects: Project[], tasks: Task[], sessions: Session[], approvals: Approval[],
  *   providers: any[], defaults: {providerId:string, modelId:string|null, mode:string, effort:string|null, projectsDir:string},
  *   me: {local:boolean, device:{id:string,name:string}|null} | null, push: string|null,
- *   gitTick: Record<string, number>
+ *   gitTick: Record<string, number>,
+ *   lab: LabSnapshot|null, labLoading: boolean, labError: string|null
  * }} State
+ */
+
+/**
+ * The lab list as last read: every Unit with its declared manifest, parts, promises and
+ * links, the counts, and the index's own state. It is cached with the rest of the shell so
+ * Home paints at once on a cold open, and replaced on every read and every live event.
+ * @typedef {{units:any[], count:number, counts:any, index:any}} LabSnapshot
  */
 
 // What to draw before the server answers. Only the lists; the connection state, the push
@@ -298,6 +321,9 @@ let state = {
   me: cached?.me || null,
   push: null,
   gitTick: {},
+  lab: cached?.lab || null,
+  labLoading: false,
+  labError: null,
 };
 /** @type {Set<() => void>} */
 const listeners = new Set();
@@ -354,12 +380,121 @@ export async function refresh() {
     set({ ready: true, unauthorized: false, error: null, projects: s.projects, tasks: s.tasks, sessions: s.sessions, approvals: s.approvals, providers: s.providers, defaults: s.defaults, me: s.me, push: s.push });
     // The snapshot the next cold open draws from. Written after every successful refresh,
     // which is the one moment the client is known to be holding the server's own truth.
-    remember(CACHE_KEY, { projects: s.projects, tasks: s.tasks, sessions: s.sessions, approvals: s.approvals, providers: s.providers, defaults: s.defaults, me: s.me });
+    remember(CACHE_KEY, { projects: s.projects, tasks: s.tasks, sessions: s.sessions, approvals: s.approvals, providers: s.providers, defaults: s.defaults, me: s.me, lab: state.lab });
   } catch (e) {
     const err = /** @type {any} */ (e);
     set({ ready: true, error: err.status === 401 ? null : err.message, unauthorized: err.status === 401 });
   }
 }
+
+// -- the lab ------------------------------------------------------------------------------
+//
+// The lab is read as one list and kept current from the event stream. A read is coalesced:
+// the supervisor can publish several events in one round (a check moves three promises),
+// and three whole-lab reads for them would be three times the work for one visible change.
+
+/** @type {Promise<LabSnapshot>|null} */
+let labRead = null;
+/** @type {ReturnType<typeof setTimeout>|undefined} */
+let labReadTimer;
+
+/**
+ * Reads the lab and puts it in the store. Concurrent calls share one read.
+ * @param {{quiet?: boolean}} [o]
+ * @returns {Promise<LabSnapshot|null>}
+ */
+export function loadLab(o = {}) {
+  if (labRead) return labRead;
+  if (!o.quiet) set({ labLoading: true });
+  labRead = api
+    .units()
+    .then((snap) => {
+      /** @type {LabSnapshot} */
+      const lab = { units: snap.units || [], count: snap.count || 0, counts: snap.counts || {}, index: snap.index || {} };
+      set({ lab, labLoading: false, labError: null });
+      // The snapshot a cold open draws from. Written here, not in refresh(), because the two
+      // reads finish in either order and the lab's own answer is the one worth keeping.
+      try {
+        remember(CACHE_KEY, { ...(recall(CACHE_KEY, {}) || {}), lab });
+      } catch {
+        /* storage full or gone: the next cold open just reads again */
+      }
+      return lab;
+    })
+    .catch((e) => {
+      set({ labLoading: false, labError: /** @type {any} */ (e).message || String(e) });
+      return null;
+    })
+    .finally(() => {
+      labRead = null;
+    });
+  return labRead;
+}
+
+/** Reads the lab in a moment, for a live change that arrives in a burst. */
+export function reloadLabSoon() {
+  clearTimeout(labReadTimer);
+  labReadTimer = setTimeout(() => loadLab({ quiet: true }), 500);
+}
+
+/** @param {LabSnapshot|null} lab @param {any} ref a Unit by id, slug or key */
+export const findUnitIn = (lab, ref) => lab?.units.find((u) => u.id === ref || u.slug === ref || u.key === ref) || null;
+
+/** @param {any} ref a Unit by id, slug or key */
+export const findUnit = (ref) => findUnitIn(state.lab, ref);
+
+/** @type {Set<(ev:any) => void>} */
+const labWatchers = new Set();
+/**
+ * Subscribes to new lab events. A Unit view filters by its own unit_id and reloads; a
+ * History tab appends the event it was given rather than reading the page again.
+ * @param {(ev:any) => void} fn
+ */
+export function watchLab(fn) {
+  labWatchers.add(fn);
+  return () => labWatchers.delete(fn);
+}
+
+/** @type {EventSource|null} */
+let labStream = null;
+/**
+ * Opens the lab's event stream once. EventSource reconnects by itself, so a dropped line
+ * is not this client's problem the way it is for the shell socket: the shell says offline,
+ * and the stream comes back on its own.
+ */
+function startLabStream() {
+  if (labStream) return;
+  try {
+    labStream = new EventSource('/api/v1/events/stream');
+  } catch {
+    return; // no EventSource in this browser: the read still works, live updates do not
+  }
+  labStream.onmessage = (e) => {
+    let ev;
+    try {
+      ev = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    if (!ev || !ev.kind) return;
+    for (const fn of labWatchers) fn(ev);
+    // Every event in this stream is a lab event, and any of them can change a tile.
+    reloadLabSoon();
+  };
+}
+
+/**
+ * Makes sure the lab is being read and watched. Called by the views that show it, so a
+ * client that never opens them never holds a stream open.
+ */
+export function ensureLab() {
+  startLabStream();
+  if (!state.lab && !state.labLoading) loadLab();
+}
+
+window.addEventListener('bench:reconnected', () => {
+  if (state.lab) loadLab({ quiet: true });
+});
 
 // Messages for one session: transcript events and streaming text. A session pane
 // subscribes while it is open, and the server only sends what is watched.

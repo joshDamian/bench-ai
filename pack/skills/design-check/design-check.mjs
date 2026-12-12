@@ -115,16 +115,19 @@ function pageAudit(opts) {
    * Whether an on-purpose clamp is cutting this element off. A single-line box with an
    * ellipsis - a name and its note, a path, a title - keeps its children and its inline
    * boxes at their full width and draws them away short; the boxes stick out of the clamp
-   * by design, and none of it is the page being wider than the screen.
+   * by design, and none of it is the page being wider than the screen. A scroll container
+   * (overflow-x auto, scroll or hidden) cuts its content off the same way: its children
+   * may be wider than the screen, but they cannot make the page scroll, and one of them
+   * being at full width is the scroller working, not the page overflowing.
    * @param {any} el
    */
   const clamped = (el) => {
     for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
       const cs = getComputedStyle(n);
       if (cs.overflowX === 'visible') continue;
-      if (cs.textOverflow !== 'ellipsis') return false;
       const r = n.getBoundingClientRect();
-      return r.left >= -1 && r.right <= clientWidth + 1;
+      if (r.left < -1 || r.right > clientWidth + 1) return false;
+      return cs.textOverflow === 'ellipsis' || cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'hidden';
     }
     return false;
   };

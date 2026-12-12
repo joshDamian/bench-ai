@@ -117,14 +117,20 @@ func (r *Registry) PublicHost() string {
 
 // appOriginHost builds <slug>.apps.<host>, keeping the port the person reached Bench on. A
 // Bench behind a proxy on 443 has no port to keep; one reached directly on a port needs it,
-// or the browser would look for the App on port 80 and find nothing. An IP literal gives a
-// name that usually cannot be resolved, and the native clients do not use it.
+// or the browser would look for the App on port 80 and find nothing. A loopback IP literal
+// is the one case a name can still be made: browsers resolve every *.localhost to loopback,
+// so 127.0.0.1 becomes localhost, and the frame embeds instead of showing a DNS error. Any
+// other IP literal gives a name that usually cannot be resolved, and the native clients do
+// not use it.
 func appOriginHost(slug, requestHost string) string {
 	host, port := requestHost, ""
 	if h, p, err := net.SplitHostPort(requestHost); err == nil {
 		host, port = h, p
 	}
 	host = strings.Trim(host, "[]")
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		host = "localhost"
+	}
 	if host == "" || slug == "" {
 		return ""
 	}

@@ -190,6 +190,8 @@ export function Icon({ name, size = 16 }) {
     activity: 'M1.5 8h2.6l1.5-4.4L8 12.6l1.4-4.6h5.1',
     // A speech bubble, for Ask Bench.
     ask: 'M2.5 3.5h11v7.5H7.5l-3 2.5V11h-2z',
+    // A flask, for the Lab: the Systems are experiments that keep running.
+    flask: 'M6 2h4M6.5 2v3.3L3.2 11a1.9 1.9 0 0 0 1.6 3h6.4a1.9 1.9 0 0 0 1.6-3L9.5 5.3V2',
   };
   return html`<svg class="ic" width=${size} height=${size} viewBox="0 0 16 16" aria-hidden="true"><path d=${paths[name] || ''} /></svg>`;
 }

@@ -29,12 +29,27 @@ async function call(method, p, body) {
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 
 // A Bench that was already running is gated as it is: nothing is added to it, and the
-// routes are made from the work it already has.
+// routes are made from the work it already has. A route whose id this Bench does not have
+// is dropped by design-check.sh rather than gated with a literal `{name}` in it - a page
+// nobody asked for is the one thing a gate must never report as clean.
 if (folder === '--pick') {
   const s = await call('GET', '/api/state');
   const task = s.tasks.find((/** @type {any} */ t) => t.state === 'active' && s.sessions.some((/** @type {any} */ x) => x.task_id === t.id)) || s.tasks[0];
   const project = task ? task.project_id : s.projects[0]?.id;
   const checkout = s.sessions.find((/** @type {any} */ x) => !x.task_id && x.project_id === project) || s.sessions.find((/** @type {any} */ x) => !x.task_id);
+  // The lab: a live System that has a broken promise is the most useful Unit page to gate,
+  // and an App with `open` is the only kind that has a frame. Both are absent on a server
+  // that does not serve the lab, and the routes for them are dropped there.
+  let unit, app;
+  try {
+    const lab = await call('GET', '/api/v1/units?full=1');
+    const live = (lab.units || []).filter((/** @type {any} */ u) => u.stage === 'live');
+    const systems = live.filter((/** @type {any} */ u) => u.kind === 'system');
+    unit = (systems.find((/** @type {any} */ u) => (u.promises || []).some((/** @type {any} */ p) => p.state?.state === 'broken')) || systems[0])?.slug;
+    app = (live.find((/** @type {any} */ u) => u.kind === 'app' && u.declared?.open) || live.find((/** @type {any} */ u) => u.kind === 'app'))?.slug;
+  } catch {
+    /* no lab API here; the lab routes are dropped */
+  }
   // A project with nothing in it at all, for the empty-project route. It has to have no
   // tasks and no sessions, not merely none active: the route is the project view with
   // nothing in flight, and a project that is merely quiet paints the same screen as one
@@ -46,12 +61,14 @@ if (folder === '--pick') {
   // A checkout session the usage limit has paused, for the pause bar. Any session that has
   // one will do; with none, the route falls back to the plain checkout session.
   const paused = s.sessions.find((/** @type {any} */ x) => x.pause && x.project_id === project && !x.task_id) || checkout;
-  const ids = { project, task: task?.id, taskSession: s.sessions.find((/** @type {any} */ x) => x.task_id === task?.id)?.id, session: checkout?.id, paused: paused?.id, emptyProject: empty?.id, ask: ask?.id };
+  const ids = {
+    project, task: task?.id, taskSession: s.sessions.find((/** @type {any} */ x) => x.task_id === task?.id)?.id,
+    session: checkout?.id, paused: paused?.id, emptyProject: empty?.id, ask: ask?.id, unit, app,
+  };
+  // An id this Bench does not have is reported and left out; the routes that need it are
+  // dropped by the gate, not gated with a literal placeholder in the URL.
   const missing = Object.entries(ids).filter(([, v]) => !v).map(([k]) => k);
-  if (missing.length) {
-    console.error(`The running Bench has no ${missing.join(', ')} to gate. Stop it and let the gate start a seeded one.`);
-    process.exit(2);
-  }
+  if (missing.length) console.error(`this Bench has no ${missing.join(', ')}; those routes are skipped`);
   console.log(JSON.stringify(ids));
   process.exit(0);
 }

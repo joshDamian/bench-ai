@@ -169,11 +169,16 @@ body{
   font:var(--text-md)/1.5 var(--font-ui);
   -webkit-font-smoothing:antialiased;
 }
+/* The browser's own surfaces, in the app's hand: a caret, a checkbox, a scrollbar,
+   a selection. Left at the defaults they stay light on a dark page. */
+:root{color-scheme:dark;caret-color:var(--accent);accent-color:var(--accent);scrollbar-color:var(--line-strong) transparent}
+::selection{background:color-mix(in srgb,var(--accent) 32%,transparent);color:var(--text)}
 button,input,select,textarea{font:inherit;color:inherit}
 h1,h2,h3{margin:0 0 var(--space-2);font-weight:650}
-h1{font-size:var(--text-xl)}
-h2{font-size:var(--text-lg);color:var(--text)}
-h3{font-size:var(--text-md);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+h1{font-size:var(--text-xl);text-wrap:balance}
+h2{font-size:var(--text-lg);color:var(--text);text-wrap:balance}
+h3{font-size:var(--text-md);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;text-wrap:balance}
+p{text-wrap:pretty}
 /* The browser's default margins are for a document, not for an app: a paragraph
    or a figure inside a grid or flex container never has a neighbour to collapse
    with, so the ~16px it carries is added to the container's own gap. Every
@@ -718,6 +723,10 @@ body{background:var(--bg);color:var(--text);font-family:var(--font-ui);font-size
 .side-settings:hover,.side-settings.active{color:var(--text);background:var(--surface-2)}
 
 .main{display:flex;flex-direction:column;min-width:0;min-height:0;overflow-y:auto}
+/* A page is a flex item, so it must be free to be narrower than its widest row: the
+   sideways scrollers inside it (tabs, Apps, a manifest) clip themselves, not the page. */
+.main>.page{min-width:0}
+.lab-page>.section,.lab-page>.lab-intent-band{min-width:0}
 .topbar{display:none;align-items:center;gap:var(--space-1);padding:var(--space-2) var(--space-3);padding-top:max(var(--space-2),env(safe-area-inset-top));border-bottom:1px solid var(--line);background:var(--surface-rail);position:sticky;top:0;z-index:5}
 .topbar-title{font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scrim{position:fixed;inset:0;background:var(--scrim);z-index:20}
@@ -1484,3 +1493,169 @@ a.badge{text-decoration:none}
 @media(max-width:860px){.task-bar{padding:0 var(--space-3) var(--space-2)}.task-bar-cmd{display:none}}
 .update{margin-top:var(--space-4);padding-top:var(--space-3);border-top:1px solid var(--line)}
 .update h3{margin:0;font-size:var(--text-md)}
+
+/* ---- the lab ----
+   Home, the Unit page and the App frame (Design-brief.md). Health is always a dot plus a
+   word: the dot for a glance down the grid, the fact line for the person who stops to read
+   the tile, and the colour never carries the meaning alone. */
+.hdot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--line-strong)}
+.hdot-good{background:var(--good)}
+.hdot-warn{background:var(--warn)}
+.hdot-bad{background:var(--bad)}
+.hdot-info{background:var(--info)}
+.hdot-neutral{background:var(--line-strong)}
+.hdot-warn.dot-waiting-wash{box-shadow:0 0 0 3px var(--warn-bg)}
+
+/* The sidebar leads with the Lab, and the Systems that need someone are nested under it. */
+.side-lab{display:grid;grid-template-columns:minmax(0,1fr);gap:1px}
+.side-lab-head{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2);border-radius:var(--radius-sm);color:var(--text);text-decoration:none;font-weight:650;font-size:var(--text-md)}
+.side-lab-head:hover{background:var(--surface-2)}
+.side-lab-head.active{background:var(--surface-2);box-shadow:inset 2px 0 0 var(--accent)}
+.side-lab .side-item{padding-left:var(--space-6)}
+.side-foot{display:grid;gap:1px;padding-top:var(--space-2);border-top:1px solid var(--line);margin-top:auto}
+
+.lab-page{position:relative;display:flex;flex-direction:column;gap:var(--space-5);padding-bottom:0}
+.lab-hello h1{margin:0;font-size:var(--text-xl)}
+.lab-hello p{margin:var(--space-1) 0 0}
+.lab-more{font-size:var(--text-sm);text-decoration:none;display:inline-block;margin-top:var(--space-2)}
+a.lab-more{color:var(--accent)}
+.lab-more:hover{text-decoration:underline}
+.lab-reading{margin:var(--space-2) 0 0}
+
+/* Needs you: the only tinted part of Home. A broken promise, a stopped part, an approval. */
+.needs-list>.list-row.need{align-items:flex-start;background:linear-gradient(90deg,var(--warn-bg),transparent 60%);box-shadow:inset 2px 0 0 var(--warn)}
+.need{display:flex;justify-content:space-between;gap:var(--space-4)}
+.need-main{display:grid;gap:var(--space-1);min-width:0}
+.need-title{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.need-title .row-title{min-width:0}
+.need-meta{font-size:var(--text-sm);min-width:0;overflow-wrap:anywhere}
+.need-meta a{color:inherit}
+.need-approval{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2)}
+.need-approval .approval{background:transparent;border:0;padding:0}
+
+/* Systems: a tile is a name, a purpose and the worst fact, in that order. */
+.lab-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--space-3)}
+.lab-tile{display:grid;gap:var(--space-1);padding:var(--space-4);background:var(--surface-1);border:1px solid var(--line);border-radius:var(--radius-sm);color:inherit;text-decoration:none;min-width:0}
+.lab-tile:hover{border-color:var(--accent-dim);background:var(--surface-2)}
+.lab-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lab-tile-head{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.lab-tile-name{font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lab-tile-area{font-size:var(--text-xs);margin-left:auto;white-space:nowrap}
+.lab-tile-purpose{font-size:var(--text-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lab-tile-fact{font-size:var(--text-sm);color:var(--muted);overflow-wrap:anywhere}
+.lab-tile-fact.fact-bad{color:var(--bad)}
+.lab-tile-fact.fact-warn{color:var(--warn)}
+.lab-tile-fact.fact-info{color:var(--info)}
+
+/* Apps are chips: a thing you open, not a thing you check. */
+.lab-apps{display:flex;flex-wrap:wrap;gap:var(--space-3)}
+.lab-app{display:grid;justify-items:center;gap:var(--space-1);width:88px;color:inherit;text-decoration:none;min-width:0}
+.lab-app-icon{position:relative;width:56px;height:56px;display:grid;place-items:center;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius);font-size:var(--text-xl);font-weight:650;color:var(--text)}
+.lab-app-icon .hdot{position:absolute;right:-2px;bottom:-2px;box-shadow:0 0 0 2px var(--bg)}
+.lab-app:hover .lab-app-icon{border-color:var(--accent-dim);background:var(--surface-3)}
+.lab-app-name{font-size:var(--text-sm);text-align:center;max-width:88px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;line-height:1.25}
+.lab-app:hover .lab-app-name{color:var(--text)}
+.lab-draft .row-title{font-weight:550}
+.lab-draft .badge{margin-left:var(--space-1)}
+
+/* The intent input: one filled control, at the foot of the column, above the tab bar. */
+.lab-intent-band{position:sticky;bottom:0;margin-top:auto;padding:var(--space-3) 0 var(--space-4);background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-1)}
+.lab-intent{display:flex;gap:var(--space-2);align-items:center}
+.lab-intent-input{flex:1;min-width:0;padding:var(--space-3) var(--space-4);background:var(--surface-1);border:1px solid var(--line-strong);border-radius:var(--radius);color:var(--text);font-size:var(--text-md)}
+.lab-intent-input::placeholder{color:var(--muted)}
+.lab-intent-input:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent-dim)}
+.lab-intent-go{flex:none}
+.lab-intent-hint{font-size:var(--text-xs)}
+.lab-intent-large .lab-intent-input{font-size:var(--text-md)}
+.lab-first{max-width:560px;margin:max(var(--space-7),8vh) auto 0;display:grid;gap:var(--space-3);text-align:center}
+.lab-first h1{margin:0;font-size:var(--text-xl)}
+.lab-first .lab-intent-hint{display:none}
+
+/* ---- one Unit ---- */
+.unit-head{align-items:flex-start}
+.unit-head-main{min-width:0}
+.unit-name-row{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.unit-name-row h1{margin:0}
+.unit-purpose{margin:var(--space-1) 0 0;max-width:64ch}
+.unit-primary{flex:none}
+.unit-problems{margin:var(--space-1) 0 0;padding-left:var(--space-5);display:grid;gap:var(--space-1);font-size:var(--text-sm)}
+.unit-problems code{font-family:var(--font-mono);color:var(--muted)}
+.unit-tabs{display:flex;gap:var(--space-1);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;margin-bottom:var(--space-2)}
+.unit-tabs a{flex:none;padding:var(--space-2) var(--space-3);color:var(--muted);text-decoration:none;font-size:var(--text-sm);font-weight:600;border-bottom:2px solid transparent;white-space:nowrap}
+.unit-tabs a:hover{color:var(--text)}
+.unit-tabs a.on{color:var(--text);border-bottom-color:var(--accent)}
+.unit-none{margin:var(--space-2) 0 0}
+.unit-foot{margin-top:var(--space-4);padding-top:var(--space-3);border-top:1px solid var(--line);overflow-wrap:anywhere}
+
+.promise-row{align-items:flex-start}
+.promise-main{display:grid;gap:var(--space-1);min-width:0}
+.promise-says{font-weight:550;overflow-wrap:anywhere}
+.promise-result{font-size:var(--text-sm);overflow-wrap:anywhere}
+.part-row{align-items:flex-start}
+.part-main{display:grid;gap:var(--space-1);min-width:0}
+.part-name{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.part-name .row-title{font-weight:550}
+.part-says{font-size:var(--text-sm)}
+.part-facts{overflow-wrap:anywhere}
+.part-status{font-size:var(--text-sm);flex:none;white-space:nowrap}
+
+.unit-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-4)}
+.unit-link-group h3{margin:0 0 var(--space-1);font-size:var(--text-sm);color:var(--muted);font-weight:600;text-transform:none;letter-spacing:normal}
+.chip-row{display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.link-chip{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-1) var(--space-2);border:1px solid var(--line);border-radius:999px;color:var(--text);text-decoration:none;font-size:var(--text-sm);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+a.link-chip:hover{border-color:var(--accent-dim);background:var(--surface-2)}
+.link-chip.missing{color:var(--bad);border-color:var(--bad-line);background:var(--bad-bg)}
+.link-chip-kind{color:var(--muted);font-size:var(--text-xs)}
+
+.history-day{margin-bottom:var(--space-4)}
+.history-day-head{margin:0 0 var(--space-1);font-size:var(--text-sm);color:var(--muted);font-weight:600}
+.history-row{display:grid;grid-template-columns:44px minmax(0,1fr);gap:var(--space-2);align-items:baseline}
+.history-row.caused{margin-left:var(--space-5);border-left:2px solid var(--line)}
+.history-time{white-space:nowrap}
+.history-main{min-width:0}
+.history-actor{font-size:var(--text-sm)}
+.manifest-yaml{margin:0;padding:var(--space-4);background:var(--surface-sunken);border:1px solid var(--line);border-radius:var(--radius-sm);overflow:auto;max-height:60vh;white-space:pre;tab-size:2}
+
+/* ---- the App frame ----
+   The frame is the App's origin. The bar above it belongs to Bench and stays thin: the App
+   is the content, and every pixel the bar takes is a pixel of the App. */
+.frame-route .main{overflow:hidden}
+.frame-route .topbar{display:none}
+.app-frame{display:flex;flex-direction:column;height:100dvh;min-height:0;overflow:hidden}
+.app-bar{display:flex;align-items:center;gap:var(--space-2);height:44px;flex:none;padding:0 var(--space-3);background:var(--surface-rail);border-bottom:1px solid var(--line)}
+.app-bar-name{display:flex;align-items:center;gap:var(--space-2);font-weight:650;min-width:0;overflow:hidden}
+.app-bar-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-bar .btn{margin-left:0}
+.app-bar-name + .btn{margin-left:auto}
+.app-bar-back{display:none}
+.app-bar-narrow{display:none}
+.app-iframe{flex:1;width:100%;border:0;background:var(--bg);min-height:0}
+.app-loading{flex:1;display:grid;place-items:center}
+.app-down{flex:1;display:grid;place-items:center;padding:var(--space-4)}
+.app-down-card{max-width:460px;display:grid;gap:var(--space-3);padding:var(--space-5);background:var(--surface-1);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-1)}
+.app-down-card h2{margin:0;font-size:var(--text-lg)}
+
+@media(max-width:860px){
+  .app-frame{height:calc(100dvh - env(safe-area-inset-top))}
+  .app-bar{padding-top:env(safe-area-inset-top);height:auto;min-height:44px}
+  .app-bar-back{display:inline-flex}
+  .app-bar-wide{display:none}
+  .app-bar-narrow{display:inline}
+  .app-bar .btn.sm{padding:0 var(--space-2);font-size:var(--text-xs)}
+  .app-bar{gap:var(--space-1)}
+  .app-bar-name{flex:1}
+  .lab-tile{padding:var(--space-3);gap:var(--space-1)}
+  .lab-grid{grid-template-columns:minmax(0,1fr)}
+  .lab-tile-purpose,.lab-tile-area{display:none}
+  .lab-apps{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:var(--space-1)}
+  .lab-app{flex:none}
+  .lab-intent-band{padding-bottom:max(var(--space-3),env(safe-area-inset-bottom))}
+  .need{flex-wrap:wrap}
+  .need>.btn{align-self:flex-start}
+  .unit-primary{width:100%;justify-content:center}
+  .unit-head{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3)}
+  .unit-links{grid-template-columns:minmax(0,1fr)}
+  .part-row{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-1)}
+  .part-status{white-space:normal}
+  .history-row{grid-template-columns:38px minmax(0,1fr)}
+}

@@ -53,7 +53,12 @@ node -e '
   const [file, ids, out, url] = process.argv.slice(1);
   const c = JSON.parse(fs.readFileSync(file, "utf8"));
   const id = JSON.parse(ids);
-  c.routes = c.routes.map((r) => r.replace(/\{(\w+)\}/g, (_, k) => id[k]));
+  c.routes = c.routes.map((r) => r.replace(/\{(\w+)\}/g, (_, k) => id[k] === undefined ? `{${k}}` : id[k]));
+  // A route whose id this Bench does not have is skipped: the URL would otherwise hold a
+  // literal {name} and paint a page nobody asked for.
+  const dropped = c.routes.filter((r) => /\{\w+\}/.test(r));
+  if (dropped.length) console.error("design-check: skipping routes with no id on this Bench: " + dropped.join(", "));
+  c.routes = c.routes.filter((r) => !/\{\w+\}/.test(r));
   c.url = url;
   fs.writeFileSync(out, JSON.stringify(c));
 ' .bench/design-check.json "$IDS" "$WORK/config.json" "$URL" || exit 2

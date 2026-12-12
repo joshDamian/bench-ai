@@ -794,3 +794,39 @@ func TestAppProxyStreamsAsItArrives(t *testing.T) {
 		t.Fatalf("the first chunk waited %s: the proxy buffered the stream", waited)
 	}
 }
+
+// A person on this machine opens Bench at 127.0.0.1. Every *.localhost name resolves to
+// loopback in the browser, but *.127.0.0.1 does not, so the App origin must say localhost or
+// the frame is a DNS error. Any other host - a name, a LAN address - is kept as reached.
+func TestAppOriginOnALoopbackAddressUsesLocalhost(t *testing.T) {
+	cases := []struct{ slug, host, want string }{
+		{"demo", "127.0.0.1:4781", "demo.apps.localhost:4781"},
+		{"demo", "127.0.0.1", "demo.apps.localhost"},
+		{"demo", "[::1]:4781", "demo.apps.localhost:4781"},
+		{"demo", "localhost:4781", "demo.apps.localhost:4781"},
+		{"demo", "bench.example.com", "demo.apps.bench.example.com"},
+		{"demo", "192.168.1.9:4781", "demo.apps.192.168.1.9:4781"},
+		{"", "127.0.0.1:4781", ""},
+	}
+	for _, c := range cases {
+		if got := appOriginHost(c.slug, c.host); got != c.want {
+			t.Errorf("appOriginHost(%q, %q) = %q, want %q", c.slug, c.host, got, c.want)
+		}
+	}
+}
+
+// The same rule reaches the answer the client acts on.
+func TestOpenAppOriginFromLoopbackIsResolvable(t *testing.T) {
+	_, s, _, _, _ := appSite(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	rec := doRequest(s, "POST", "http://127.0.0.1:4781/api/v1/units/demo/open", "127.0.0.1:4781", nil, nil)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	res, _ := ParseJSON(rec.Body.String()).(*Obj)
+	if got := res.Str("origin"); got != "http://demo.apps.localhost:4781" {
+		t.Fatalf("origin = %q: a browser at 127.0.0.1 cannot resolve it", got)
+	}
+	if url := res.Str("url"); !strings.HasPrefix(url, "http://demo.apps.localhost:4781/") {
+		t.Fatalf("url = %q", url)
+	}
+}

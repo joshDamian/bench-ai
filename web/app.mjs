@@ -1,14 +1,18 @@
 // The shell: routing, the sidebar of projects and their work, and the gates for a
 // device that is not paired.
-import { html, render, useEffect, useState, recall, remember, sessionStatus } from './lib.mjs';
-import { useStore, refresh, connect } from './api.mjs';
+import { html, render, useEffect, useRef, useState, recall, remember, sessionStatus } from './lib.mjs';
+import { useStore, refresh, connect, ensureLab } from './api.mjs';
 import './install.mjs';
 import { ToastContainer } from './components/toast.mjs';
 import { ConfirmHost } from './components/confirm.mjs';
 import { ThemeTrigger, ThemePickerHost } from './components/theme-picker.mjs';
 import { Dot, sessionsStatus, Icon } from './components/ui.mjs';
+import { HealthDot, needsAttention, unitHref } from './lab.mjs';
 import { TabBar } from './components/tabbar.mjs';
-import { Home, AddProject } from './views/home.mjs';
+import { Lab } from './views/lab.mjs';
+import { UnitView } from './views/unit.mjs';
+import { AppFrame } from './views/app-frame.mjs';
+import { Home as Projects, AddProject } from './views/home.mjs';
 import { Inbox } from './views/inbox.mjs';
 import { SessionsList } from './views/sessions.mjs';
 import { Dashboard } from './views/dashboard.mjs';
@@ -19,7 +23,10 @@ import { Settings } from './views/settings.mjs';
 import { Pair, Unpaired } from './views/pair.mjs';
 import { AskView } from './views/ask.mjs';
 
-// #/                              projects
+// #/                              the Lab (Home)
+// #/projects                      the projects on disk, formerly Home
+// #/u/:id[/:tab]                  one System or App: overview, parts, history, manifest
+// #/u/:id/open                    an App in a frame on its own origin
 // #/inbox                         what is waiting on you
 // #/sessions                      every session, flat
 // #/dashboard                     what the machine is costing, and who is holding it
@@ -34,6 +41,11 @@ import { AskView } from './views/ask.mjs';
 function parse() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'pair') return { view: 'pair', code: parts[1] };
+  if (parts[0] === 'projects') return { view: 'projects' };
+  if (parts[0] === 'u' && parts[1]) {
+    if (parts[2] === 'open') return { view: 'app-frame', unitRef: parts[1] };
+    return { view: 'unit', unitRef: parts[1], tab: parts[2] };
+  }
   if (parts[0] === 'inbox') return { view: 'inbox' };
   if (parts[0] === 'sessions') return { view: 'sessions' };
   if (parts[0] === 'dashboard') return { view: 'dashboard' };
@@ -74,6 +86,8 @@ function Sidebar({ route, onNavigate, onAdd }) {
   const tasks = useStore((s) => s.tasks);
   const sessions = useStore((s) => s.sessions);
   const approvals = useStore((s) => s.approvals);
+  const lab = useStore((s) => s.lab);
+  const attention = (lab?.units || []).filter((u) => u.stage !== 'archived' && needsAttention(u));
   // The badge is for a line that has dropped, not for one still being dialled: a socket is
   // closed until it opens, and the shell paints first. See `dropped` in api.mjs.
   const dropped = useStore((s) => s.dropped);
@@ -92,6 +106,16 @@ function Sidebar({ route, onNavigate, onAdd }) {
         <${ThemeTrigger} align="end" />
       </div>
       ${approvals.length ? html`<a class="side-waiting" href="#/inbox" onClick=${onNavigate}><${Dot} status="waiting" /> ${approvals.length} waiting on you</a>` : null}
+      <div class="side-lab">
+        <a class="side-lab-head ${route.view === 'home' ? 'active' : ''}" href="#/" onClick=${onNavigate}><${Icon} name="flask" /><span>Lab</span></a>
+        ${attention.length
+          ? attention.map(
+              (u) => html`<a class="side-item ${route.view === 'unit' && (route.unitRef === u.id || route.unitRef === u.slug) ? 'active' : ''}" href=${unitHref(u)} onClick=${onNavigate} key=${u.key}>
+                <${HealthDot} state=${u.state} /><span>${u.name}</span>
+              </a>`
+            )
+          : null}
+      </div>
       <div class="side-projects">
         ${projects.map((p) => {
           const pt = tasks.filter((t) => t.project_id === p.id && t.state === 'active');
@@ -122,10 +146,12 @@ function Sidebar({ route, onNavigate, onAdd }) {
           `;
         })}
       </div>
-      <a class="side-settings ${route.view === 'ask' || route.view === 'ask-session' ? 'active' : ''}" href="#/ask" onClick=${onNavigate}><${Icon} name="ask" /> Ask Bench</a>
-      <a class="side-settings ${route.view === 'dashboard' ? 'active' : ''}" href="#/dashboard" onClick=${onNavigate}><${Icon} name="activity" /> Dashboard</a>
-      <button class="side-settings" type="button" onClick=${() => { onNavigate(); onAdd(); }}><${Icon} name="plus" /> Add project</button>
-      <a class="side-settings ${route.view === 'settings' ? 'active' : ''}" href="#/settings" onClick=${onNavigate}><${Icon} name="gear" /> Settings</a>
+      <div class="side-foot">
+        <a class="side-settings ${route.view === 'ask' || route.view === 'ask-session' ? 'active' : ''}" href="#/ask" onClick=${onNavigate}><${Icon} name="ask" /> Ask Bench</a>
+        <a class="side-settings ${route.view === 'dashboard' ? 'active' : ''}" href="#/dashboard" onClick=${onNavigate}><${Icon} name="activity" /> Dashboard</a>
+        <button class="side-settings" type="button" onClick=${() => { onNavigate(); onAdd(); }}><${Icon} name="plus" /> Add project</button>
+        <a class="side-settings ${route.view === 'settings' ? 'active' : ''}" href="#/settings" onClick=${onNavigate}><${Icon} name="gear" /> Settings</a>
+      </div>
     </nav>
   `;
 }
@@ -139,14 +165,22 @@ function Main({ route }) {
   if (route.view === 'project') return html`<${ProjectView} key=${route.projectId} projectId=${route.projectId} />`;
   if (route.view === 'task') return html`<${TaskView} key=${route.taskId} projectId=${route.projectId} taskId=${route.taskId} sessionId=${route.sessionId} tab=${route.tab} />`;
   if (route.view === 'session') return html`<div class="session-page"><${SessionPane} key=${route.sessionId} sessionId=${route.sessionId} onArchived=${() => (location.hash = `#/p/${route.projectId}`)} /></div>`;
-  return html`<${Home} />`;
+  if (route.view === 'projects') return html`<${Projects} />`;
+  if (route.view === 'unit') return html`<${UnitView} key=${route.unitRef} unitRef=${route.unitRef} tab=${route.tab} />`;
+  if (route.view === 'app-frame') return html`<${AppFrame} key=${route.unitRef} unitRef=${route.unitRef} />`;
+  return html`<${Lab} />`;
 }
 
 function title(route, s) {
   if (route.view === 'settings') return 'Settings';
   if (route.view === 'inbox') return 'Inbox';
   if (route.view === 'sessions') return 'Sessions';
+  if (route.view === 'home') return 'Lab';
+  if (route.view === 'projects') return 'Projects';
   if (route.view === 'dashboard') return 'Dashboard';
+  if (route.view === 'unit' || route.view === 'app-frame') {
+    return s.lab?.units.find((u) => u.id === route.unitRef || u.slug === route.unitRef)?.name || 'Unit';
+  }
   if (route.view === 'ask') return 'Ask Bench';
   if (route.view === 'ask-session') return s.sessions.find((x) => x.id === route.sessionId)?.title || 'Ask Bench';
   const p = s.projects.find((x) => x.id === route.projectId);
@@ -164,10 +198,20 @@ function App() {
   const waiting = useStore((s) => s.approvals.length);
   const [drawer, setDrawer] = useState(false);
   const [adding, setAdding] = useState(false);
+  const mainRef = useRef(null);
+
+  // A new screen starts at its top. A person who scrolled Home down and then opened a Unit
+  // wants that Unit's name, not the middle of its parts list.
+  useEffect(() => {
+    mainRef.current?.scrollTo(0, 0);
+  }, [route]);
 
   useEffect(() => {
     document.title = route.view === 'home' ? 'Bench' : `${heading} · Bench`;
   }, [heading, route.view]);
+  // Home, the sidebar's attention list and a Unit page all read the lab; it is read once
+  // here and kept current from its event stream.
+  useEffect(() => ensureLab(), []);
   useEffect(() => setDrawer(false), [location.hash]);
   // The number of things waiting on a person, on the app icon itself: a glance at a
   // lock screen says whether it is worth opening. Cleared by passing 0.
@@ -183,16 +227,23 @@ function App() {
   if (unauthorized) return html`<${Unpaired} />`;
   if (!ready) return html`<div class="gate muted">Connecting…</div>`;
 
-  const back = route.view === 'task' || route.view === 'session' ? `#/p/${route.projectId}` : route.view === 'ask-session' ? '#/ask' : route.view === 'project' || route.view === 'settings' || route.view === 'ask' ? '#/' : null;
-  // The tab bar belongs to the top-level screens only. A task or a conversation is a
-  // place you went into, and it keeps the height.
-  const top = ['home', 'inbox', 'sessions', 'dashboard', 'settings'].includes(route.view);
+  const back =
+    route.view === 'task' || route.view === 'session' ? `#/p/${route.projectId}`
+      : route.view === 'ask-session' ? '#/ask'
+        : route.view === 'project' || route.view === 'settings' || route.view === 'ask' || route.view === 'dashboard' ? '#/'
+          : route.view === 'unit' ? '#/'
+            : route.view === 'app-frame' ? '#/' // the frame bar carries its own Back
+              : null;
+  // The tab bar belongs to the five top-level screens only. A task, a Unit, a conversation
+  // or an App in its frame is a place you went into, and it keeps the height.
+  const top = ['home', 'projects', 'inbox', 'sessions', 'settings'].includes(route.view);
+  const frame = route.view === 'app-frame';
 
   return html`
-    <div class="shell ${drawer ? 'drawer-open' : ''} ${top ? 'has-tabbar' : ''}">
+    <div class="shell ${drawer ? 'drawer-open' : ''} ${top ? 'has-tabbar' : ''} ${frame ? 'frame-route' : ''}">
       <${Sidebar} route=${route} onNavigate=${() => setDrawer(false)} onAdd=${() => setAdding(true)} />
       ${drawer ? html`<div class="scrim" onClick=${() => setDrawer(false)}></div>` : null}
-      <main class="main">
+      <main class="main" ref=${mainRef}>
         <header class="topbar">
           <button class="btn ghost icon-only" type="button" aria-label="Menu" onClick=${() => setDrawer(true)}><${Icon} name="menu" /></button>
           ${back ? html`<a class="btn ghost icon-only" href=${back} aria-label="Back"><${Icon} name="back" /></a>` : null}

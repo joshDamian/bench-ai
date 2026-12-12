@@ -7,11 +7,13 @@ import { html } from '../lib.mjs';
 import { useStore } from '../api.mjs';
 import { Icon } from './ui.mjs';
 
+// Lab first: the work is the Systems, and Projects are where their files live. Dashboard
+// moved into the drawer - five destinations are what fits a thumb.
 const TABS = [
+  { id: 'home', label: 'Lab', href: '#/', icon: 'flask' },
   { id: 'inbox', label: 'Inbox', href: '#/inbox', icon: 'inbox' },
   { id: 'sessions', label: 'Sessions', href: '#/sessions', icon: 'list' },
-  { id: 'dashboard', label: 'Dashboard', href: '#/dashboard', icon: 'activity' },
-  { id: 'home', label: 'Projects', href: '#/', icon: 'folder' },
+  { id: 'projects', label: 'Projects', href: '#/projects', icon: 'folder' },
   { id: 'settings', label: 'Settings', href: '#/settings', icon: 'gear' },
 ];
 
@@ -19,7 +21,7 @@ export function TabBar({ route }) {
   const waiting = useStore((s) => s.approvals.length);
   const working = useStore((s) => s.sessions.filter((x) => x.status === 'running').length);
   const badgeFor = (id) => (id === 'inbox' && waiting ? waiting : id === 'sessions' && working ? working : 0);
-  const active = route.view === 'home' ? 'home' : route.view;
+  const active = route.view === 'home' ? 'home' : route.view === 'projects' ? 'projects' : route.view;
 
   return html`
     <nav class="tabbar" aria-label="Primary">
