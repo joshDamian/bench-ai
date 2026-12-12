@@ -1,0 +1,401 @@
+# Systems, Apps and the supervisor: manifest and registry design
+
+Status: draft for review, 2026-12-12. The vision is in `notes/agentic-home-lab-vision.md`. This document is how to build it.
+
+## Summary
+
+Each thing in the lab is a Unit, declared in a YAML manifest that lives in git next to its code. A Unit is a System (it does work on its own and keeps promises), an App (a UI that people and agents open) or a Resource (something others depend on that does not run, such as a knowledge base). Bench indexes every manifest into a registry. On each machine, a supervisor keeps what runs in line with what is declared. Each change, start, failure, approval and agent action is written to one durable event log. Clients, operators and notifications all read from that log.
+
+Git holds what should be true, Bench's database holds what is true now, and the event log holds what happened. Nothing else is a source of truth.
+
+## 1. Design goals
+
+1. It must survive growth without a rewrite: from 9 Units to hundreds, from one machine to many, and from two kinds of part to many.
+2. Agents and the person use the same objects through the same API. A UI action that has no tool does not exist, and the reverse is also true.
+3. Each change can be reviewed and undone. Declared state changes only through a manifest diff.
+4. It is safe with money. A part that can spend money cannot get more freedom by accident, and every action passes one gate.
+5. Nothing in Bench code is specific to this lab. Trading exists only in manifests and checks.
+
+## 2. Objects
+
+```
+Type ──instantiates──▶ Unit ◀──uses── Unit
+                        │
+           ┌────────────┼─────────────┬───────────┐
+         Parts       Promises       Policy      Links (Apps it opens)
+           │            │
+        Runner        Check
+           │
+        Machine
+```
+
+| Object | What it is | Where it lives |
+|---|---|---|
+| Unit | A System, App or Resource with a stable ID | Manifest in git; indexed in `units` |
+| Type | A template for Units of one kind: shared parts layout, promise kinds, runbook outline, inputs | Manifest in git (a type library), versioned |
+| Part | One runnable thing in a Unit: a service, a schedule, a job, an agent run | Inside the Unit manifest |
+| Promise | A written health promise with a check | Inside the Unit manifest |
+| Policy | What actors may do to this Unit without asking | Inside the Unit manifest |
+| Machine | The server, a worker, the Mac. Each has labels and capabilities | `workers` table (exists today) |
+| Event | One thing that happened, append-only | `events` table |
+| Goal | An outcome that can span Units or have none (later) | Out of scope for phase 1 |
+
+Kind and stage are two different fields. Kind is what a Unit is: `system`, `app` or `resource`. Stage is where a Unit is in its life: `draft`, `live` or `archived`. A draft System and a live App are both valid, so the lifecycle works the same for every kind.
+
+## 3. The manifest
+
+### Where it lives
+
+Each repository has a `.bench/units/` folder with one file per Unit, for example `.bench/units/hyperliquid-trader.yaml`. A Unit's `root` is a path relative to the repository. This is how several Units share one folder: the trader, the meme hunter and both FX nodes all live in `research/trading`.
+
+A file per Unit keeps diffs small and avoids merge conflicts when two agents change two Units. A single file per repository would conflict all the time.
+
+Types live in a type library: `.bench/types/<name>.yaml` in any repository, or in Bench's own library at `~/.bench/types/` for types that span projects. A Unit names its type with a version, `type: fx-liquidity-node@1`, so changing a type never silently changes the Units that already use it.
+
+### Identity
+
+`id` is a ULID that Bench writes when it creates the Unit and that never changes. `name` is what you say out loud, and you can change it freely. Links, events and history all point at the `id`, so a renamed or moved Unit keeps everything. Renaming FX ops to HyperFX Simplex node is a one-line change.
+
+### Example: a System with a type
+
+```yaml
+# .bench/units/hyperfx-simplex-node.yaml
+schema: bench/unit@1
+id: 01JF3Q8T6M2W1N0Y7R5K4C9D2E
+kind: system
+stage: live
+name: HyperFX Simplex node
+purpose: Agent-managed FX liquidity on HyperFX and Simplex. Prices quotes and keeps cNGN and dollar inventory in its band.
+type: fx-liquidity-node@1
+root: trading
+area: Money
+
+inputs:               # what the type asks each instance for
+  venue: hyperfx
+  pair: cNGN/USD
+  band: [0.2, 0.8]
+
+parts:
+  portal:
+    kind: service
+    run: .venv/bin/python fxops/serve.py
+    listen: 127.0.0.1:8770
+    restart: always
+  collect:
+    kind: schedule
+    every: 5m
+    run: .venv/bin/python fxops/collect.py
+  price:
+    kind: schedule
+    every: 15m
+    run: .venv/bin/python hyperfx/price.py --apply
+  topup:
+    kind: schedule
+    cron: "5,20,35,50 * * * *"
+    run: .venv/bin/python hyperfx/topup.py --go
+    spends: money       # marks the part for the policy gate
+  review:
+    kind: agent         # a Claude run, as today's schedules start
+    cron: "40 6 * * 1"
+    prompt: Write the weekly fxops review from fxops/review.py's output.
+
+promises:
+  rates-fresh:
+    says: FX rates are less than 10 minutes old
+    check: { fresh: { file: fxops/state/rates.json, within: 10m } }
+  portal-answers:
+    says: The portal answers
+    check: { http: { part: portal, path: /healthz } }
+  inventory-in-band:
+    says: cNGN share stays between 20% and 80%
+    check: { script: manager/checks/hyperfx_band.py, every: 5m }
+    severity: high
+
+uses: [vault, trading-kb]
+apps: [hyperfx-portal]
+
+policy:
+  restart: auto
+  manifest_change: ask
+  spend: { ask_above: 200 USD, daily_cap: 500 USD }
+
+secrets: [hyperfx-agent-key]   # names in Bench's secret store, never values
+runbook: trading/fxops/README.md
+operator: { on: true, wake: [promise_broken, part_crashed] }
+```
+
+### Example: an App that a System owns
+
+```yaml
+# .bench/units/trader-dashboard.yaml
+schema: bench/unit@1
+id: 01JF3Q9A1B2C3D4E5F6G7H8J9K
+kind: app
+stage: live
+name: Trader dashboard
+owner: hyperliquid-trader        # archived with it; shown on its page
+root: trading
+parts:
+  web:
+    kind: service
+    run: .venv/bin/python -m harness.serve --host 127.0.0.1 --port 8765
+    listen: 127.0.0.1:8765
+    restart: always
+open: { mode: embed, part: web, path: / }
+promises:
+  opens: { says: The dashboard opens, check: { http: { part: web, path: /healthz } } }
+```
+
+### Example: a standalone App
+
+```yaml
+# .bench/units/vault.yaml
+schema: bench/unit@1
+id: 01JF3QA7Z9Y8X7W6V5T4S3R2Q1
+kind: app
+stage: live
+name: Vault
+purpose: One place for every wallet on the lab. Balances, swaps, bridges, sends.
+root: trading
+parts:
+  web:
+    kind: service
+    run: .venv/bin/python -m vault.serve
+    listen: tailnet:8899
+    needs: [tailnet]
+    restart: always
+open: { mode: embed, part: web, isolate: strict }
+policy: { spend: { ask_above: 0 USD } }   # an agent always asks before the Vault sends anything
+```
+
+### Schema rules
+
+- `schema: bench/unit@1` is required. Bench reads every older version it has ever shipped and writes only the newest. This is the main protection for long life.
+- Unknown keys are kept and reported, not dropped, so a newer manifest read by an older Bench does not lose data.
+- Bench publishes the schema as JSON Schema at `/api/schema/unit`. Agents validate before they write, and the UI builds its forms from it.
+
+## 4. The registry
+
+### What is stored where
+
+| Store | Holds | Who writes it |
+|---|---|---|
+| Git (manifests) | Declared state: parts, promises, policy, links | Bench only, as a commit on behalf of the person or an agent |
+| `units` table | An index of manifests: id, name, kind, stage, repo, path, git hash, parsed JSON | The indexer |
+| `unit_state` table | Observed state: each part's status, PID or unit, machine, last start, last exit; each promise's state | Supervisors |
+| `events` table | Everything that happened | Everyone, append-only |
+| `approvals` table | Asks that wait for the person, with their answer | The gate |
+| Secret store | Secret values, encrypted at rest | The person, through the UI |
+
+The index is rebuilt from git at any time, so it can never become the source of truth by accident.
+
+### How a change happens
+
+1. An actor (the person in the UI, an agent through a tool, or an operator) proposes a change as a patch to a manifest.
+2. Bench validates it against the schema, then runs it through the gate (section 8). The answer is allow, ask or deny.
+3. Once allowed, Bench writes the file and commits it with the actor as author: `Bench (operator: hyperfx-simplex-node)` or `Joshua Avoaja`. The commit message says why.
+4. The indexer sees the new hash, updates `units`, and writes a `unit.changed` event.
+5. Each supervisor reconciles the parts it runs.
+
+Agents never edit `.bench/units/*.yaml` with a plain file write. The tool rejects it and points to `unit_apply`. Without this rule, changes would skip the gate.
+
+### Indexing
+
+The indexer reads `.bench/units/` and `.bench/types/` from each project's main checkout at HEAD. A Unit in a task worktree is a proposal, not a live Unit, until it is merged. This gives Units the same review path as code.
+
+## 5. The supervisor
+
+### One brain, local hands
+
+The registry decides what should run where. On each machine, a local supervisor makes it run. On the server, the supervisor is inside bench-go. On a worker or the Mac, it is inside the worker process, which already holds sticky services (`serviceInfo` in `workers.go`).
+
+A local supervisor does not start processes itself. It hands them to the machine's own init system, through the runner for that machine:
+
+| Runner | Machine | How | Why |
+|---|---|---|---|
+| `systemd` | Linux with a user systemd | `systemd-run --user --unit=bench-<unit>-<part>` and transient timers | Parts survive a Bench restart or upgrade, get a cgroup for CPU and memory limits, and log to journald. This box already runs `stream-trader` this way. |
+| `launchd` | macOS | A generated plist in `~/Library/LaunchAgents/bench.*` | The same reasons, on the Mac |
+| `native` | Containers and anything without an init system | A built-in supervisor with restart backoff and log files | The fallback that works everywhere |
+
+This choice matters for long life. A trading service must not stop because Bench was redeployed. Process supervision is a solved problem, and Bench should use what the OS already does well.
+
+### Part kinds
+
+Each kind is a runner plugin with one contract: `apply(spec)`, `stop()`, `status()`, `logs(since)`. Adding a kind adds a plugin, not a new model.
+
+| Kind | What it is |
+|---|---|
+| `service` | Runs all the time. `restart: always`, `on-failure` or `never`. It can declare `listen`. |
+| `schedule` | A command on `every` or `cron`, with a timeout and no overlap by default |
+| `job` | A one-off command, such as the 7-day Polymarket recorder, that ends on its own |
+| `agent` | A Claude run on a schedule, an event or a page watch. This is today's `schedules` table, now owned by a Unit. |
+| `observed` | A process that Bench watches but does not run. Used only during migration (section 11). |
+
+### Placement
+
+A part says what it needs: `needs: [tailnet, browser-session:melee, gpu]`. Machines advertise labels, which already exist in the workers table. The registry places each part on a machine that has all its needs, and keeps it there. It moves a part only when the machine is gone for longer than the part's `move_after`, which is off by default for anything that holds state. The person can pin a part with `on: mac`.
+
+### Logs
+
+Each part's output goes to the init system's log (journald, the unified log, or a file). Bench reads it on demand, through the runner, and does not copy it into SQLite. Events keep only the lines that matter: the last 50 lines on a crash.
+
+## 6. Promises
+
+A promise is a sentence plus a check. Built-in check kinds are shortcuts. Every one of them compiles to the same result shape, which is the research manager's existing contract:
+
+```json
+{"status": "ok|warn|fail", "summary": "...", "facts": {}, "action": "..."}
+```
+
+| Check | Measures |
+|---|---|
+| `up` | The part is running |
+| `http` | A URL answers 2xx within a time |
+| `fresh` | A file, a log or a table changed within a time |
+| `silence` | A log had no line matching a pattern for a time (alerts on errors) |
+| `metric` | A number from a command or URL is within limits |
+| `script` | Any script that prints the contract. The manager's checks move here unchanged. |
+
+Each promise moves through `kept`, `at_risk`, `broken` and `recovering`. It needs `fail_after` failures in a row to break (default 2) and `recover_after` passes to recover (default 2), so one slow answer does not page anyone. Each change of state is an event, and only events wake operators and send notifications.
+
+Checks run where the part runs, so a check on a worker does not need network access from the server.
+
+## 7. Events
+
+One table, append-only:
+
+```
+events(id INTEGER PK, at TEXT, unit_id TEXT, part TEXT, kind TEXT,
+       actor_kind TEXT, actor_id TEXT, summary TEXT, data JSON, caused_by INTEGER)
+index (unit_id, at), (kind, at), (actor_id, at)
+```
+
+- `kind` uses dotted names: `part.started`, `part.crashed`, `promise.broken`, `unit.changed`, `approval.asked`, `approval.answered`, `operator.acted`, `app.opened`.
+- `actor_kind` is `person`, `agent` (with the session ID), `operator`, `supervisor` or `schedule`. Every change has an author.
+- `caused_by` links a fix to the failure that started it, so the history reads as a story: broken, then the operator woke, then the fix was proposed, approved and applied, and then the promise recovered.
+- The in-memory `Emitter` (`events.go`) stays for live fan-out to clients. It is fed from the table, so what clients see and what is stored are the same.
+
+Retention: raw events are kept for 180 days, then compacted into one daily summary per Unit. The operator also writes what matters into the runbook. At an estimate of a million events a month, SQLite in WAL mode with these indexes is enough. The table keeps `unit_id` and `at` on every row so that it can later be split by time without a schema change.
+
+Today's `activity` and `task_log` tables become views over `events` in a later phase, so there is one history and not three.
+
+## 8. Policy and the gate
+
+Every action on a Unit, from any actor, passes one function:
+
+```
+Gate(actor, unit, action, amount?) → allow | ask(reason) | deny(reason)
+```
+
+Policy comes from three layers, and the strictest wins: Bench defaults, the Unit's `policy`, then the person's overrides, which are stored in the database and shown on the Unit's page. Actions include `restart`, `stop`, `manifest_change`, `secret_read`, `spend`, `send` and `delete`.
+
+`ask` writes an approval and an `approval.asked` event, and notifies the person's devices. The action waits for the answer. "Always allow fixes like this" is a person override that the gate records with its scope, so it is visible and can be revoked.
+
+Today's unattended spending caps (`spending.go`) become one rule in the gate. They are not a separate system.
+
+The gate controls what goes through Bench. A part that holds a private key can still spend directly in its own code, as the harness does today. For those parts, the gate only controls who may start them, change them or raise their limits. Their own limits, such as `harness/core.py`'s risk engine, stay in their code. This is stated here so that nobody believes the gate covers more than it does.
+
+## 9. Dependencies
+
+`uses` lists other Units. It has three effects:
+
+1. Impact. If the Vault breaks a promise, every System that uses it shows as degraded with the reason, and their operators get one shared event, not many alarms.
+2. Order. The supervisor starts the parts a Unit depends on first.
+3. Safety. Bench refuses to archive a Unit while live Units still use it, and names them.
+
+## 10. Opening Apps
+
+An App's `open` says how it opens:
+
+| Mode | How |
+|---|---|
+| `embed` | Inside the Bench client, through the App proxy |
+| `browser` | In a browser tab that Bench controls, for sites that refuse to be framed |
+| `native` | A Mac app, through `mac_open` |
+
+### The App proxy
+
+Today's preview proxy (`proxyPreview`, `server-go/bench/server.go`) is the starting point, but I read it and found four gaps that must be fixed for daily use:
+
+1. It has a 30-second client timeout and copies the body without flushing. Server-sent events and long responses stall or are cut off.
+2. WebSocket upgrades are taken by Bench's own socket handler before the proxy route, so a live App cannot hold a socket through it.
+3. It removes every `Cookie` header in both directions. This protects Bench's token, but it breaks any App that has its own login.
+4. The App's pages share Bench's origin. In the web client, an App's script could call `/api/...`, and the browser would attach the person's Bench cookie.
+
+The design that fixes all four: each embedded App gets its own origin. In the native clients this is a custom scheme per App (`bench-app://<id>/`), handled in the WKWebView or Android WebView. In the web client it is a subdomain per App (`<id>.apps.<bench-host>`). The proxy for that origin authenticates the person with a short-lived, App-scoped ticket, not the Bench token. It passes through the App's own cookies, streams bodies with flushing and no total timeout, and proxies WebSockets. With `isolate: strict`, which the Vault uses, the App gets no Bench bridge at all.
+
+For an App on a worker or the Mac, the proxy reaches it over the worker's existing link, as boards already do (`boardHost` in `jobs.go`).
+
+## 11. Lifecycle and migration
+
+### Lifecycle
+
+`draft`, then `live`, then `archived`, for every kind. A draft has a manifest from day one, so nothing runs without one. Moving from draft to live is a manifest change that also adds promises and an operator. The operator proposes it, and the gate asks the person. Archiving stops all parts, keeps the manifest, events and runbook, and archives the Apps the Unit owns.
+
+### Bringing in what runs today
+
+Each running process is adopted in three steps, one part at a time:
+
+1. Observe. Bench writes the manifest with the part as `kind: observed` and a matcher (the command pattern, the cron line, or the systemd unit). Bench checks promises against it but does not touch it. Cron still runs it.
+2. Take over. After the part's promises have held for a set time (7 days by default), the person approves the takeover. Bench removes the cron line or stops the old unit, and starts the part through its runner in the same step. The old line is kept in the event, so the step can be undone.
+3. Clean up. Home-made watchdogs, such as the `harness.serve` health check, are deleted, because `restart: always` and promises replace them.
+
+The `harness.serve` restart loop is fixed by step 3 at no extra cost. Its manifest says `listen: 127.0.0.1:8765`, and the supervisor checks that address.
+
+## 12. API and tools
+
+All of it goes under `/api/v1/`, so the API can change later without breaking clients that already exist.
+
+| REST | Agent tool | Does |
+|---|---|---|
+| `GET /units`, `GET /units/{id}` | `unit_list`, `unit_get` | The registry with observed state |
+| `POST /units/{id}/apply` | `unit_apply` | Proposes a manifest patch through the gate |
+| `POST /units` | `unit_create` | Creates a draft, optionally from a type |
+| `POST /units/{id}/parts/{p}/{restart,stop,start}` | `part_control` | Through the gate |
+| `GET /units/{id}/parts/{p}/logs` | `part_logs` | From the runner |
+| `GET /events?unit=&kind=&since=` and a live stream | `events_query` | History and live updates |
+| `GET /approvals`, `POST /approvals/{id}` | none | The person answers. Agents cannot. |
+| `GET /types` | `type_list` | The type library |
+| `POST /units/{id}/open` | `app_open` | Returns a ticket and the App's origin |
+
+A session that works on a Unit is linked to it (`sessions.unit_id`). It gets the Unit's runbook, recent events and promise states in its context when it starts. This is what makes conversations disposable.
+
+## 13. What exists and what is new
+
+| Exists today | Becomes |
+|---|---|
+| `workers` and their labels, the durable `job_queue` | Machines and placement |
+| Worker sticky services (`serviceInfo`) | The local supervisor on workers and the Mac |
+| `schedules` (agent runs, page watches) | The `agent` part kind, owned by a Unit |
+| `Spending` caps | One rule in the gate |
+| `activity`, `task_log` | Views over `events` |
+| The preview proxy, boards | The App proxy |
+| `Emitter` | Live fan-out, fed from `events` |
+| The research manager's checks | `script` promises, unchanged |
+
+| New | |
+|---|---|
+| The manifest schema, the indexer and the `units` table | |
+| `unit_state`, `events`, `approvals` and the secret store | |
+| The runners: systemd, launchd and native | |
+| The gate | |
+| The App proxy with per-App origins | |
+
+## 14. Build phases
+
+Each phase ships on its own and leaves the lab working.
+
+1. Registry, read-only. The schema, the indexer, `units` and `events`, the REST and tool reads, and `observed` parts with `up` and `http` promises. Write the research manifests. Bench sees the whole lab and changes nothing. The conformance cases are written in this phase.
+2. The supervisor on this server. The systemd runner, the `service` and `schedule` kinds, the gate with restart and manifest_change, and the takeover step. Move the Melee farm first, because it is the smallest and does not touch the money Systems, and then the dashboards.
+3. Promises in full and the App proxy. All check kinds with hysteresis, the per-App origins and tickets, and notifications from events.
+4. Clients. The new home and the Unit and App views on Mac and Android, after `Design-brief.md` is rewritten.
+5. Operators, types and workers. Operator agents that wake on events, the type library, and the native and launchd runners for workers and the Mac.
+6. Money Systems take-over. The Hyperliquid trader, the meme hunter and both FX nodes, each after its promises have held for 7 days under observation.
+
+## 15. Decisions on the open questions (Joshua, 2026-12-12)
+
+1. Secrets: files now, a store later. Keys stay as files with mode 0600, and a manifest names them with `secret_files:`. An encrypted Bench store comes in a later phase. Services can start even when Bench is down.
+2. The systemd runner works on this box: lingering is on for `dev` (`loginctl show-user dev` gives `Linger=yes`), and `stream-trader` is active as a user unit.
+3. A Unit with no code gets a small git repository that Bench creates and manages, so every Unit has a history and the same review path.
+4. Only Joshua approves for now. The schema keeps room for named approvers per Unit later.
+5. All the remodelling work goes on one branch, `systems`. Bench splits and merges the work itself until the new model works end to end. It does not go through the usual PR review.
