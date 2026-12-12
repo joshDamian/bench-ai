@@ -354,6 +354,7 @@ All of it goes under `/api/v1/`, so the API can change later without breaking cl
 | `POST /units/{id}/parts/{p}/{restart,stop,start}` | `part_control` | Through the gate |
 | `GET /units/{id}/parts/{p}/logs` | `part_logs` | From the runner |
 | `GET /events?unit=&kind=&since=` and a live stream | `events_query` | History and live updates |
+| `POST /check` | none | Runs the checks that are due now, without waiting for the loop |
 | `GET /approvals`, `POST /approvals/{id}` | none | The person answers. Agents cannot. |
 | `GET /types` | `type_list` | The type library |
 | `POST /units/{id}/open` | `app_open` | Returns a ticket and the App's origin |

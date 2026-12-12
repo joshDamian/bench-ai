@@ -1604,6 +1604,74 @@ func (s *Server) routesInit() {
 		time.AfterFunc(50*time.Millisecond, s.Shutdown)
 		return O("ok", true), nil
 	})
+	s.labRoutes()
+}
+
+// labRoutes serves the registry under /api/v1. The version prefix is deliberate: apps that
+// exist today must keep working when the shape of a Unit changes.
+func (s *Server) labRoutes() {
+	lab := s.Svc.Lab
+	s.route("GET", "/api/v1/units", func(c *ctxt) (any, error) {
+		filter := UnitQuery{Kind: q(c, "kind"), Stage: q(c, "stage"), Area: q(c, "area"),
+			Project: q(c, "project"), Health: q(c, "health"), Search: q(c, "q"), Sort: q(c, "sort")}
+		full := q(c, "full") == "1" || q(c, "full") == "true"
+		return lab.Units(filter, full), nil
+	})
+	s.route("GET", "/api/v1/units/:id", func(c *ctxt) (any, error) {
+		return lab.Unit(c.params[0], q(c, "project"))
+	})
+	s.route("GET", "/api/v1/types", func(c *ctxt) (any, error) {
+		return lab.Types(q(c, "kind")), nil
+	})
+	s.route("GET", "/api/v1/events", func(c *ctxt) (any, error) {
+		before, err := intParam(c, "before")
+		if err != nil {
+			return nil, err
+		}
+		limit, err := intParam(c, "limit")
+		if err != nil {
+			return nil, err
+		}
+		return lab.Events(LabEventQuery{Unit: q(c, "unit"), Kind: q(c, "kind"), Actor: q(c, "actor"),
+			Since: q(c, "since"), Until: q(c, "until"), Before: int64(before), Limit: int(limit)}), nil
+	})
+	unitSchema := func(c *ctxt) (any, error) { return UnitJSONSchema(), nil }
+	typeSchema := func(c *ctxt) (any, error) { return TypeJSONSchema(), nil }
+	s.route("GET", "/api/v1/schema/unit", unitSchema)
+	s.route("GET", "/api/v1/schema/type", typeSchema)
+	// The path docs/SYSTEMS.md names, kept as an alias so an agent that read the design and an
+	// agent that read the API both find it.
+	s.route("GET", "/api/schema/unit", unitSchema)
+	s.route("GET", "/api/schema/type", typeSchema)
+	s.route("POST", "/api/v1/index", func(c *ctxt) (any, error) {
+		if !c.auth.local && c.auth.device == nil {
+			return nil, fail("Only the person can reindex the lab", 403)
+		}
+		lab.IndexAll()
+		return lab.Meta(), nil
+	})
+	// Check now: run the checks that are due without waiting for the loop. A person who has
+	// just changed a manifest does not want to guess when the next round is.
+	s.route("POST", "/api/v1/check", func(c *ctxt) (any, error) {
+		if !c.auth.local && c.auth.device == nil {
+			return nil, fail("Only the person can check the lab", 403)
+		}
+		lab.CheckDue()
+		return lab.Meta(), nil
+	})
+}
+
+// intParam reads a whole number from the query, or 0 when it is absent.
+func intParam(c *ctxt, name string) (int, error) {
+	raw := q(c, name)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fail(name+" must be a whole number of 0 or more", 400)
+	}
+	return n, nil
 }
 
 func atoi(s string) int {
@@ -1841,6 +1909,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := s.who(r)
 	if auth == nil {
 		writeJSON(w, r, O("error", "unauthorized"), 401)
+		return
+	}
+	if u.Path == "/api/v1/events/stream" && r.Method == "GET" {
+		s.labEventsStream(w, r, auth)
 		return
 	}
 	if m := previewRe.FindStringSubmatch(u.Path); m != nil {
@@ -2440,6 +2512,7 @@ func (s *Server) Listen() error {
 	if loopbackBind.MatchString(s.Host) {
 		fmt.Println("Other devices: run `bench share`, then pair from Settings or `bench pair`.")
 	}
+	s.Svc.Lab.Start()
 	go func() {
 		s.http.Serve(ln)
 	}()

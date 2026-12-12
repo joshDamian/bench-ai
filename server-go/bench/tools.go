@@ -26,7 +26,8 @@ var manifestsJSON []byte
 
 var manifests = func() *Obj { return ParseJSON(string(manifestsJSON)).(*Obj) }()
 
-var ReadOnlyTools = map[string]bool{"task_status": true, "task_diff": true, "list_tasks": true, "get_task": true, "list_sessions": true, "session_status": true, "list_models": true, "wait_for_session": true, "list_artifacts": true, "social_read": true}
+var ReadOnlyTools = map[string]bool{"task_status": true, "task_diff": true, "list_tasks": true, "get_task": true, "list_sessions": true, "session_status": true, "list_models": true, "wait_for_session": true, "list_artifacts": true, "social_read": true,
+	"unit_list": true, "unit_get": true, "events_query": true, "type_list": true}
 
 const toolPrefix = "mcp__bench__"
 
@@ -1628,6 +1629,10 @@ func BenchServer(svc *Service, sessionID string) *MCPServer {
 				quoted("the end of the output", textTail(out, checkTail))), nil
 		})
 	}
+
+	// The lab registry. Read-only: a session reads what is running and why, and changes
+	// nothing except through the gate.
+	labTools(svc, tools)
 
 	mcp := newMCP("bench", tools)
 	if _, ok := tools["bench_exec"]; ok {

@@ -7476,5 +7476,1598 @@
     "content-type": "application/json; charset=utf-8"
    }
   }
+ },
+ {
+  "name": "lab: reindex",
+  "value": {
+   "status": 200,
+   "body": {
+    "at": "<at>",
+    "every_seconds": 30,
+    "error": "",
+    "projects": [
+     {
+      "id": "<id2>",
+      "name": "Fresh One",
+      "commit": "<sha5>",
+      "units": 0,
+      "types": 0,
+      "error": ""
+     },
+     {
+      "id": "<id1>",
+      "name": "repo",
+      "commit": "<sha6>",
+      "units": 2,
+      "types": 1,
+      "error": ""
+     },
+     {
+      "id": "<id21>",
+      "name": "Research",
+      "commit": "<sha7>",
+      "units": 0,
+      "types": 0,
+      "error": ""
+     }
+    ],
+    "checked_at": "",
+    "check_every_seconds": 10,
+    "check_error": ""
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: check now",
+  "value": {
+   "status": 200,
+   "body": {
+    "at": "<at>",
+    "every_seconds": 30,
+    "error": "",
+    "projects": [
+     {
+      "id": "<id2>",
+      "name": "Fresh One",
+      "commit": "<sha5>",
+      "units": 0,
+      "types": 0,
+      "error": ""
+     },
+     {
+      "id": "<id1>",
+      "name": "repo",
+      "commit": "<sha6>",
+      "units": 2,
+      "types": 1,
+      "error": ""
+     },
+     {
+      "id": "<id21>",
+      "name": "Research",
+      "commit": "<sha7>",
+      "units": 0,
+      "types": 0,
+      "error": ""
+     }
+    ],
+    "checked_at": "<time>",
+    "check_every_seconds": 10,
+    "check_error": ""
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: units",
+  "value": {
+   "status": 200,
+   "body": {
+    "units": [
+     {
+      "id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+      "slug": "vault",
+      "key": "<key>",
+      "kind": "system",
+      "stage": "live",
+      "name": "Vault",
+      "purpose": "Holds the secrets.",
+      "type": "",
+      "area": "",
+      "owner": "",
+      "root": "",
+      "project": {
+       "id": "<id1>",
+       "name": "repo"
+      },
+      "path": ".bench/units/vault.yaml",
+      "commit": "<sha6>",
+      "git_hash": "<sha8>",
+      "indexed_at": "<time>",
+      "state": "unknown",
+      "valid": true,
+      "attention": 3,
+      "problems": [],
+      "counts": {
+       "parts": 0,
+       "parts_up": 0,
+       "promises": 0,
+       "kept": 0,
+       "at_risk": 0,
+       "broken": 0,
+       "recovering": 0,
+       "unknown": 0
+      }
+     },
+     {
+      "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+      "slug": "hyperliquid-trader",
+      "key": "<key>",
+      "kind": "system",
+      "stage": "live",
+      "name": "Hyperliquid trader",
+      "purpose": "Trades perps on Hyperliquid.",
+      "type": "",
+      "area": "Money",
+      "owner": "",
+      "root": "",
+      "project": {
+       "id": "<id1>",
+       "name": "repo"
+      },
+      "path": ".bench/units/hyperliquid-trader.yaml",
+      "commit": "<sha6>",
+      "git_hash": "<sha9>",
+      "indexed_at": "<time>",
+      "state": "unknown",
+      "valid": true,
+      "attention": 3,
+      "problems": [],
+      "counts": {
+       "parts": 1,
+       "parts_up": 0,
+       "promises": 0,
+       "kept": 0,
+       "at_risk": 0,
+       "broken": 0,
+       "recovering": 0,
+       "unknown": 0
+      }
+     }
+    ],
+    "count": 2,
+    "counts": {
+     "total": 2,
+     "health": {
+      "kept": 0,
+      "at_risk": 0,
+      "broken": 0,
+      "recovering": 0,
+      "unknown": 2
+     },
+     "kind": {
+      "system": 2,
+      "app": 0,
+      "resource": 0
+     },
+     "stage": {
+      "draft": 0,
+      "live": 2,
+      "archived": 0
+     }
+    },
+    "index": {
+     "at": "<at>",
+     "every_seconds": 30,
+     "error": "",
+     "projects": [
+      {
+       "id": "<id2>",
+       "name": "Fresh One",
+       "commit": "<sha5>",
+       "units": 0,
+       "types": 0,
+       "error": ""
+      },
+      {
+       "id": "<id1>",
+       "name": "repo",
+       "commit": "<sha6>",
+       "units": 2,
+       "types": 1,
+       "error": ""
+      },
+      {
+       "id": "<id21>",
+       "name": "Research",
+       "commit": "<sha7>",
+       "units": 0,
+       "types": 0,
+       "error": ""
+      }
+     ],
+     "checked_at": "<time>",
+     "check_every_seconds": 10,
+     "check_error": ""
+    }
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: units of a kind",
+  "value": {
+   "status": 200,
+   "body": {
+    "units": [
+     {
+      "id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+      "slug": "vault",
+      "key": "<key>",
+      "kind": "system",
+      "stage": "live",
+      "name": "Vault",
+      "purpose": "Holds the secrets.",
+      "type": "",
+      "area": "",
+      "owner": "",
+      "root": "",
+      "project": {
+       "id": "<id1>",
+       "name": "repo"
+      },
+      "path": ".bench/units/vault.yaml",
+      "commit": "<sha6>",
+      "git_hash": "<sha8>",
+      "indexed_at": "<time>",
+      "state": "unknown",
+      "valid": true,
+      "attention": 3,
+      "problems": [],
+      "counts": {
+       "parts": 0,
+       "parts_up": 0,
+       "promises": 0,
+       "kept": 0,
+       "at_risk": 0,
+       "broken": 0,
+       "recovering": 0,
+       "unknown": 0
+      }
+     },
+     {
+      "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+      "slug": "hyperliquid-trader",
+      "key": "<key>",
+      "kind": "system",
+      "stage": "live",
+      "name": "Hyperliquid trader",
+      "purpose": "Trades perps on Hyperliquid.",
+      "type": "",
+      "area": "Money",
+      "owner": "",
+      "root": "",
+      "project": {
+       "id": "<id1>",
+       "name": "repo"
+      },
+      "path": ".bench/units/hyperliquid-trader.yaml",
+      "commit": "<sha6>",
+      "git_hash": "<sha9>",
+      "indexed_at": "<time>",
+      "state": "unknown",
+      "valid": true,
+      "attention": 3,
+      "problems": [],
+      "counts": {
+       "parts": 1,
+       "parts_up": 0,
+       "promises": 0,
+       "kept": 0,
+       "at_risk": 0,
+       "broken": 0,
+       "recovering": 0,
+       "unknown": 0
+      }
+     }
+    ],
+    "count": 2,
+    "counts": {
+     "total": 2,
+     "health": {
+      "kept": 0,
+      "at_risk": 0,
+      "broken": 0,
+      "recovering": 0,
+      "unknown": 2
+     },
+     "kind": {
+      "system": 2,
+      "app": 0,
+      "resource": 0
+     },
+     "stage": {
+      "draft": 0,
+      "live": 2,
+      "archived": 0
+     }
+    },
+    "index": {
+     "at": "<at>",
+     "every_seconds": 30,
+     "error": "",
+     "projects": [
+      {
+       "id": "<id2>",
+       "name": "Fresh One",
+       "commit": "<sha5>",
+       "units": 0,
+       "types": 0,
+       "error": ""
+      },
+      {
+       "id": "<id1>",
+       "name": "repo",
+       "commit": "<sha6>",
+       "units": 2,
+       "types": 1,
+       "error": ""
+      },
+      {
+       "id": "<id21>",
+       "name": "Research",
+       "commit": "<sha7>",
+       "units": 0,
+       "types": 0,
+       "error": ""
+      }
+     ],
+     "checked_at": "<time>",
+     "check_every_seconds": 10,
+     "check_error": ""
+    }
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: units by search",
+  "value": {
+   "status": 200,
+   "body": {
+    "units": [
+     {
+      "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+      "slug": "hyperliquid-trader",
+      "key": "<key>",
+      "kind": "system",
+      "stage": "live",
+      "name": "Hyperliquid trader",
+      "purpose": "Trades perps on Hyperliquid.",
+      "type": "",
+      "area": "Money",
+      "owner": "",
+      "root": "",
+      "project": {
+       "id": "<id1>",
+       "name": "repo"
+      },
+      "path": ".bench/units/hyperliquid-trader.yaml",
+      "commit": "<sha6>",
+      "git_hash": "<sha9>",
+      "indexed_at": "<time>",
+      "state": "unknown",
+      "valid": true,
+      "attention": 3,
+      "problems": [],
+      "counts": {
+       "parts": 1,
+       "parts_up": 0,
+       "promises": 0,
+       "kept": 0,
+       "at_risk": 0,
+       "broken": 0,
+       "recovering": 0,
+       "unknown": 0
+      }
+     }
+    ],
+    "count": 1,
+    "counts": {
+     "total": 2,
+     "health": {
+      "kept": 0,
+      "at_risk": 0,
+      "broken": 0,
+      "recovering": 0,
+      "unknown": 2
+     },
+     "kind": {
+      "system": 2,
+      "app": 0,
+      "resource": 0
+     },
+     "stage": {
+      "draft": 0,
+      "live": 2,
+      "archived": 0
+     }
+    },
+    "index": {
+     "at": "<at>",
+     "every_seconds": 30,
+     "error": "",
+     "projects": [
+      {
+       "id": "<id2>",
+       "name": "Fresh One",
+       "commit": "<sha5>",
+       "units": 0,
+       "types": 0,
+       "error": ""
+      },
+      {
+       "id": "<id1>",
+       "name": "repo",
+       "commit": "<sha6>",
+       "units": 2,
+       "types": 1,
+       "error": ""
+      },
+      {
+       "id": "<id21>",
+       "name": "Research",
+       "commit": "<sha7>",
+       "units": 0,
+       "types": 0,
+       "error": ""
+      }
+     ],
+     "checked_at": "<time>",
+     "check_every_seconds": 10,
+     "check_error": ""
+    }
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: unit by slug",
+  "value": {
+   "status": 200,
+   "body": {
+    "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+    "slug": "hyperliquid-trader",
+    "key": "<key>",
+    "kind": "system",
+    "stage": "live",
+    "name": "Hyperliquid trader",
+    "purpose": "Trades perps on Hyperliquid.",
+    "type": "",
+    "area": "Money",
+    "owner": "",
+    "root": "",
+    "project": {
+     "id": "<id1>",
+     "name": "repo"
+    },
+    "path": ".bench/units/hyperliquid-trader.yaml",
+    "commit": "<sha6>",
+    "git_hash": "<sha9>",
+    "indexed_at": "<time>",
+    "state": "unknown",
+    "valid": true,
+    "attention": 3,
+    "problems": [],
+    "counts": {
+     "parts": 1,
+     "parts_up": 0,
+     "promises": 0,
+     "kept": 0,
+     "at_risk": 0,
+     "broken": 0,
+     "recovering": 0,
+     "unknown": 0
+    },
+    "declared": {
+     "schema": "bench/unit@1",
+     "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+     "kind": "system",
+     "stage": "live",
+     "name": "Hyperliquid trader",
+     "purpose": "Trades perps on Hyperliquid.",
+     "area": "Money",
+     "uses": [
+      "vault"
+     ],
+     "parts": {
+      "trader": {
+       "kind": "observed",
+       "says": "The trader process.",
+       "match": {
+        "process": "stream-trader/conformance"
+       }
+      }
+     }
+    },
+    "parts": [
+     {
+      "name": "trader",
+      "kind": "observed",
+      "says": "The trader process.",
+      "match": {
+       "process": "stream-trader/conformance"
+      },
+      "state": {
+       "status": "down",
+       "detail": "No process matches \"stream-trader/conformance\"",
+       "pid": null,
+       "since": "<time>",
+       "checked_at": "<time>"
+      }
+     }
+    ],
+    "promises": [],
+    "links": {
+     "uses": [
+      {
+       "ref": "vault",
+       "found": true,
+       "id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+       "slug": "vault",
+       "name": "Vault",
+       "kind": "system",
+       "stage": "live",
+       "project": {
+        "id": "<id1>",
+        "name": "repo"
+       }
+      }
+     ],
+     "apps": [],
+     "owner": null
+    }
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: unit by id",
+  "value": {
+   "status": 200,
+   "body": {
+    "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+    "slug": "hyperliquid-trader",
+    "key": "<key>",
+    "kind": "system",
+    "stage": "live",
+    "name": "Hyperliquid trader",
+    "purpose": "Trades perps on Hyperliquid.",
+    "type": "",
+    "area": "Money",
+    "owner": "",
+    "root": "",
+    "project": {
+     "id": "<id1>",
+     "name": "repo"
+    },
+    "path": ".bench/units/hyperliquid-trader.yaml",
+    "commit": "<sha6>",
+    "git_hash": "<sha9>",
+    "indexed_at": "<time>",
+    "state": "unknown",
+    "valid": true,
+    "attention": 3,
+    "problems": [],
+    "counts": {
+     "parts": 1,
+     "parts_up": 0,
+     "promises": 0,
+     "kept": 0,
+     "at_risk": 0,
+     "broken": 0,
+     "recovering": 0,
+     "unknown": 0
+    },
+    "declared": {
+     "schema": "bench/unit@1",
+     "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+     "kind": "system",
+     "stage": "live",
+     "name": "Hyperliquid trader",
+     "purpose": "Trades perps on Hyperliquid.",
+     "area": "Money",
+     "uses": [
+      "vault"
+     ],
+     "parts": {
+      "trader": {
+       "kind": "observed",
+       "says": "The trader process.",
+       "match": {
+        "process": "stream-trader/conformance"
+       }
+      }
+     }
+    },
+    "parts": [
+     {
+      "name": "trader",
+      "kind": "observed",
+      "says": "The trader process.",
+      "match": {
+       "process": "stream-trader/conformance"
+      },
+      "state": {
+       "status": "down",
+       "detail": "No process matches \"stream-trader/conformance\"",
+       "pid": null,
+       "since": "<time>",
+       "checked_at": "<time>"
+      }
+     }
+    ],
+    "promises": [],
+    "links": {
+     "uses": [
+      {
+       "ref": "vault",
+       "found": true,
+       "id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+       "slug": "vault",
+       "name": "Vault",
+       "kind": "system",
+       "stage": "live",
+       "project": {
+        "id": "<id1>",
+        "name": "repo"
+       }
+      }
+     ],
+     "apps": [],
+     "owner": null
+    }
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: unknown unit",
+  "value": {
+   "status": 404,
+   "body": {
+    "error": "No unit named nope"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: types",
+  "value": {
+   "status": 200,
+   "body": {
+    "types": [
+     {
+      "name": "fx-liquidity-node",
+      "version": "1",
+      "ref": "fx-liquidity-node@1",
+      "kind": "system",
+      "purpose": "A node that watches liquidity.",
+      "project": {
+       "id": "<id1>",
+       "name": "repo"
+      },
+      "path": ".bench/types/fx-liquidity-node.yaml",
+      "indexed_at": "<time>",
+      "valid": true,
+      "problems": [],
+      "declared": {
+       "schema": "bench/type@1",
+       "name": "fx-liquidity-node",
+       "version": 1,
+       "kind": "system",
+       "purpose": "A node that watches liquidity.",
+       "inputs": {
+        "pair": {
+         "says": "The trading pair.",
+         "required": true
+        }
+       }
+      }
+     }
+    ],
+    "count": 1,
+    "index": {
+     "at": "<at>",
+     "every_seconds": 30,
+     "error": "",
+     "projects": [
+      {
+       "id": "<id2>",
+       "name": "Fresh One",
+       "commit": "<sha5>",
+       "units": 0,
+       "types": 0,
+       "error": ""
+      },
+      {
+       "id": "<id1>",
+       "name": "repo",
+       "commit": "<sha6>",
+       "units": 2,
+       "types": 1,
+       "error": ""
+      },
+      {
+       "id": "<id21>",
+       "name": "Research",
+       "commit": "<sha7>",
+       "units": 0,
+       "types": 0,
+       "error": ""
+      }
+     ],
+     "checked_at": "<time>",
+     "check_every_seconds": 10,
+     "check_error": ""
+    }
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: events",
+  "value": {
+   "status": 200,
+   "body": {
+    "events": [
+     {
+      "id": 2,
+      "at": "<at>",
+      "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+      "part": "",
+      "kind": "unit.indexed",
+      "actor_kind": "supervisor",
+      "actor_id": "indexer",
+      "summary": "Vault was indexed",
+      "data": {
+       "project": "repo",
+       "path": ".bench/units/vault.yaml",
+       "kind": "system",
+       "stage": "live"
+      },
+      "caused_by": null
+     },
+     {
+      "id": 1,
+      "at": "<at>",
+      "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+      "part": "",
+      "kind": "unit.indexed",
+      "actor_kind": "supervisor",
+      "actor_id": "indexer",
+      "summary": "Hyperliquid trader was indexed",
+      "data": {
+       "project": "repo",
+       "path": ".bench/units/hyperliquid-trader.yaml",
+       "kind": "system",
+       "stage": "live"
+      },
+      "caused_by": null
+     }
+    ],
+    "count": 2,
+    "limit": 100,
+    "next_before": null
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: events since the first",
+  "value": {
+   "status": 200,
+   "body": {
+    "events": [
+     {
+      "id": 2,
+      "at": "<at>",
+      "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+      "part": "",
+      "kind": "unit.indexed",
+      "actor_kind": "supervisor",
+      "actor_id": "indexer",
+      "summary": "Vault was indexed",
+      "data": {
+       "project": "repo",
+       "path": ".bench/units/vault.yaml",
+       "kind": "system",
+       "stage": "live"
+      },
+      "caused_by": null
+     }
+    ],
+    "count": 1,
+    "limit": 100,
+    "next_before": null
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: events of one unit",
+  "value": {
+   "status": 200,
+   "body": {
+    "events": [
+     {
+      "id": 2,
+      "at": "<at>",
+      "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+      "part": "",
+      "kind": "unit.indexed",
+      "actor_kind": "supervisor",
+      "actor_id": "indexer",
+      "summary": "Vault was indexed",
+      "data": {
+       "project": "repo",
+       "path": ".bench/units/vault.yaml",
+       "kind": "system",
+       "stage": "live"
+      },
+      "caused_by": null
+     }
+    ],
+    "count": 1,
+    "limit": 100,
+    "next_before": null
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: unit schema",
+  "value": {
+   "status": 200,
+   "body": {
+    "type": "object",
+    "properties": {
+     "schema": {
+      "type": "string",
+      "const": "bench/unit@1",
+      "description": "The manifest version."
+     },
+     "id": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "A ULID Bench writes once; it never changes."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "system",
+       "app",
+       "resource"
+      ],
+      "description": "What the unit is."
+     },
+     "stage": {
+      "type": "string",
+      "enum": [
+       "draft",
+       "live",
+       "archived"
+      ],
+      "description": "Where the unit is in its life."
+     },
+     "name": {
+      "type": "string",
+      "description": "What you say out loud; change it freely."
+     },
+     "purpose": {
+      "type": "string",
+      "description": "What the unit is for."
+     },
+     "type": {
+      "type": "string",
+      "pattern": "^([a-z0-9][a-z0-9-]*)@([0-9]+)$",
+      "description": "name@version of a type."
+     },
+     "root": {
+      "type": "string",
+      "description": "A path inside the repository."
+     },
+     "area": {
+      "type": "string",
+      "description": "A group for the home screen, such as Money."
+     },
+     "inputs": {
+      "description": "What the type asks each instance for."
+     },
+     "parts": {
+      "type": "object",
+      "propertyNames": {
+       "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "type": "string",
+         "enum": [
+          "service",
+          "schedule",
+          "job",
+          "agent",
+          "observed"
+         ],
+         "description": "What kind of part it is."
+        },
+        "says": {
+         "type": "string",
+         "description": "One line on what the part does."
+        },
+        "run": {
+         "type": "string",
+         "description": "The command, run from the unit's root."
+        },
+        "listen": {
+         "type": "string",
+         "pattern": "^(tailnet|localhost|[0-9a-fA-F:.\\[\\]]+):[0-9]{1,5}$",
+         "description": "host:port it listens on; host is an IP, localhost or tailnet."
+        },
+        "every": {
+         "type": "string",
+         "pattern": "^([0-9]+(s|m|h|d))+$",
+         "description": "How often a schedule runs, such as 5m."
+        },
+        "cron": {
+         "type": "string",
+         "pattern": "^\\s*\\S+(\\s+\\S+){4}\\s*$",
+         "description": "A five-field cron expression."
+        },
+        "restart": {
+         "type": "string",
+         "enum": [
+          "always",
+          "on-failure",
+          "never"
+         ],
+         "description": "When a service restarts."
+        },
+        "needs": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "What the machine must offer, such as tailnet or gpu."
+        },
+        "on": {
+         "type": "string",
+         "description": "Pin the part to a machine."
+        },
+        "prompt": {
+         "type": "string",
+         "description": "What an agent part asks Claude to do."
+        },
+        "spends": {
+         "type": "string",
+         "description": "Marks a part that can spend, such as money."
+        },
+        "timeout": {
+         "type": "string",
+         "pattern": "^([0-9]+(s|m|h|d))+$",
+         "description": "How long one run may take."
+        },
+        "match": {
+         "type": "object",
+         "properties": {
+          "process": {
+           "type": "string",
+           "description": "A regular expression on the full command line."
+          },
+          "cwd": {
+           "type": "string",
+           "description": "A path inside the repository."
+          },
+          "cron": {
+           "type": "string",
+           "description": "A substring of a crontab line."
+          },
+          "systemd": {
+           "type": "string",
+           "pattern": "^[A-Za-z0-9:_.@\\\\-]+$",
+           "description": "A user unit name for systemctl --user."
+          }
+         },
+         "additionalProperties": true,
+         "description": "How to find an observed part that Bench does not run."
+        }
+       },
+       "required": [
+        "kind"
+       ],
+       "additionalProperties": true,
+       "description": "One runnable thing in a unit."
+      },
+      "description": "The runnable things, by name."
+     },
+     "promises": {
+      "type": "object",
+      "propertyNames": {
+       "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "says": {
+         "type": "string",
+         "description": "The promise, in a sentence."
+        },
+        "check": {
+         "type": "object",
+         "properties": {
+          "up": {
+           "description": "The part is running: {part: <name>}."
+          },
+          "http": {
+           "type": "object",
+           "properties": {
+            "part": {
+             "type": "string",
+             "description": "A part with a listen address."
+            },
+            "path": {
+             "type": "string",
+             "description": "The path to ask for."
+            },
+            "url": {
+             "type": "string",
+             "description": "A whole address, instead of part and path."
+            },
+            "within": {
+             "type": "string",
+             "pattern": "^([0-9]+(s|m|h|d))+$",
+             "description": "How long to wait for an answer."
+            }
+           },
+           "additionalProperties": true,
+           "description": "A URL answers 2xx."
+          },
+          "fresh": {
+           "type": "object",
+           "properties": {
+            "file": {
+             "type": "string",
+             "description": "A path inside the repository."
+            },
+            "within": {
+             "type": "string",
+             "pattern": "^([0-9]+(s|m|h|d))+$",
+             "description": "The longest age."
+            }
+           },
+           "required": [
+            "file",
+            "within"
+           ],
+           "additionalProperties": true,
+           "description": "A file, or the newest file in a folder, changed within a time."
+          },
+          "silence": {
+           "description": "A log had no line matching a pattern for a time (not evaluated yet)."
+          },
+          "metric": {
+           "description": "A number is within limits (not evaluated yet)."
+          },
+          "script": {
+           "description": "A script that prints {status, summary, facts, action}: a path, or {run: <command>}."
+          },
+          "every": {
+           "type": "string",
+           "pattern": "^([0-9]+(s|m|h|d))+$",
+           "description": "How often to check."
+          }
+         },
+         "additionalProperties": true,
+         "description": "What the promise checks: exactly one kind."
+        },
+        "severity": {
+         "type": "string",
+         "enum": [
+          "low",
+          "medium",
+          "high",
+          "critical"
+         ],
+         "description": "How bad it is when broken."
+        },
+        "fail_after": {
+         "type": "integer",
+         "minimum": 1,
+         "description": "Failures in a row before it breaks (default 2)."
+        },
+        "recover_after": {
+         "type": "integer",
+         "minimum": 1,
+         "description": "Passes in a row before it recovers (default 2)."
+        },
+        "every": {
+         "type": "string",
+         "pattern": "^([0-9]+(s|m|h|d))+$",
+         "description": "How often to check (default 60s)."
+        }
+       },
+       "required": [
+        "says",
+        "check"
+       ],
+       "additionalProperties": true,
+       "description": "A written health promise with a check."
+      },
+      "description": "The health promises, by name."
+     },
+     "uses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Units this one depends on, by slug or id."
+     },
+     "apps": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Apps this unit opens, by slug or id."
+     },
+     "owner": {
+      "type": "string",
+      "description": "The unit this one belongs to, by slug or id."
+     },
+     "open": {
+      "type": "object",
+      "properties": {
+       "mode": {
+        "type": "string",
+        "enum": [
+         "embed",
+         "browser",
+         "native"
+        ],
+        "description": "Where it opens."
+       },
+       "part": {
+        "type": "string",
+        "description": "The part that serves it."
+       },
+       "path": {
+        "type": "string",
+        "description": "The path to open."
+       },
+       "isolate": {
+        "type": "string",
+        "enum": [
+         "strict",
+         "default"
+        ],
+        "description": "How much of Bench the App may reach."
+       }
+      },
+      "additionalProperties": true,
+      "description": "How an App opens."
+     },
+     "policy": {
+      "description": "What actors may do to this unit without asking."
+     },
+     "secret_files": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "description": "A path inside the repository."
+      },
+      "description": "Paths of secret files, never values."
+     },
+     "runbook": {
+      "type": "string",
+      "description": "A path inside the repository."
+     },
+     "operator": {
+      "type": "object",
+      "properties": {
+       "on": {
+        "type": "boolean",
+        "description": "Whether the operator wakes."
+       },
+       "wake": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "The events that wake it."
+       }
+      },
+      "additionalProperties": true,
+      "description": "The agent that looks after the unit."
+     }
+    },
+    "required": [
+     "schema",
+     "id",
+     "kind",
+     "stage",
+     "name"
+    ],
+    "additionalProperties": true,
+    "description": "A System, App or Resource in the lab.",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "bench/unit@1",
+    "title": "Bench unit manifest"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: type schema",
+  "value": {
+   "status": 200,
+   "body": {
+    "type": "object",
+    "properties": {
+     "schema": {
+      "type": "string",
+      "const": "bench/type@1",
+      "description": "The type version."
+     },
+     "name": {
+      "type": "string",
+      "description": "The type's name."
+     },
+     "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "A whole number; a unit asks for name@version."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "system",
+       "app",
+       "resource"
+      ],
+      "description": "The kind of unit it makes."
+     },
+     "purpose": {
+      "type": "string",
+      "description": "What the type is for."
+     },
+     "inputs": {
+      "type": "object",
+      "propertyNames": {
+       "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "says": {
+         "type": "string",
+         "description": "What it means."
+        },
+        "required": {
+         "type": "boolean",
+         "description": "Whether an instance must give it."
+        },
+        "default": {
+         "description": "The value when an instance gives none."
+        }
+       },
+       "additionalProperties": true,
+       "description": "One input."
+      },
+      "description": "What each instance gives."
+     },
+     "promises": {
+      "type": "object",
+      "propertyNames": {
+       "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "says": {
+         "type": "string",
+         "description": "The promise, in a sentence."
+        },
+        "severity": {
+         "type": "string",
+         "enum": [
+          "low",
+          "medium",
+          "high",
+          "critical"
+         ],
+         "description": "How bad it is when broken."
+        }
+       },
+       "additionalProperties": true,
+       "description": "A template."
+      },
+      "description": "Promise templates."
+     },
+     "runbook_outline": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The parts of a runbook."
+     },
+     "uses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Units every instance uses."
+     },
+     "runbook": {
+      "type": "string",
+      "description": "A path inside the repository."
+     }
+    },
+    "required": [
+     "schema",
+     "name",
+     "version"
+    ],
+    "additionalProperties": true,
+    "description": "A template for units of one kind.",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "bench/type@1",
+    "title": "Bench type manifest"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: reindex after a change",
+  "value": {
+   "status": 200,
+   "body": {
+    "at": "<at>",
+    "every_seconds": 30,
+    "error": "",
+    "projects": [
+     {
+      "id": "<id2>",
+      "name": "Fresh One",
+      "commit": "<sha5>",
+      "units": 0,
+      "types": 0,
+      "error": ""
+     },
+     {
+      "id": "<id1>",
+      "name": "repo",
+      "commit": "<sha10>",
+      "units": 2,
+      "types": 1,
+      "error": ""
+     },
+     {
+      "id": "<id21>",
+      "name": "Research",
+      "commit": "<sha7>",
+      "units": 0,
+      "types": 0,
+      "error": ""
+     }
+    ],
+    "checked_at": "<time>",
+    "check_every_seconds": 10,
+    "check_error": ""
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: changed events",
+  "value": {
+   "status": 200,
+   "body": {
+    "events": [
+     {
+      "id": 3,
+      "at": "<at>",
+      "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+      "part": "",
+      "kind": "unit.changed",
+      "actor_kind": "supervisor",
+      "actor_id": "indexer",
+      "summary": "The trader changed",
+      "data": {
+       "project": "repo",
+       "path": ".bench/units/hyperliquid-trader.yaml",
+       "commit": "<sha10>",
+       "previous_commit": "<sha6>",
+       "problems": 0
+      },
+      "caused_by": null
+     }
+    ],
+    "count": 1,
+    "limit": 100,
+    "next_before": null
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: the new name",
+  "value": {
+   "status": 200,
+   "body": {
+    "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+    "slug": "hyperliquid-trader",
+    "key": "<key>",
+    "kind": "system",
+    "stage": "live",
+    "name": "The trader",
+    "purpose": "Trades perps on Hyperliquid.",
+    "type": "",
+    "area": "Money",
+    "owner": "",
+    "root": "",
+    "project": {
+     "id": "<id1>",
+     "name": "repo"
+    },
+    "path": ".bench/units/hyperliquid-trader.yaml",
+    "commit": "<sha10>",
+    "git_hash": "<sha11>",
+    "indexed_at": "<time>",
+    "state": "unknown",
+    "valid": true,
+    "attention": 3,
+    "problems": [],
+    "counts": {
+     "parts": 1,
+     "parts_up": 0,
+     "promises": 0,
+     "kept": 0,
+     "at_risk": 0,
+     "broken": 0,
+     "recovering": 0,
+     "unknown": 0
+    },
+    "declared": {
+     "schema": "bench/unit@1",
+     "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
+     "kind": "system",
+     "stage": "live",
+     "name": "The trader",
+     "purpose": "Trades perps on Hyperliquid.",
+     "area": "Money",
+     "uses": [
+      "vault"
+     ],
+     "parts": {
+      "trader": {
+       "kind": "observed",
+       "says": "The trader process.",
+       "match": {
+        "process": "stream-trader/conformance"
+       }
+      }
+     }
+    },
+    "parts": [
+     {
+      "name": "trader",
+      "kind": "observed",
+      "says": "The trader process.",
+      "match": {
+       "process": "stream-trader/conformance"
+      },
+      "state": {
+       "status": "down",
+       "detail": "No process matches \"stream-trader/conformance\"",
+       "pid": null,
+       "since": "<time>",
+       "checked_at": "<time>"
+      }
+     }
+    ],
+    "promises": [],
+    "links": {
+     "uses": [
+      {
+       "ref": "vault",
+       "found": true,
+       "id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+       "slug": "vault",
+       "name": "Vault",
+       "kind": "system",
+       "stage": "live",
+       "project": {
+        "id": "<id1>",
+        "name": "repo"
+       }
+      }
+     ],
+     "apps": [],
+     "owner": null
+    }
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
  }
 ]

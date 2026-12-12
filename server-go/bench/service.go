@@ -102,6 +102,7 @@ type Service struct {
 	Loop      *Loop
 	Resumer   *Resumer
 	Scheduler *Scheduler
+	Lab       *Registry
 
 	mu       sync.Mutex
 	spending *Spending
@@ -126,6 +127,7 @@ func NewService(root string) (*Service, error) {
 	s.Loop = NewLoop(s)
 	s.Resumer = NewResumer(s)
 	s.Scheduler = NewScheduler(s)
+	s.Lab = NewRegistry(s)
 	// What the person's other devices share: told to sessions, and the rule each call follows.
 	s.Runtime.DevicesNote = func() string {
 		n := s.Devices().Note()
@@ -211,7 +213,10 @@ func (s *Service) AddProject(o *Obj) (*Obj, error) {
 	if name == "" {
 		name = filepath.Base(top)
 	}
-	return s.Store.AddProject(name, top), nil
+	p := s.Store.AddProject(name, top)
+	// A new project must appear in the lab now, not at the next index tick.
+	s.Lab.IndexAll()
+	return p, nil
 }
 
 func (s *Service) ProjectsDir() string {
@@ -1632,6 +1637,9 @@ func (s *Service) Doctor() *Obj {
 }
 
 func (s *Service) Shutdown() {
+	if s.Lab != nil {
+		s.Lab.Stop()
+	}
 	s.Runtime.Browser().Stop()
 	s.Scheduler.Stop()
 	s.Resumer.Shutdown()

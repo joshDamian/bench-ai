@@ -399,6 +399,78 @@ async function scenario(srv, repo, root) {
   await step('budget: stop', () => api('POST', `/api/sessions/${s1.id}/budget`, { action: 'stop' }));
   await step('budget: no session', () => api('POST', '/api/sessions/nope/budget', { action: 'stop' }));
 
+  // The lab: units are manifests in git at HEAD, and the index is read-only.
+  const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_DATE: '2026-01-02T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-02T00:00:00Z' } });
+  const units = path.join(repo, '.bench', 'units');
+  const types = path.join(repo, '.bench', 'types');
+  fs.mkdirSync(units, { recursive: true });
+  fs.mkdirSync(types, { recursive: true });
+  const traderPath = path.join(units, 'hyperliquid-trader.yaml');
+  fs.writeFileSync(traderPath, [
+    'schema: bench/unit@1',
+    'id: 01JQZ8V0M3X9K7C4T2R6B8N1DA',
+    'kind: system',
+    'stage: live',
+    'name: Hyperliquid trader',
+    'purpose: Trades perps on Hyperliquid.',
+    'area: Money',
+    'uses:',
+    '  - vault',
+    'parts:',
+    '  trader:',
+    '    kind: observed',
+    '    says: The trader process.',
+    '    match:',
+    '      process: stream-trader/conformance',
+    '',
+  ].join('\n'));
+  fs.writeFileSync(path.join(units, 'vault.yaml'), [
+    'schema: bench/unit@1',
+    'id: 01JQZ8V0M3X9K7C4T2R6B8N1DB',
+    'kind: system',
+    'stage: live',
+    'name: Vault',
+    'purpose: Holds the secrets.',
+    '',
+  ].join('\n'));
+  fs.writeFileSync(path.join(types, 'fx-liquidity-node.yaml'), [
+    'schema: bench/type@1',
+    'name: fx-liquidity-node',
+    'version: 1',
+    'kind: system',
+    'purpose: A node that watches liquidity.',
+    'inputs:',
+    '  pair:',
+    '    says: The trading pair.',
+    '    required: true',
+    '',
+  ].join('\n'));
+  git('add', '-A');
+  git('commit', '-qm', 'the lab manifests');
+  await step('lab: reindex', () => api('POST', '/api/v1/index', {}));
+  await step('lab: check now', () => api('POST', '/api/v1/check', {}));
+  await step('lab: units', () => api('GET', '/api/v1/units'));
+  await step('lab: units of a kind', () => api('GET', '/api/v1/units?kind=system'));
+  await step('lab: units by search', () => api('GET', '/api/v1/units?q=trader'));
+  await step('lab: unit by slug', () => api('GET', '/api/v1/units/hyperliquid-trader'));
+  await step('lab: unit by id', () => api('GET', '/api/v1/units/01JQZ8V0M3X9K7C4T2R6B8N1DA'));
+  await step('lab: unknown unit', () => api('GET', '/api/v1/units/nope'));
+  await step('lab: types', () => api('GET', '/api/v1/types'));
+  await step('lab: events', () => api('GET', '/api/v1/events'));
+  await step('lab: events since the first', async () => {
+    const all = (await api('GET', '/api/v1/events')).body.events || [];
+    return api('GET', `/api/v1/events?since=${all[all.length - 1].id}`);
+  });
+  await step('lab: events of one unit', () => api('GET', '/api/v1/events?unit=vault'));
+  await step('lab: unit schema', () => api('GET', '/api/v1/schema/unit'));
+  await step('lab: type schema', () => api('GET', '/api/schema/type'));
+  fs.writeFileSync(traderPath, fs.readFileSync(traderPath, 'utf8').replace('name: Hyperliquid trader', 'name: The trader'));
+  git('add', '-A');
+  git('commit', '-qm', 'rename the trader');
+  await step('lab: reindex after a change', () => api('POST', '/api/v1/index', {}));
+  await step('lab: changed events', () => api('GET', '/api/v1/events?kind=unit.changed'));
+  await step('lab: the new name', () => api('GET', '/api/v1/units/hyperliquid-trader'));
+
   return out;
 }
 
