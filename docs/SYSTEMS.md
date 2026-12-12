@@ -119,7 +119,7 @@ policy:
   manifest_change: ask
   spend: { ask_above: 200 USD, daily_cap: 500 USD }
 
-secrets: [hyperfx-agent-key]   # names in Bench's secret store, never values
+secret_files: [trading/keys/hyperfx-agent.json]   # paths only, never values
 runbook: trading/fxops/README.md
 operator: { on: true, wake: [promise_broken, part_crashed] }
 ```
