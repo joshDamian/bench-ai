@@ -100,6 +100,21 @@ func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, s
 		}
 		return labLogsText(res), nil
 	})
+
+	// Opening an App gives a link with a short-lived ticket. The ticket opens that App's
+	// origin only: it is not a Bench token and cannot call the API.
+	tools["app_open"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
+		ref := a.Str("unit")
+		if ref == "" {
+			ref = a.Str("id")
+		}
+		res, err := lab.OpenApp(ref, a.Str("project"), "http", lab.PublicHost())
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Open %s: %s\nThe ticket is good until %s, for this App's origin only.",
+			res.ObjAt("unit").Str("name"), res.Str("url"), res.Str("expires_at")), nil
+	})
 }
 
 // labListText renders the registry as lines, worst first. The order is the store's: what

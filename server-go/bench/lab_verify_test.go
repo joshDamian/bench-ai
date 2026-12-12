@@ -912,9 +912,9 @@ promises:
 	}
 }
 
-// TestVerifyUnsupportedCheckIsMarkedOnce checks that a check kind phase 1 cannot evaluate is
+// TestVerifyUnknownCheckKindIsMarkedOnce checks that a check kind this Bench does not know is
 // shown as not evaluated, exactly once, and never as a pass or a fail.
-func TestVerifyUnsupportedCheckIsMarkedOnce(t *testing.T) {
+func TestVerifyUnknownCheckKindIsMarkedOnce(t *testing.T) {
 	svc := labService(t)
 	labProject(t, svc, "desk", map[string]string{
 		".bench/units/fresh.yaml": `schema: bench/unit@1
@@ -923,9 +923,9 @@ kind: system
 stage: live
 name: Fresh
 promises:
-  fresh:
-    says: The report is fresh.
-    check: { fresh: { file: report.json, within: 24h } }
+  future:
+    says: A later phase adds this check.
+    check: { future: { file: report.json } }
   quiet:
     says: The log is quiet.
     check: { silence: { file: log.txt, pattern: ERROR, within: 1h } }
@@ -936,11 +936,18 @@ promises:
 	if len(before) != 1 {
 		t.Fatalf("events after the first round: %s", ToJSON(before))
 	}
+	byName := map[string]*Obj{}
 	for _, p := range objs(unitBySlug(t, svc, "fresh").Get("promises")) {
-		st := p.ObjAt("state")
-		if st.Str("state") != "unknown" || !strings.Contains(st.ObjAt("result").Str("summary"), "not evaluated yet") {
-			t.Fatalf("%s: %s", p.Str("name"), ToJSON(st))
-		}
+		byName[p.Str("name")] = p.ObjAt("state")
+	}
+	if st := byName["future"]; st.Str("state") != "unknown" ||
+		!strings.Contains(st.ObjAt("result").Str("summary"), "does not evaluate this check kind") {
+		t.Fatalf("future: %s", ToJSON(st))
+	}
+	// The silence check is supported; a log that does not exist is a warn, not a mark.
+	if st := byName["quiet"]; st.Str("state") != "unknown" ||
+		!strings.Contains(st.ObjAt("result").Str("summary"), "does not exist") {
+		t.Fatalf("quiet: %s", ToJSON(st))
 	}
 	expireAll(svc)
 	svc.Lab.CheckDue()

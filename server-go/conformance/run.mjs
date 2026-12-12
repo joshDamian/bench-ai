@@ -74,7 +74,7 @@ function normaliser(root, repo, home) {
     if (!map.has(v)) map.set(v, `<${prefix}${map.size + 1}>`);
     return map.get(v);
   };
-  const VOLATILE = new Set(['push', 'key', 'created_at', 'updated_at', 'archived_at', 'last_seen_at', 'merged_at', 'check_at', 'started_at', 'ended_at', 'mtime', 'at', 'uptimeMs', 'startedAt', 'pid', 'ms', 'duration_ms', 'expiresIn', 'code_hash', 'qr', 'code', 'removed_at', 'size', 'loadavg', 'memFree', 'diskFree', 'until', 'seen_at', 'next_run_at', 'last_run_at', 'modified', 'sent_at']);
+  const VOLATILE = new Set(['push', 'key', 'created_at', 'updated_at', 'archived_at', 'last_seen_at', 'merged_at', 'check_at', 'started_at', 'ended_at', 'mtime', 'at', 'uptimeMs', 'startedAt', 'pid', 'ms', 'duration_ms', 'expiresIn', 'code_hash', 'qr', 'code', 'removed_at', 'size', 'loadavg', 'memFree', 'diskFree', 'until', 'seen_at', 'next_run_at', 'last_run_at', 'modified', 'sent_at', 'machine', 'supervised_at']);
   const str = (s) => {
     // The temp folder the run made is new each time: <tmp>.
     s = s.split(root).join('<root>').split(repo).join('<repo>').split(home).join('<home>').split(path.dirname(home)).join('<tmp>');

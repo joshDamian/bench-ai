@@ -20,21 +20,21 @@ import (
 
 // livePart is one part this machine should run, as the index declares it this round.
 type livePart struct {
-	key       string // the unit's row key
-	unitID    string
-	unitName  string
-	slug      string
-	partName  string
-	kind      string
-	run       string
-	root      string
-	restart   string
-	every     string
-	cron      string
+	key         string // the unit's row key
+	unitID      string
+	unitName    string
+	slug        string
+	partName    string
+	kind        string
+	run         string
+	root        string
+	restart     string
+	every       string
+	cron        string
 	fingerprint string
-	pinned    string // a machine this part is pinned to, when that machine is not this one
-	spends    bool
-	project   string
+	pinned      string // a machine this part is pinned to, when that machine is not this one
+	spends      bool
+	project     string
 }
 
 func (lp *livePart) spec(runner string) *PartSpec {
@@ -275,7 +275,7 @@ func (r *Registry) liveParts() (map[string]*livePart, map[string]*Unit) {
 
 type supervisedRow struct {
 	unitKey, unitID, slug, part, kind, runner, unitName, fingerprint, appliedAt string
-	hold                                                                    bool
+	hold                                                                        bool
 }
 
 func (r *Registry) supervisedRows() map[string]*supervisedRow {

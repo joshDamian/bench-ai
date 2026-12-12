@@ -913,6 +913,36 @@
             }
           },
           {
+            "name": "app_open",
+            "description": "Open an App in the Bench client. Returns a link with a short-lived ticket for the App's own origin. The ticket opens that App only; it is not a Bench token and cannot call the API.",
+            "inputSchema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "unit": {
+                  "type": "string",
+                  "description": "The App's id or slug"
+                },
+                "project": {
+                  "type": "string",
+                  "description": "A project's id or name, when the slug is ambiguous"
+                }
+              },
+              "required": [
+                "unit"
+              ]
+            },
+            "annotations": {
+              "readOnlyHint": true
+            },
+            "execution": {
+              "taskSupport": "forbidden"
+            },
+            "_meta": {
+              "anthropic/alwaysLoad": true
+            }
+          },
+          {
             "name": "type_list",
             "description": "List the type library: the manifest types a new unit can be created from. Each line gives name@version, kind and purpose. Project types and the person's own types appear together. Filter by kind (system, app, resource).",
             "inputSchema": {
@@ -1019,6 +1049,9 @@
         },
         {
           "name": "part_logs"
+        },
+        {
+          "name": "app_open"
         }
       ]
     }

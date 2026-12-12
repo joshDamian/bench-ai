@@ -7513,7 +7513,13 @@
     ],
     "checked_at": "",
     "check_every_seconds": 10,
-    "check_error": ""
+    "check_error": "",
+    "machine": "<machine>",
+    "runner": "systemd",
+    "supervised_at": "<supervised_at>",
+    "supervise_every_seconds": 15,
+    "supervise_error": "",
+    "supervising": false
    },
    "headers": {
     "cache-control": "no-store",
@@ -7557,7 +7563,13 @@
     ],
     "checked_at": "<time>",
     "check_every_seconds": 10,
-    "check_error": ""
+    "check_error": "",
+    "machine": "<machine>",
+    "runner": "systemd",
+    "supervised_at": "<supervised_at>",
+    "supervise_every_seconds": 15,
+    "supervise_error": "",
+    "supervising": false
    },
    "headers": {
     "cache-control": "no-store",
@@ -7695,7 +7707,13 @@
      ],
      "checked_at": "<time>",
      "check_every_seconds": 10,
-     "check_error": ""
+     "check_error": "",
+     "machine": "<machine>",
+     "runner": "systemd",
+     "supervised_at": "<supervised_at>",
+     "supervise_every_seconds": 15,
+     "supervise_error": "",
+     "supervising": false
     }
    },
    "headers": {
@@ -7836,7 +7854,13 @@
      ],
      "checked_at": "<time>",
      "check_every_seconds": 10,
-     "check_error": ""
+     "check_error": "",
+     "machine": "<machine>",
+     "runner": "systemd",
+     "supervised_at": "<supervised_at>",
+     "supervise_every_seconds": 15,
+     "supervise_error": "",
+     "supervising": false
     }
    },
    "headers": {
@@ -7942,7 +7966,13 @@
      ],
      "checked_at": "<time>",
      "check_every_seconds": 10,
-     "check_error": ""
+     "check_error": "",
+     "machine": "<machine>",
+     "runner": "systemd",
+     "supervised_at": "<supervised_at>",
+     "supervise_every_seconds": 15,
+     "supervise_error": "",
+     "supervising": false
     }
    },
    "headers": {
@@ -8012,6 +8042,7 @@
       }
      }
     },
+    "manifest": "schema: bench/unit@1\nid: 01JQZ8V0M3X9K7C4T2R6B8N1DA\nkind: system\nstage: live\nname: Hyperliquid trader\npurpose: Trades perps on Hyperliquid.\narea: Money\nuses:\n  - vault\nparts:\n  trader:\n    kind: observed\n    says: The trader process.\n    match:\n      process: stream-trader/conformance",
     "parts": [
      {
       "name": "trader",
@@ -8117,6 +8148,7 @@
       }
      }
     },
+    "manifest": "schema: bench/unit@1\nid: 01JQZ8V0M3X9K7C4T2R6B8N1DA\nkind: system\nstage: live\nname: Hyperliquid trader\npurpose: Trades perps on Hyperliquid.\narea: Money\nuses:\n  - vault\nparts:\n  trader:\n    kind: observed\n    says: The trader process.\n    match:\n      process: stream-trader/conformance",
     "parts": [
      {
       "name": "trader",
@@ -8244,7 +8276,13 @@
      ],
      "checked_at": "<time>",
      "check_every_seconds": 10,
-     "check_error": ""
+     "check_error": "",
+     "machine": "<machine>",
+     "runner": "systemd",
+     "supervised_at": "<supervised_at>",
+     "supervise_every_seconds": 15,
+     "supervise_error": "",
+     "supervising": false
     }
    },
    "headers": {
@@ -8508,6 +8546,11 @@
          "pattern": "^([0-9]+(s|m|h|d))+$",
          "description": "How long one run may take."
         },
+        "takeover_after": {
+         "type": "string",
+         "pattern": "^([0-9]+(s|m|h|d))+$",
+         "description": "How long an observed part must hold before it may be taken over (default 7d)."
+        },
         "match": {
          "type": "object",
          "properties": {
@@ -8604,13 +8647,60 @@
            "description": "A file, or the newest file in a folder, changed within a time."
           },
           "silence": {
-           "description": "A log had no line matching a pattern for a time (not evaluated yet)."
+           "type": "object",
+           "properties": {
+            "file": {
+             "type": "string",
+             "description": "A path inside the repository."
+            },
+            "pattern": {
+             "type": "string",
+             "description": "A regular expression; a matching line is the failure."
+            },
+            "within": {
+             "type": "string",
+             "pattern": "^([0-9]+(s|m|h|d))+$",
+             "description": "How long the log must stay clear of a match."
+            }
+           },
+           "required": [
+            "file",
+            "pattern",
+            "within"
+           ],
+           "additionalProperties": true,
+           "description": "A log had no line matching a pattern for a time."
           },
           "metric": {
-           "description": "A number is within limits (not evaluated yet)."
+           "type": "object",
+           "properties": {
+            "run": {
+             "type": "string",
+             "description": "A command that prints the number, run from the repository root."
+            },
+            "url": {
+             "type": "string",
+             "description": "An address whose answer holds the number."
+            },
+            "min": {
+             "type": "number",
+             "description": "The lowest good value."
+            },
+            "max": {
+             "type": "number",
+             "description": "The highest good value."
+            },
+            "within": {
+             "type": "string",
+             "pattern": "^([0-9]+(s|m|h|d))+$",
+             "description": "How long the command or request may take."
+            }
+           },
+           "additionalProperties": true,
+           "description": "A number from a command or a URL is within limits."
           },
           "script": {
-           "description": "A script that prints {status, summary, facts, action}: a path, or {run: <command>}."
+           "description": "A script that prints {status, summary, facts, action}: the path as a string, or {run: <command>} (run from the repository root), or {path: <path>}, with an optional within."
           },
           "every": {
            "type": "string",
@@ -8922,7 +9012,13 @@
     ],
     "checked_at": "<time>",
     "check_every_seconds": 10,
-    "check_error": ""
+    "check_error": "",
+    "machine": "<machine>",
+    "runner": "systemd",
+    "supervised_at": "<supervised_at>",
+    "supervise_every_seconds": 15,
+    "supervise_error": "",
+    "supervising": false
    },
    "headers": {
     "cache-control": "no-store",
@@ -9024,6 +9120,7 @@
       }
      }
     },
+    "manifest": "schema: bench/unit@1\nid: 01JQZ8V0M3X9K7C4T2R6B8N1DA\nkind: system\nstage: live\nname: The trader\npurpose: Trades perps on Hyperliquid.\narea: Money\nuses:\n  - vault\nparts:\n  trader:\n    kind: observed\n    says: The trader process.\n    match:\n      process: stream-trader/conformance",
     "parts": [
      {
       "name": "trader",

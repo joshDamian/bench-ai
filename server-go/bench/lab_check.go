@@ -1,9 +1,9 @@
 package bench
 
-// Observed state: phase 1 checks the two promise kinds the registry needs to see the lab as it
-// runs today, `up` and `http`. A check produces the one result shape every check compiles to
+// Observed state: a promise's check produces the one result shape every check compiles to
 // (docs/SYSTEMS.md section 6), and that result moves the promise through kept, at_risk, broken
-// and recovering with hysteresis. Each change is an event.
+// and recovering with hysteresis. Each change is an event. All six kinds are evaluated here:
+// up, http, fresh, silence, metric and script.
 
 import (
 	"context"
@@ -86,7 +86,9 @@ func (r *Registry) CheckDue() {
 					last = ps.Str("checked_at")
 				}
 			}
-			if p.Check.Kind != "up" && p.Check.Kind != "http" {
+			// A kind this Bench does not know is marked once, by key and promise name, rather
+			// than silently treated as due and never answered.
+			if !contains(checkKinds, p.Check.Kind) {
 				if last == "" {
 					unsupported[row.Str("key")+"\x1e"+p.Name] = O("unit", u, "name", p.Name)
 				}
@@ -219,7 +221,7 @@ func (r *Registry) CheckDue() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), checkBudget(c.promise))
 			defer cancel()
 			var res *Obj
 			switch c.promise.Check.Kind {
@@ -227,6 +229,14 @@ func (r *Registry) CheckDue() {
 				res = r.upResult(c, upParts[c.key+"\x1f"+partOf(c.promise)])
 			case "http":
 				res = r.httpResult(ctx, c)
+			case "fresh":
+				res = r.freshResult(c)
+			case "silence":
+				res = r.silenceResult(c)
+			case "metric":
+				res = r.metricResult(ctx, c)
+			case "script":
+				res = r.scriptResult(ctx, c)
 			}
 			results[i] = struct {
 				c   *checkItem
@@ -729,7 +739,7 @@ func (r *Registry) recordChecks(rows []*Obj, states map[string]*unitStateRow, by
 			} else if _, ok := unsupported[key+"\x1e"+p.Name]; ok && prev.Str("checked_at") == "" {
 				copyObj := prev.Clone()
 				copyObj.Set("checked_at", now)
-				copyObj.Set("result", result("", "This check kind is not evaluated yet; a later phase adds it.", O(), ""))
+				copyObj.Set("result", result("", "This Bench does not evaluate this check kind.", O(), ""))
 				next = copyObj
 			}
 			if next == nil {

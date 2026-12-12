@@ -149,6 +149,18 @@ func NewServer(svc *Service, root string) *Server {
 		s.supervised = v
 	}
 	s.envToken = Env("TOKEN")
+	// An agent's App link names this host: the address the person reaches Bench on, not the
+	// loopback address the process binds.
+	public := strings.TrimSuffix(strings.TrimPrefix(Env("PUBLIC_URL"), "https://"), "/")
+	public = strings.TrimPrefix(public, "http://")
+	if public == "" {
+		name := host
+		if name == "127.0.0.1" || name == "0.0.0.0" {
+			name = "localhost" // <slug>.apps.localhost resolves; <slug>.apps.127.0.0.1 does not
+		}
+		public = net.JoinHostPort(name, strconv.Itoa(port))
+	}
+	s.Svc.Lab.SetPublicHost(public)
 	s.setupPush()
 	s.wire()
 	s.routesInit()
@@ -1720,6 +1732,15 @@ func (s *Server) labRoutes() {
 		}
 		return lab.AnswerApproval(id, c.body.Str("decision"), "person", c.body.Bool("always"))
 	})
+	// Opening an App gives a ticket for its own origin. The ticket is a bearer for that App
+	// alone: it cannot call the Bench API, and it expires.
+	s.route("POST", "/api/v1/units/:id/open", func(c *ctxt) (any, error) {
+		scheme := "http"
+		if c.r.TLS != nil || strings.EqualFold(c.r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		return lab.OpenApp(c.params[0], q(c, "project"), scheme, c.r.Host)
+	})
 	s.route("GET", "/api/v1/units/:id/overrides", func(c *ctxt) (any, error) {
 		return O("overrides", lab.StoredOverrides(c.params[0])), nil
 	})
@@ -1973,6 +1994,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	u := r.URL
+	// An App origin is a separate origin served by this process (docs/SYSTEMS.md section 10).
+	// It is checked before the WebSocket branch, because an App may hold its own socket, and
+	// before auth, because an App ticket is not a Bench token.
+	if slug, ok := appHostSlug(r.Host); ok {
+		s.serveApp(w, r, slug)
+		return
+	}
 	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		s.upgrade(w, r)
 		return

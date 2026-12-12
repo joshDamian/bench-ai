@@ -27,7 +27,8 @@ const labSchema = `
     stage TEXT NOT NULL DEFAULT '',name TEXT NOT NULL DEFAULT '',purpose TEXT NOT NULL DEFAULT '',
     type TEXT NOT NULL DEFAULT '',area TEXT NOT NULL DEFAULT '',owner TEXT NOT NULL DEFAULT '',
     root TEXT NOT NULL DEFAULT '',commit_sha TEXT NOT NULL DEFAULT '',git_hash TEXT NOT NULL DEFAULT '',
-    declared TEXT NOT NULL DEFAULT '{}',problems TEXT NOT NULL DEFAULT '[]',indexed_at TEXT NOT NULL DEFAULT '');
+    declared TEXT NOT NULL DEFAULT '{}',manifest TEXT NOT NULL DEFAULT '',
+    problems TEXT NOT NULL DEFAULT '[]',indexed_at TEXT NOT NULL DEFAULT '');
   CREATE UNIQUE INDEX IF NOT EXISTS units_by_file ON units(project_id,path);
   CREATE INDEX IF NOT EXISTS units_by_id ON units(id);
   CREATE INDEX IF NOT EXISTS units_by_slug ON units(slug);
@@ -72,6 +73,13 @@ const labSchema = `
   CREATE TABLE IF NOT EXISTS policy_overrides(unit_id TEXT NOT NULL,action TEXT NOT NULL,
     decision TEXT NOT NULL,scope TEXT NOT NULL DEFAULT '',at TEXT NOT NULL,by TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(unit_id,action));
+  -- How far a silence promise has read a log. Each byte is read once, so a match found in a
+  -- line is not found again on the next check; last_match_at is when a match was last seen,
+  -- and it is what the promise's window is measured from.
+  CREATE TABLE IF NOT EXISTS check_cursors(key TEXT NOT NULL,promise TEXT NOT NULL,
+    path TEXT NOT NULL DEFAULT '',size INTEGER NOT NULL DEFAULT 0,
+    last_match_at TEXT NOT NULL DEFAULT '',last_scan_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(key,promise));
 `
 
 // Registry keeps the index, the observed state, and the event stream. One is made per
@@ -83,11 +91,11 @@ type Registry struct {
 	stateMu sync.Mutex // one read-modify-write of unit_state at a time
 	mu      sync.Mutex // protects everything below, and sends to subscribers
 
-	started      bool
-	stop         chan struct{}
-	wg           sync.WaitGroup
-	indexEvery   time.Duration
-	checkEvery   time.Duration
+	started        bool
+	stop           chan struct{}
+	wg             sync.WaitGroup
+	indexEvery     time.Duration
+	checkEvery     time.Duration
 	superviseEvery time.Duration
 
 	lastIndexAt  string
@@ -100,10 +108,16 @@ type Registry struct {
 	superviseErr string
 	supervisedAt string
 
-	machine string       // this machine's name, for a part's `on:`
-	runner  PartRunner   // how a part on this machine is run; systemd unless a test says otherwise
+	machine string     // this machine's name, for a part's `on:`
+	runner  PartRunner // how a part on this machine is run; systemd unless a test says otherwise
 
 	subs map[chan *Obj]bool
+
+	// Tickets for embedded App origins (lab_app.go). In memory only: a ticket that a restart
+	// forgets is a ticket that a restart revokes, which is the safer default.
+	appMu      sync.Mutex
+	appTickets map[string]*appTicket
+	publicHost string // the host an agent's App link should name, set by the server at start
 
 	// Facts about the machine that many checks share, read at most once in a while.
 	tailnet    string
@@ -123,6 +137,7 @@ func NewRegistry(svc *Service) *Registry {
 		machine:        machine,
 		runner:         newSystemdRunner(),
 		subs:           map[chan *Obj]bool{},
+		appTickets:     map[string]*appTicket{},
 	}
 }
 
@@ -155,6 +170,7 @@ func (r *Registry) Start() {
 	go r.loop(r.indexEvery, r.IndexAll, stop)
 	go r.loop(r.checkEvery, r.CheckDue, stop)
 	go r.loop(r.superviseEvery, r.Supervise, stop)
+	r.StartNotifications()
 	// Reconcile once now, so a part declared live starts when Bench does, not 15 seconds later.
 	if os.Getenv("BENCH_NO_SUPERVISOR") == "1" {
 		r.mu.Lock()
@@ -433,10 +449,13 @@ type unitView struct {
 	Key, ProjectID, ProjectName, Path, Slug, ID, Kind, Stage, Name, Purpose string
 	Type, Area, Owner, Root, Commit, GitHash, IndexedAt                     string
 	Declared                                                                *Obj
-	Problems                                                                []UnitProblem
-	State                                                                   string
-	Parts, Promises                                                         []*Obj
-	attention                                                               int
+	// Manifest is the file as git has it, for the Manifest tab. It is not the source of
+	// truth the registry works from; Declared is.
+	Manifest        string
+	Problems        []UnitProblem
+	State           string
+	Parts, Promises []*Obj
+	attention       int
 }
 
 func (v *unitView) errors() int { return problemErrors(v.Problems) }
@@ -445,7 +464,7 @@ func (v *unitView) errors() int { return problemErrors(v.Problems) }
 // that a full read is the simplest honest thing to do.
 func (r *Registry) views() []*unitView {
 	rows := r.svc.Store.all(`SELECT key,project_id,project_name,path,slug,id,kind,stage,name,purpose,type,area,
-		owner,root,commit_sha,git_hash,declared,problems,indexed_at FROM units`)
+		owner,root,commit_sha,git_hash,declared,manifest,problems,indexed_at FROM units`)
 	states := r.loadStates()
 	out := make([]*unitView, 0, len(rows))
 	for _, row := range rows {
@@ -456,6 +475,7 @@ func (r *Registry) views() []*unitView {
 			Area: row.Str("area"), Owner: row.Str("owner"), Root: row.Str("root"), Commit: row.Str("commit_sha"),
 			GitHash: row.Str("git_hash"), IndexedAt: row.Str("indexed_at"),
 		}
+		v.Manifest = row.Str("manifest")
 		v.Declared, _ = jsonCol(row.Get("declared")).(*Obj)
 		if v.Declared == nil {
 			v.Declared = O()
@@ -698,6 +718,7 @@ func (v *unitView) links(x *unitIndex) *Obj {
 func (v *unitView) full(x *unitIndex) *Obj {
 	o := v.summary()
 	o.Set("declared", v.Declared)
+	o.Set("manifest", v.Manifest)
 	o.Set("parts", v.Parts)
 	o.Set("promises", v.Promises)
 	o.Set("links", v.links(x))

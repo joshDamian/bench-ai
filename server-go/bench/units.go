@@ -564,12 +564,59 @@ func validatePromise(pl *problemList, at string, u *Unit, p *UnitPromise) {
 		} else {
 			checkDuration(pl, at+".check.fresh.within", ao.Get("within"))
 		}
+	case "silence":
+		if ao == nil {
+			pl.errorf(at+".check.silence", "expected {file, pattern, within}")
+			break
+		}
+		if ao.Str("file") == "" {
+			pl.errorf(at+".check.silence.file", "required")
+		} else if !repoPath(ao.Str("file")) {
+			pl.errorf(at+".check.silence.file", "expected a path inside the repository")
+		}
+		if ao.Str("pattern") == "" {
+			pl.errorf(at+".check.silence.pattern", "required")
+		} else if _, err := regexp.Compile(ao.Str("pattern")); err != nil {
+			pl.errorf(at+".check.silence.pattern", "not a valid regular expression: %s", err.Error())
+		}
+		if ao.Str("within") == "" {
+			pl.errorf(at+".check.silence.within", "required")
+		} else {
+			checkDuration(pl, at+".check.silence.within", ao.Get("within"))
+		}
+	case "metric":
+		if ao == nil {
+			pl.errorf(at+".check.metric", "expected {run, min, max} or {url, min, max}")
+			break
+		}
+		run, addr := ao.Str("run"), ao.Str("url")
+		if (run == "") == (addr == "") {
+			pl.errorf(at+".check.metric", "give exactly one of run and url")
+		}
+		if addr != "" && !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
+			pl.errorf(at+".check.metric.url", "expected an http:// or https:// address")
+		}
+		if ao.Get("min") == nil && ao.Get("max") == nil {
+			pl.errorf(at+".check.metric", "give min, max, or both")
+		}
+		checkDuration(pl, at+".check.metric.within", ao.Get("within"))
 	case "script":
 		run := scriptRun(arg)
 		if run == "" {
 			pl.errorf(at+".check.script", "expected a path to a script, or {run: <command>}")
 		} else if f := strings.Fields(run); !repoPath(f[0]) {
 			pl.errorf(at+".check.script", "the script must be a path inside the repository")
+		}
+		if ao != nil {
+			if ao.Str("run") != "" && ao.Str("path") != "" {
+				pl.errorf(at+".check.script", "give run or path, not both")
+			}
+			if path := ao.Str("path"); path != "" && !repoPath(path) {
+				pl.errorf(at+".check.script.path", "expected a path inside the repository")
+			}
+			if ao.Get("within") != nil {
+				checkDuration(pl, at+".check.script.within", ao.Get("within"))
+			}
 		}
 	}
 	for _, f := range []struct{ n, v string }{{"every", p.Every}, {"check.every", p.Check.Every}} {
@@ -594,13 +641,17 @@ func checkObj(u *Unit, promise string) *Obj {
 	return u.Raw.ObjAt("promises").ObjAt(promise).ObjAt("check")
 }
 
-// scriptRun is the command of a script check: the string itself, or {run: ...}.
+// scriptRun is the command of a script check: the string itself, {run: ...}, or {path: ...}.
+// A bare path runs as written, so its shebang must be present.
 func scriptRun(arg any) string {
 	switch x := arg.(type) {
 	case string:
 		return strings.TrimSpace(x)
 	case *Obj:
-		return strings.TrimSpace(x.Str("run"))
+		if run := strings.TrimSpace(x.Str("run")); run != "" {
+			return run
+		}
+		return strings.TrimSpace(x.Str("path"))
 	}
 	return ""
 }

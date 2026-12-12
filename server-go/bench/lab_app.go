@@ -1,0 +1,394 @@
+package bench
+
+// The App proxy (docs/SYSTEMS.md section 10). An embedded App gets its own origin, so its
+// pages cannot call Bench's API with the person's Bench cookie. In the web client the origin
+// is <slug>.apps.<bench-host>; in the native clients the same name reaches the same proxy over
+// the custom scheme the client handles. The origin authenticates with a short-lived ticket,
+// not the Bench token. Unlike the preview proxy it passes the App's own cookies through,
+// streams responses as they arrive, and carries WebSockets.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	appTicketTTL   = 12 * time.Hour
+	appCookieName  = "bench_app_ticket"
+	appTicketParam = "bench_app_ticket"
+)
+
+// appTicket is one person's access to one App's origin. It is a bearer for that origin and
+// nothing else: it cannot read Bench's API, and it names one unit.
+type appTicket struct {
+	slug    string
+	unitKey string
+	expires time.Time
+}
+
+// appTransport is shared by every proxied request, so connections to Apps are reused. It
+// never sets a total timeout: a long stream is a normal answer, not a failure.
+var appTransport = &http.Transport{
+	Proxy:                 nil,
+	DisableCompression:    true,
+	ResponseHeaderTimeout: 60 * time.Second,
+	DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+}
+
+// OpenApp makes a ticket for an App's origin. The origin is built from the slug and the host
+// the person reached Bench on, so the proxy sees the same name the client uses.
+func (r *Registry) OpenApp(ref, project, scheme, requestHost string) (*Obj, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, fail("Name the App by id or slug", 400)
+	}
+	view, err := r.Unit(ref, project)
+	if err != nil {
+		return nil, err
+	}
+	if view.Str("stage") == "archived" {
+		return nil, fail("The App is archived", 409)
+	}
+	u := unitFrom(view.ObjAt("declared"), view.Str("slug"))
+	u.ProjectID = view.ObjAt("project").Str("id")
+	if u.Open == nil {
+		return nil, fail("The App does not say how it opens: add `open:` to its manifest", 409)
+	}
+	if u.Open.Mode != "embed" {
+		return nil, failf(409, "%s opens in %s mode, not in the Bench client.", u.Name, u.Open.Mode)
+	}
+	if _, err := r.appAddress(context.Background(), u); err != nil {
+		return nil, err
+	}
+
+	host := appOriginHost(u.Slug, requestHost)
+	if host == "" {
+		return nil, fail("The Bench address is not known, so an App origin cannot be built", 400)
+	}
+	if scheme == "" {
+		scheme = "http"
+	}
+	token, err := newAppToken()
+	if err != nil {
+		return nil, fail("Could not make a ticket", 500)
+	}
+	expires := time.Now().Add(appTicketTTL)
+	r.appMu.Lock()
+	r.dropExpiredTicketsLocked()
+	r.appTickets[token] = &appTicket{slug: u.Slug, unitKey: view.Str("key"), expires: expires}
+	r.appMu.Unlock()
+
+	origin := scheme + "://" + host
+	start := u.Open.Path
+	if start == "" {
+		start = "/"
+	} else if !strings.HasPrefix(start, "/") {
+		start = "/" + start
+	}
+	full := origin + start + "?" + appTicketParam + "=" + url.QueryEscape(token)
+	return O("unit", O("id", view.Str("id"), "slug", u.Slug, "name", u.Name, "key", view.Str("key")),
+		"mode", u.Open.Mode, "origin", origin, "url", full, "ticket", token,
+		"expires_at", isoTime(expires), "isolate", u.Open.Isolate), nil
+}
+
+// SetPublicHost tells the registry which host an agent's App link should name. An agent has
+// no request of its own, so it cannot read the host the person used; the server gives it the
+// address the person reaches Bench on.
+func (r *Registry) SetPublicHost(host string) {
+	r.appMu.Lock()
+	r.publicHost = host
+	r.appMu.Unlock()
+}
+
+// PublicHost is the host an agent's App link names.
+func (r *Registry) PublicHost() string {
+	r.appMu.Lock()
+	defer r.appMu.Unlock()
+	return r.publicHost
+}
+
+// appOriginHost builds <slug>.apps.<host>, keeping the port the person reached Bench on. A
+// Bench behind a proxy on 443 has no port to keep; one reached directly on a port needs it,
+// or the browser would look for the App on port 80 and find nothing. An IP literal gives a
+// name that usually cannot be resolved, and the native clients do not use it.
+func appOriginHost(slug, requestHost string) string {
+	host, port := requestHost, ""
+	if h, p, err := net.SplitHostPort(requestHost); err == nil {
+		host, port = h, p
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" || slug == "" {
+		return ""
+	}
+	out := slug + ".apps." + host
+	if port != "" {
+		out += ":" + port
+	}
+	return out
+}
+
+// appHostSlug reads the App slug from a Host header, and reports whether the host is an App
+// origin at all. A plain Bench host is not.
+func appHostSlug(host string) (string, bool) {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	i := strings.Index(host, ".apps.")
+	if i <= 0 {
+		return "", false
+	}
+	slug := host[:i]
+	if !slugRe.MatchString(slug) {
+		return "", false
+	}
+	return slug, true
+}
+
+func newAppToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// dropExpiredTicketsLocked keeps the map from growing without bound. It also keeps a ticket
+// from outliving the day it was made, which is the whole point of a short-lived ticket.
+func (r *Registry) dropExpiredTicketsLocked() {
+	now := time.Now()
+	for k, t := range r.appTickets {
+		if t.expires.Before(now) {
+			delete(r.appTickets, k)
+		}
+	}
+	if len(r.appTickets) > 2000 {
+		for k := range r.appTickets {
+			delete(r.appTickets, k)
+			if len(r.appTickets) <= 1000 {
+				break
+			}
+		}
+	}
+}
+
+// appTicketFor validates a presented ticket against the App whose origin was reached.
+func (r *Registry) appTicketFor(token, slug string) (*appTicket, bool) {
+	if token == "" {
+		return nil, false
+	}
+	r.appMu.Lock()
+	t, ok := r.appTickets[token]
+	expired := ok && t.expires.Before(time.Now())
+	if expired {
+		delete(r.appTickets, token)
+	}
+	r.appMu.Unlock()
+	if !ok || expired || t.slug != slug {
+		return nil, false
+	}
+	return t, true
+}
+
+// appAddress resolves the address the App's part listens on, as a host:port a proxy can dial.
+// A part pinned to another machine is refused, with the reason, until workers carry Apps.
+func (r *Registry) appAddress(ctx context.Context, u *Unit) (string, error) {
+	if u.Open == nil {
+		return "", fail("The App does not say how it opens", 409)
+	}
+	pt := u.part(u.Open.Part)
+	if pt == nil && u.Open.Part == "" {
+		for _, p := range u.Parts {
+			if p.Listen != "" && (pt == nil || pt.Listen == "") {
+				pt = p
+			}
+		}
+	}
+	if pt == nil {
+		return "", failf(409, "The App's open names no part with a listen address.")
+	}
+	if pt.Listen == "" {
+		return "", failf(409, "The part %s has no listen address to proxy to.", pt.Name)
+	}
+	if pt.On != "" && pt.On != r.machine {
+		return "", failf(409, "The part %s runs on %s; the App proxy reaches other machines in a later phase.", pt.Name, pt.On)
+	}
+	host, port, msg := splitListen(pt.Listen)
+	if msg != "" {
+		return "", failf(409, "The listen address of %s is not usable: %s", pt.Name, msg)
+	}
+	switch host {
+	case "localhost":
+		host = "127.0.0.1"
+	case "tailnet":
+		ip, err := r.tailnetAddress(ctx)
+		if err != nil {
+			return "", fail("The tailnet address is not known: "+err.Error(), 409)
+		}
+		host = ip
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
+// serveApp is the whole App origin. Every request on it is proxied to the App's part after
+// the ticket is checked; nothing on it reaches Bench's own routes.
+func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
+	authErr := func(msg string) {
+		writeJSON(w, r, O("error", msg), 401)
+	}
+	row := s.Svc.Store.all("SELECT declared,stage FROM units WHERE slug=? ORDER BY (stage='live') DESC LIMIT 1", slug)
+	if len(row) == 0 {
+		writeJSON(w, r, O("error", "No App named "+slug), 404)
+		return
+	}
+	if row[0].Str("stage") == "archived" {
+		writeJSON(w, r, O("error", "The App is archived"), 404)
+		return
+	}
+	declared, _ := jsonCol(row[0].Get("declared")).(*Obj)
+	if declared == nil {
+		writeJSON(w, r, O("error", "The App has no readable manifest"), 409)
+		return
+	}
+	u := unitFrom(declared, slug)
+	if u.Open == nil || u.Open.Mode != "embed" {
+		writeJSON(w, r, O("error", "The App does not open in the Bench client"), 409)
+		return
+	}
+
+	// A ticket comes in the URL once, when a frame is first loaded, and in a cookie after
+	// that. Native clients may send it as a header.
+	token := r.URL.Query().Get(appTicketParam)
+	bootstrap := token != ""
+	if token == "" {
+		if c, err := r.Cookie(appCookieName); err == nil {
+			token = c.Value
+		}
+	}
+	if token == "" {
+		token = r.Header.Get("X-Bench-App-Ticket")
+		bootstrap = token != ""
+	}
+	if _, ok := s.Svc.Lab.appTicketFor(token, slug); !ok {
+		authErr("A valid App ticket is needed. Open the App from Bench.")
+		return
+	}
+
+	addr, err := s.Svc.Lab.appAddress(r.Context(), u)
+	if err != nil {
+		code := 409
+		if fe, ok := err.(*HTTPError); ok {
+			code = fe.Status
+		}
+		writeJSON(w, r, O("error", err.Error()), code)
+		return
+	}
+
+	// The ticket cookie is added to the App's response, not written before it: the proxy copies
+	// the App's own Set-Cookie headers over the ones already on the writer.
+	cookie := ""
+	if bootstrap && r.URL.Query().Get(appTicketParam) != "" {
+		q := r.URL.Query()
+		q.Del(appTicketParam)
+		r.URL.RawQuery = q.Encode()
+		cookie = (&http.Cookie{
+			Name: appCookieName, Value: token, Path: "/", HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, MaxAge: int(appTicketTTL / time.Second),
+			Secure: r.TLS != nil,
+		}).String()
+	}
+
+	target := &url.URL{Scheme: "http", Host: addr}
+	proxy := &httputil.ReverseProxy{
+		Director: func(req *http.Request) {
+			req.URL.Scheme = target.Scheme
+			req.URL.Host = target.Host
+			req.Host = target.Host
+			// Bench's own ticket is not the App's business. Every other cookie passes: an App
+			// with its own login must keep it.
+			if ck := req.Header.Get("Cookie"); ck != "" {
+				if rest := withoutCookie(ck, appCookieName); rest != "" {
+					req.Header.Set("Cookie", rest)
+				} else {
+					req.Header.Del("Cookie")
+				}
+			}
+			req.Header.Del("X-Bench-App-Ticket")
+			req.Header.Set("X-Forwarded-Host", r.Host)
+			if r.TLS != nil {
+				req.Header.Set("X-Forwarded-Proto", "https")
+			} else {
+				req.Header.Set("X-Forwarded-Proto", "http")
+			}
+			req.Header.Set("X-Forwarded-For", r.RemoteAddr)
+		},
+		Transport:     appTransport,
+		FlushInterval: -1, // stream as it arrives: server-sent events and long answers must not stall
+		ModifyResponse: func(res *http.Response) error {
+			if cookie != "" {
+				res.Header.Add("Set-Cookie", cookie)
+			}
+			// Bench is the shell the App opens in, and this handler is reached only for an App
+			// that says `open: {mode: embed}`. An App that refuses to be framed meant to keep
+			// strangers out; here the only caller is a person holding a Bench ticket, and the
+			// frame is the App's own proxied origin. So the proxy lifts the framing blocks it
+			// would otherwise impose on the one window it is meant to appear in.
+			res.Header.Del("X-Frame-Options")
+			if csp := res.Header.Values("Content-Security-Policy"); len(csp) > 0 {
+				res.Header.Del("Content-Security-Policy")
+				for _, v := range csp {
+					if rest := withoutCSPDirective(v, "frame-ancestors"); rest != "" {
+						res.Header.Add("Content-Security-Policy", rest)
+					}
+				}
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
+			msg := "The App on " + addr + " did not answer"
+			if strings.Contains(err.Error(), "connection refused") {
+				msg = "Nothing is listening on " + addr
+			}
+			writeJSON(w, req, O("error", msg, "code", "down"), 502)
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
+// withoutCookie removes one cookie from a Cookie header and leaves the rest as they were.
+func withoutCookie(header, name string) string {
+	parts := strings.Split(header, ";")
+	kept := parts[:0]
+	for _, p := range parts {
+		if strings.TrimSpace(strings.SplitN(p, "=", 2)[0]) == name {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return strings.TrimSpace(strings.Join(kept, ";"))
+}
+
+// withoutCSPDirective returns a Content-Security-Policy header value with one directive
+// removed, and "" when that directive was all it held. Directives are ';'-separated and a
+// directive name is the first token of its segment.
+func withoutCSPDirective(policy, directive string) string {
+	kept := make([]string, 0, 4)
+	for _, part := range strings.Split(policy, ";") {
+		f := strings.Fields(part)
+		if len(f) > 0 && strings.EqualFold(f[0], directive) {
+			continue
+		}
+		if strings.TrimSpace(part) != "" {
+			kept = append(kept, strings.TrimSpace(part))
+		}
+	}
+	return strings.Join(kept, "; ")
+}

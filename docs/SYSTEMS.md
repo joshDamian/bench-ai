@@ -256,7 +256,22 @@ A promise is a sentence plus a check. Built-in check kinds are shortcuts. Every 
 | `metric` | A number from a command or URL is within limits |
 | `script` | Any script that prints the contract. The manager's checks move here unchanged. |
 
-Each promise moves through `kept`, `at_risk`, `broken` and `recovering`. It needs `fail_after` failures in a row to break (default 2) and `recover_after` passes to recover (default 2), so one slow answer does not page anyone. Each change of state is an event, and only events wake operators and send notifications.
+The check kinds take these options:
+
+| Check | Options |
+|---|---|
+| `up` | `part` (default: the only part) |
+| `http` | `part` and `path`, or `url`; `expect` status, `within` time |
+| `fresh` | `file`, repo-relative; a folder means its newest file; `within` |
+| `silence` | `file`, `pattern` (regular expression), `within` (the time with no match) |
+| `metric` | exactly one of `run` and `url`; `min` and/or `max`; `within` |
+| `script` | `run` or `path`; `within` |
+
+`script` and `metric` run commands in the Unit's repository, with `BENCH_CHECK` and `BENCH_REPO` set. A `.py` path runs as `python3 -I <path>`; a `.sh` path runs as `/bin/sh <path>`; any other path runs directly. The first number in a metric's output is the measurement. `script` reads the last line of output as the contract. A last line that is not a JSON object, or holds no usable status, is a `fail`; a command that could not run at all is a `warn`.
+
+`silence` keeps a cursor per promise, so each log byte is read once. It matches whole lines only and reads only new bytes. A match inside the window is a `fail`; an older match is `ok`; a missing log or unreadable file is a `warn`. `fresh` fails when the file was never written, and warns when its clock is in the future or the file cannot be read.
+
+Each promise moves through `kept`, `at_risk`, `broken` and `recovering`. It needs `fail_after` failures in a row to break (default 2) and `recover_after` passes to recover (default 2), so one slow answer does not page anyone. `warn` never moves the state. Each change of state is an event, and only events wake operators and send notifications.
 
 Checks run where the part runs, so a check on a worker does not need network access from the server.
 
@@ -274,6 +289,8 @@ index (unit_id, at), (kind, at), (actor_id, at)
 - `actor_kind` is `person`, `agent` (with the session ID), `operator`, `supervisor` or `schedule`. Every change has an author.
 - `caused_by` links a fix to the failure that started it, so the history reads as a story: broken, then the operator woke, then the fix was proposed, approved and applied, and then the promise recovered.
 - The in-memory `Emitter` (`events.go`) stays for live fan-out to clients. It is fed from the table, so what clients see and what is stored are the same.
+
+Notifications come from events, not from checks: `promise.broken` at any severity, `promise.at_risk` at high or critical severity, `part.crashed` and `unit.takeover_failed`. Each one sends one push, tagged by kind, Unit and part. `approval.asked` sends no push from here because the gate already notifies for it.
 
 Retention: raw events are kept for 180 days, then compacted into one daily summary per Unit. The operator also writes what matters into the runbook. At an estimate of a million events a month, SQLite in WAL mode with these indexes is enough. The table keeps `unit_id` and `at` on every row so that it can later be split by time without a schema change.
 
@@ -326,7 +343,9 @@ Today's preview proxy (`proxyPreview`, `server-go/bench/server.go`) is the start
 
 The design that fixes all four: each embedded App gets its own origin. In the native clients this is a custom scheme per App (`bench-app://<id>/`), handled in the WKWebView or Android WebView. In the web client it is a subdomain per App (`<id>.apps.<bench-host>`). The proxy for that origin authenticates the person with a short-lived, App-scoped ticket, not the Bench token. It passes through the App's own cookies, streams bodies with flushing and no total timeout, and proxies WebSockets. With `isolate: strict`, which the Vault uses, the App gets no Bench bridge at all.
 
-For an App on a worker or the Mac, the proxy reaches it over the worker's existing link, as boards already do (`boardHost` in `jobs.go`).
+The ticket is 32 random bytes, made by `POST /units/{id}/open` or the `app_open` tool. It names one App, lives 12 hours, and lives in Bench's memory only, so a restart revokes every ticket. A browser can start with `?bench_app_ticket=`; the proxy moves it into the HttpOnly cookie `bench_app_ticket` and takes it out of the URL. A native client may send `X-Bench-App-Ticket` instead. The proxy forwards the ticket to no App and removes it from every request it proxies; every other cookie passes both ways.
+
+In this build the proxy reaches a part on the Bench host only. A part pinned to another machine is refused with a message that names the machine, until the worker App proxy exists. The native custom scheme is built with the clients, not in this phase.
 
 ## 11. Lifecycle and migration
 

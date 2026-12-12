@@ -23,8 +23,11 @@ type bfile struct {
 // parsedUnit carries a manifest and where it came from.
 type parsedUnit struct {
 	key, projectID, projectName, path, slug, commit, hash string
-	u                                                     *Unit
-	problems                                              []UnitProblem
+	// text is the manifest file exactly as git has it, comments included. The parsed Unit is
+	// what the registry works from; this is what the Manifest tab shows the person.
+	text     string
+	u        *Unit
+	problems []UnitProblem
 }
 
 // parsedType carries a type manifest and where it came from.
@@ -165,7 +168,7 @@ func readProjectManifests(projectID, projectName, repo string) ([]*parsedUnit, [
 		}
 		u.ProjectID, u.Path, u.GitHash = projectID, f.path, f.hash
 		units = append(units, &parsedUnit{key: unitKey(projectID, f.path), projectID: projectID, projectName: projectName,
-			path: f.path, slug: slug, commit: commit, hash: f.hash, u: u, problems: problems})
+			path: f.path, slug: slug, commit: commit, hash: f.hash, text: string(f.text), u: u, problems: problems})
 	}
 	return units, types, commit, nil
 }
@@ -492,12 +495,14 @@ func (r *Registry) writeIndex(units []*parsedUnit, types []*parsedType, present,
 			uid = pu.key
 		}
 		if old != nil && old.Str("declared") == declared && old.Str("problems") == problems {
-			// The manifest did not change. Only where it is read from can have changed.
+			// The manifest did not change in meaning. Where it is read from can have changed,
+			// and so can its text - a comment or a reordering is still what the person sees in
+			// the Manifest tab - so the text is written on every round.
 			_, err = tx.Exec(`UPDATE units SET project_name=?,path=?,commit_sha=?,git_hash=?,name=?,kind=?,stage=?,id=?,
-				purpose=?,type=?,area=?,owner=?,root=? WHERE key=?`,
+				purpose=?,type=?,area=?,owner=?,root=?,manifest=? WHERE key=?`,
 				pu.projectName, pu.path, pu.commit, pu.hash, unitName(pu), unitStr(pu, "kind"), unitStr(pu, "stage"),
 				uid, unitStr(pu, "purpose"), unitStr(pu, "type"), unitStr(pu, "area"),
-				unitStr(pu, "owner"), unitStr(pu, "root"), pu.key)
+				unitStr(pu, "owner"), unitStr(pu, "root"), pu.text, pu.key)
 			if err != nil {
 				tx.Rollback()
 				return nil, err
@@ -505,15 +510,15 @@ func (r *Registry) writeIndex(units []*parsedUnit, types []*parsedType, present,
 			continue
 		}
 		_, err = tx.Exec(`INSERT INTO units(key,project_id,project_name,path,slug,id,kind,stage,name,purpose,type,area,
-			owner,root,commit_sha,git_hash,declared,problems,indexed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			owner,root,commit_sha,git_hash,declared,manifest,problems,indexed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(key) DO UPDATE SET project_id=excluded.project_id,project_name=excluded.project_name,
 			path=excluded.path,slug=excluded.slug,id=excluded.id,kind=excluded.kind,stage=excluded.stage,
 			name=excluded.name,purpose=excluded.purpose,type=excluded.type,area=excluded.area,owner=excluded.owner,
 			root=excluded.root,commit_sha=excluded.commit_sha,git_hash=excluded.git_hash,declared=excluded.declared,
-			problems=excluded.problems,indexed_at=excluded.indexed_at`,
+			manifest=excluded.manifest,problems=excluded.problems,indexed_at=excluded.indexed_at`,
 			pu.key, pu.projectID, pu.projectName, pu.path, pu.slug, uid, unitStr(pu, "kind"),
 			unitStr(pu, "stage"), unitName(pu), unitStr(pu, "purpose"), unitStr(pu, "type"), unitStr(pu, "area"),
-			unitStr(pu, "owner"), unitStr(pu, "root"), pu.commit, pu.hash, declared, problems, now)
+			unitStr(pu, "owner"), unitStr(pu, "root"), pu.commit, pu.hash, declared, pu.text, problems, now)
 		if err != nil {
 			tx.Rollback()
 			return nil, err

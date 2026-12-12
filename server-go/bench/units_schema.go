@@ -31,6 +31,7 @@ const (
 	fTypeRef
 	fSystemd
 	fConst
+	fNumber
 )
 
 type fspec struct {
@@ -90,9 +91,18 @@ var checkSpec = sObject("What the promise checks: exactly one kind.",
 	f("fresh", sObject("A file, or the newest file in a folder, changed within a time.",
 		f("file", sOf(fPath, "A path relative to the repository.").required()),
 		f("within", sOf(fDuration, "The longest age.").required()))),
-	f("silence", sOf(fAny, "A log had no line matching a pattern for a time (not evaluated yet).")),
-	f("metric", sOf(fAny, "A number is within limits (not evaluated yet).")),
-	f("script", sOf(fAny, "A script that prints {status, summary, facts, action}: a path, or {run: <command>}.")),
+	f("silence", sObject("A log had no line matching a pattern for a time.",
+		f("file", sOf(fPath, "The log, relative to the repository.").required()),
+		f("pattern", sOf(fRegex, "A regular expression; a matching line is the failure.").required()),
+		f("within", sOf(fDuration, "How long the log must stay clear of a match.").required()))),
+	f("metric", sObject("A number from a command or a URL is within limits.",
+		f("run", sText("A command that prints the number, run from the repository root.")),
+		f("url", sText("An address whose answer holds the number.")),
+		f("min", sOf(fNumber, "The lowest good value.")),
+		f("max", sOf(fNumber, "The highest good value.")),
+		f("within", sOf(fDuration, "How long the command or request may take.")))),
+	f("script", sOf(fAny, "A script that prints {status, summary, facts, action}: the path as a string, "+
+		"or {run: <command>} (run from the repository root), or {path: <path>}, with an optional within.")),
 	f("every", sOf(fDuration, "How often to check.")),
 )
 
@@ -218,6 +228,13 @@ func validateField(pl *problemList, at string, s *fspec, v any) {
 		if _, ok := v.(bool); !ok {
 			bad("expected true or false")
 		}
+	case fNumber:
+		n, ok := v.(float64)
+		if !ok {
+			bad("expected a number")
+		} else if n != n || n > 1e308 || n < -1e308 {
+			bad("expected a finite number")
+		}
 	default:
 		text, ok := v.(string)
 		if !ok {
@@ -336,6 +353,8 @@ func schemaOf(s *fspec) *Obj {
 		o.Set("minimum", 1)
 	case fBool:
 		typ("boolean")
+	case fNumber:
+		typ("number")
 	case fEnum:
 		typ("string")
 		o.Set("enum", strs(s.Enum))

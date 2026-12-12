@@ -217,6 +217,9 @@ func NewStore(root string) (*Store, error) {
 		return nil, err
 	}
 	s.addColumn("task_log", "kind", "TEXT NOT NULL DEFAULT 'decision'")
+	// manifest: the Unit's YAML as git has it, comments included, for the Manifest tab. The
+	// parsed `declared` column remains what the registry works from.
+	s.addColumn("units", "manifest", "TEXT NOT NULL DEFAULT ''")
 	s.seedProviders()
 	return s, nil
 }
@@ -656,7 +659,9 @@ func (s *Store) model(r *Obj) *Obj {
 	return r.Set("enabled", truthy(r.Get("enabled")))
 }
 
-func (s *Store) GetModel(id string) *Obj { return s.model(s.one("SELECT * FROM models WHERE id=?", id)) }
+func (s *Store) GetModel(id string) *Obj {
+	return s.model(s.one("SELECT * FROM models WHERE id=?", id))
+}
 
 func (s *Store) ListModels(providerID string) []*Obj {
 	var rows []*Obj
@@ -805,7 +810,9 @@ func (s *Store) session(r *Obj) *Obj {
 	return r
 }
 
-func (s *Store) GetSession(id string) *Obj { return s.session(s.one("SELECT * FROM sessions WHERE id=?", id)) }
+func (s *Store) GetSession(id string) *Obj {
+	return s.session(s.one("SELECT * FROM sessions WHERE id=?", id))
+}
 
 type SessionQuery struct {
 	ProjectID string

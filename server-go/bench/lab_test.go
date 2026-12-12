@@ -591,8 +591,9 @@ promises:
 	}
 }
 
-// A kind phase 1 cannot evaluate says so once, and is not mistaken for a pass.
-func TestUnsupportedCheckSaysNotEvaluatedYet(t *testing.T) {
+// A fresh check is evaluated now: a file that was never written fails, and does not affect a
+// promise on another check.
+func TestFreshCheckFailsWhenTheFileWasNeverWritten(t *testing.T) {
 	svc := labService(t)
 	labProject(t, svc, "desk", map[string]string{
 		".bench/units/files.yaml": `schema: bench/unit@1
@@ -620,7 +621,8 @@ promises:
 		byName[p.Str("name")] = p
 	}
 	res := byName["fresh"].ObjAt("state").ObjAt("result")
-	if byName["fresh"].ObjAt("state").Str("state") != "unknown" || !strings.Contains(res.Str("summary"), "not evaluated yet") {
+	if byName["fresh"].ObjAt("state").Str("state") != "at_risk" ||
+		res.Str("status") != "fail" || !strings.Contains(res.Str("summary"), "never been written") {
 		t.Fatalf("fresh %s", ToJSON(byName["fresh"]))
 	}
 	if byName["watching"].ObjAt("state").Str("state") != "unknown" {
