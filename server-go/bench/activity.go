@@ -2,7 +2,7 @@ package bench
 
 // Activity: what Bench did, mostly while the person was not watching. Runs come from the
 // sessions themselves (who started each, what it made, what it cost); what is not a run - a
-// Never block, housekeeping - is kept in the activity table. Go only: the Node server does
+// Never block, housekeeping - is kept in the activity view over events. Go only: the Node server does
 // not have it.
 //
 // The morning brief is one notification, once a morning, about the night's unattended runs.
@@ -15,13 +15,8 @@ import (
 	"time"
 )
 
-const activitySchema = `
-  CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,
-    by TEXT,detail TEXT,session_id TEXT,undo TEXT);
-  CREATE INDEX IF NOT EXISTS activity_by_at ON activity(at);
-`
-
-// AddActivity keeps something that is not a run: kind is "never" or "housekeeping".
+// AddActivity keeps something that is not a run: kind is "never" or "housekeeping". It is an
+// activity.<kind> event; the activity view reads it back (history_views.go).
 func (s *Store) AddActivity(kind, title, by, detail, sessionID string, undo *Obj) {
 	var u any
 	if undo != nil {
@@ -31,7 +26,12 @@ func (s *Store) AddActivity(kind, title, by, detail, sessionID string, undo *Obj
 	if sessionID != "" {
 		sid = sessionID
 	}
-	s.exec("INSERT INTO activity(at,kind,title,by,detail,session_id,undo) VALUES(?,?,?,?,?,?,?)", isoNow(), kind, title, by, detail, sid, u)
+	actorKind, actorID := "agent", sessionID
+	if sessionID == "" && kind == "housekeeping" {
+		actorKind, actorID = "schedule", "housekeeping"
+	}
+	s.addHistoryEvent(isoNow(), activityKindPrefix+kind, actorKind, actorID, sessionID, title,
+		O("kind", kind, "title", title, "by", by, "detail", detail, "session_id", sid, "undo", u), nil)
 }
 
 // minutes is a run's length in words: "3 min", "under a minute".

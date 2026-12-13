@@ -551,6 +551,11 @@ promises:
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
+		// The one exception, by design (section 7, 14b): retention turns days older than 180
+		// days into summaries. events_retention_test.go proves it touches nothing newer.
+		if name == "events_retention.go" {
+			continue
+		}
 		text, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

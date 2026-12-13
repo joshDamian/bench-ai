@@ -105,6 +105,9 @@ func (s *Service) Housekeep(at time.Time, force bool) {
 		}
 	}
 
+	// Events older than 180 days become one summary per Unit per day (events_retention.go).
+	s.compactEventsPass(at)
+
 	var freed float64
 	branches := 0
 	for _, t := range s.Store.ListTasks("") {
@@ -207,6 +210,7 @@ func (s *Service) UndoActivity(id string) (*Obj, error) {
 			}
 		}
 	}
-	s.Store.exec("UPDATE activity SET undo=NULL, detail=COALESCE(detail,'') || ' · undone' WHERE id=?", id)
+	// Events are not changed: an activity.undone event makes the view show it undone.
+	s.Store.undoActivity(id)
 	return O("restored", n), nil
 }

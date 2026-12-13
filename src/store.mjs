@@ -53,8 +53,7 @@ const SCHEMA = `
 
   -- A task's decision log: what a session decided, and what it measured or saw that
   -- made it decide. Written by the bench tool \`log\`, read on the task's Log tab.
-  CREATE TABLE IF NOT EXISTS task_log(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT NOT NULL,session_id TEXT,decision TEXT NOT NULL,evidence TEXT NOT NULL,created_at TEXT NOT NULL);
-  CREATE INDEX IF NOT EXISTS task_log_by_task ON task_log(task_id,id);
+  -- (task_log is created after SCHEMA, and only where bench-go has not made it a view.)
 
   -- What appeared in /tmp while a session's tool ran: candidates for cleaning up after it.
   -- removed_at is when Bench removed it (or found it already gone), and removed_by why -
@@ -105,6 +104,12 @@ export class Store {
     this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;');
     this.#migrate();
     this.db.exec(SCHEMA);
+    // bench-go keeps task_log as a view over its events table (server-go/bench/history_views.go).
+    // A view cannot be indexed, so the table and its index are made only where there is no view.
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='task_log'").get()) {
+      this.db.exec(`CREATE TABLE IF NOT EXISTS task_log(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT NOT NULL,session_id TEXT,decision TEXT NOT NULL,evidence TEXT NOT NULL,created_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS task_log_by_task ON task_log(task_id,id);`);
+    }
     // Columns a v1 `models` table may predate.
     for (const col of ['provider_model_id', 'invocation_model_id', 'display_name']) {
       if (!this.db.prepare('PRAGMA table_info(models)').all().some((c) => c.name === col)) this.db.exec(`ALTER TABLE models ADD COLUMN ${col} TEXT`);

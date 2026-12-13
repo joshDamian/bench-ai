@@ -270,6 +270,9 @@ async function scenario(srv, repo, root) {
   // The loop may have started a fix turn; let it finish on both.
   await until(async () => (await api('GET', `/api/sessions/${t.session.id}`)).body.session.status === 'idle', 15000);
   await step('task log', () => api('GET', `/api/tasks/${tid}/log`));
+  // task_log and activity are views over events (SYSTEMS.md 14b): the same entries as events.
+  await step('task log as events', () => api('GET', '/api/v1/events?kind=task.'));
+  await step('activity', () => api('GET', '/api/activity'));
   await step('task commit', () => api('POST', `/api/tasks/${tid}/commit`, { message: 'Add feature.js' }));
   await step('task commit: nothing', () => api('POST', `/api/tasks/${tid}/commit`, {}));
   await step('task update from base', () => api('POST', `/api/tasks/${tid}/update`, {}));
