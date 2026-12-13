@@ -48,8 +48,7 @@ const schema = `
   -- kept after it ends, so a restart loses nothing and the queue can be seen.
   CREATE TABLE IF NOT EXISTS job_queue(id TEXT PRIMARY KEY,kind TEXT NOT NULL,args TEXT NOT NULL DEFAULT '{}',required TEXT NOT NULL DEFAULT '{}',state TEXT NOT NULL DEFAULT 'queued',worker_id TEXT,lease_until TEXT,attempts INTEGER NOT NULL DEFAULT 0,result TEXT,error TEXT,sticky TEXT,created_at TEXT NOT NULL,started_at TEXT,finished_at TEXT);
   CREATE INDEX IF NOT EXISTS job_queue_state ON job_queue(state,created_at);
-  CREATE TABLE IF NOT EXISTS task_log(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT NOT NULL,session_id TEXT,decision TEXT NOT NULL,evidence TEXT NOT NULL,created_at TEXT NOT NULL);
-  CREATE INDEX IF NOT EXISTS task_log_by_task ON task_log(task_id,id);
+  -- task_log is a view over events now (history_views.go).
   CREATE TABLE IF NOT EXISTS artifacts(id INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT NOT NULL,task_id TEXT,project_id TEXT,path TEXT NOT NULL,tool TEXT,
     created_at TEXT NOT NULL,removed_at TEXT,removed_by TEXT,UNIQUE(session_id,path));
   CREATE INDEX IF NOT EXISTS artifacts_by_path ON artifacts(path);
@@ -172,7 +171,7 @@ func NewStore(root string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + activitySchema + labSchema + pauseSchema + operatorSchema + placementSchema + depsSchema + partRunSchema); err != nil {
+	if _, err := db.Exec(schema + labSchema + pauseSchema + operatorSchema + placementSchema + depsSchema + partRunSchema); err != nil {
 		return nil, err
 	}
 	for _, col := range []string{"provider_model_id", "invocation_model_id", "display_name"} {
@@ -221,7 +220,10 @@ func NewStore(root string) (*Store, error) {
 	if err := s.projectlessSessions(); err != nil {
 		return nil, err
 	}
-	s.addColumn("task_log", "kind", "TEXT NOT NULL DEFAULT 'decision'")
+	// activity and task_log: moved into events once, then views over it (history_views.go).
+	if err := s.historyViews(); err != nil {
+		return nil, err
+	}
 	// manifest: the Unit's YAML as git has it, comments included, for the Manifest tab. The
 	// parsed `declared` column remains what the registry works from.
 	s.addColumn("units", "manifest", "TEXT NOT NULL DEFAULT ''")
@@ -766,11 +768,14 @@ func (s *Store) AddLog(e *Obj) *Obj {
 	if kind == "" {
 		kind = "decision"
 	}
-	r := s.exec("INSERT INTO task_log(task_id,session_id,decision,evidence,kind,created_at) VALUES(?,?,?,?,?,?)", e.Str("task_id"), e.Get("session_id"), e.Str("decision"), e.Str("evidence"), kind, at)
-	var id int64
-	if r != nil {
-		id, _ = r.LastInsertId()
+	// A task_log row is a task.<kind> event; the task_log view reads it back (history_views.go).
+	sid := e.Str("session_id")
+	actorKind := "person"
+	if sid != "" {
+		actorKind = "agent"
 	}
+	id := s.addHistoryEvent(at, taskKindPrefix+kind, actorKind, sid, sid, e.Str("decision"),
+		O("task_id", e.Str("task_id"), "session_id", e.Get("session_id"), "decision", e.Str("decision"), "evidence", e.Str("evidence"), "kind", kind), nil)
 	out := O("id", float64(id))
 	for _, k := range e.Keys() {
 		out.Set(k, e.Get(k))

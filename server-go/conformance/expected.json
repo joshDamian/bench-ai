@@ -5659,6 +5659,110 @@
   }
  },
  {
+  "name": "task log as events",
+  "value": {
+   "status": 200,
+   "body": {
+    "events": [
+     {
+      "id": 2,
+      "at": "<at>",
+      "unit_id": "",
+      "part": "",
+      "kind": "task.loop",
+      "actor_kind": "agent",
+      "actor_id": "<id9>",
+      "summary": "Loop stopped: the person turned it off",
+      "data": {
+       "task_id": "<id8>",
+       "session_id": "<id9>",
+       "decision": "Loop stopped: the person turned it off",
+       "evidence": "1 attempt sent; the check last failed",
+       "kind": "loop"
+      },
+      "caused_by": null
+     },
+     {
+      "id": 1,
+      "at": "<at>",
+      "unit_id": "",
+      "part": "",
+      "kind": "task.loop",
+      "actor_kind": "agent",
+      "actor_id": "<id9>",
+      "summary": "Loop attempt 1 of 2: the check failed (exit ?). Sent back to work.",
+      "data": {
+       "task_id": "<id8>",
+       "session_id": "<id9>",
+       "decision": "Loop attempt 1 of 2: the check failed (exit ?). Sent back to work.",
+       "evidence": "`node -e \"process.exit(3)\"` failed (exit ?):\n\n(no output)",
+       "kind": "loop"
+      },
+      "caused_by": null
+     }
+    ],
+    "count": 2,
+    "limit": 100,
+    "next_before": null
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "activity",
+  "value": {
+   "status": 200,
+   "body": {
+    "items": [
+     {
+      "at": "<at>",
+      "kind": "run",
+      "title": "Add a feature",
+      "by": "Started by you",
+      "detail": "under a minute",
+      "session_id": "<id9>",
+      "cost": 0.001,
+      "badge": null,
+      "undo": false
+     },
+     {
+      "at": "<at>",
+      "kind": "run",
+      "title": "ASK Bash",
+      "by": "Started by you",
+      "detail": "under a minute",
+      "session_id": "<id5>",
+      "cost": 0.001,
+      "badge": null,
+      "undo": false
+     },
+     {
+      "at": "<at>",
+      "kind": "run",
+      "title": "Renamed",
+      "by": "Started by you",
+      "detail": "Cold emails, Job board, 7 hackathons for Nov-Dec, notes · under a minute",
+      "session_id": "<id3>",
+      "cost": 0.003,
+      "badge": "Ready",
+      "undo": false
+     }
+    ],
+    "unseen": 0,
+    "seen_at": null
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
   "name": "task commit",
   "value": {
    "status": 200,
@@ -8940,7 +9044,7 @@
    "body": {
     "events": [
      {
-      "id": 2,
+      "id": 4,
       "at": "<at>",
       "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
       "part": "",
@@ -8957,7 +9061,7 @@
       "caused_by": null
      },
      {
-      "id": 1,
+      "id": 3,
       "at": "<at>",
       "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
       "part": "",
@@ -8991,7 +9095,7 @@
    "body": {
     "events": [
      {
-      "id": 2,
+      "id": 4,
       "at": "<at>",
       "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
       "part": "",
@@ -9025,7 +9129,7 @@
    "body": {
     "events": [
      {
-      "id": 2,
+      "id": 4,
       "at": "<at>",
       "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
       "part": "",
@@ -9903,7 +10007,7 @@
    "body": {
     "events": [
      {
-      "id": 3,
+      "id": 5,
       "at": "<at>",
       "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
       "part": "",
@@ -10149,7 +10253,7 @@
    "body": {
     "events": [
      {
-      "id": 5,
+      "id": 7,
       "at": "<at>",
       "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
       "part": "",
@@ -10166,7 +10270,7 @@
       "caused_by": null
      },
      {
-      "id": 4,
+      "id": 6,
       "at": "<at>",
       "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
       "part": "",

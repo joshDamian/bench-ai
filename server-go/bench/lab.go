@@ -360,6 +360,11 @@ func (r *Registry) Events(q LabEventQuery) *Obj {
 			where = append(where, "("+strings.Join(or, " OR ")+")")
 		}
 	}
+	if strings.TrimSpace(strings.ReplaceAll(q.Kind, ",", "")) == "" {
+		// The events behind the activity and task_log views (history_views.go) are the
+		// Activity screen's and the tasks' own; the lab's history shows them when asked by kind.
+		where = append(where, "kind NOT GLOB 'task.*' AND kind NOT GLOB 'activity.*'")
+	}
 	if q.Since != "" {
 		if id, ok := intValue(q.Since); ok {
 			where = append(where, "id>?")
