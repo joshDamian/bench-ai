@@ -286,6 +286,8 @@ enum ComposerTarget: Hashable {
 enum HomeSpec {
     /// Home's limits on the Mac (Design-brief.md, "One rule for every section"); pinned items
     /// come on top of them.
+    /// What an empty lab puts in the composer and offers first.
+    static let emptyFill = "Find what already runs on this machine and add it"
     static let needsLimit = 3
     static let appsLimit = 8
     static let automationsLimit = 6
@@ -592,8 +594,9 @@ enum AutomationsSpec {
             out.append(SpecElement(id: "area:\(a)", role: .section, text: a, group: "list"))
             let live = here.filter { !$0.isDraft }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
             let drafts = here.filter(\.isDraft).sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
-            for u in live { var e = HomeSpec.autoRow(u, now: now); e.group = "area:\(a)"; out.append(e) }
-            for u in drafts { var e = HomeSpec.draftRow(u); e.group = "area:\(a)"; out.append(e) }
+            // The area is the heading: the cards under it do not say it again (R3).
+            for u in live { var e = HomeSpec.autoRow(u, now: now); e.group = "area:\(a)"; e.trailing = nil; out.append(e) }
+            for u in drafts { var e = HomeSpec.draftRow(u); e.group = "area:\(a)"; e.trailing = nil; out.append(e) }
         }
         return ScreenSpec(screen: "automations", elements: out)
     }

@@ -17,7 +17,7 @@ struct LabHomeView: View {
     var onOpen: (String) -> Void
 
     /// The draft comes back when Home does (ComposerDrafts): the words also after a relaunch.
-    @State private var text = ComposerDrafts.shared.text(ComposerDrafts.home)
+    @State private var text = homeDraftText()
     @State private var files: [HomeAttachment] = ComposerDrafts.shared.files(ComposerDrafts.home)
     @State private var target: ComposerTarget = ComposerDrafts.shared.files(ComposerDrafts.home + ":target", as: ComposerTarget.self).first ?? .home
     @State private var seeded = false
@@ -60,7 +60,8 @@ struct LabHomeView: View {
         .environment(\.appSlugs, lab.units.filter(\.isApp).map(\.slug))
         .task { await lab.load(quiet: lab.loaded) }
         .onAppear { seed(spec) }
-        .onChange(of: text) { _, t in ComposerDrafts.shared.setText(t, for: ComposerDrafts.home) }
+        // The empty lab's own fill is Bench's words, not the person's: never kept as a draft.
+        .onChange(of: text) { _, t in ComposerDrafts.shared.setText(t == HomeSpec.emptyFill ? "" : t, for: ComposerDrafts.home) }
         .onChange(of: files) { _, f in ComposerDrafts.shared.setFiles(f, for: ComposerDrafts.home) }
         .onChange(of: target) { _, t in ComposerDrafts.shared.setFiles(t == .home ? [] : [t], for: ComposerDrafts.home + ":target") }
         .onChange(of: lab.loaded) { _, _ in seed(HomeSpec.of(homeInput(store: store, lab: lab, now: Date()))) }
@@ -243,6 +244,12 @@ struct LabHomeView: View {
             onOpen("unit:\(ref)")
         }
     }
+}
+
+/// Home's kept draft, unless it is only the empty lab's fill.
+private func homeDraftText() -> String {
+    let t = ComposerDrafts.shared.text(ComposerDrafts.home)
+    return t == HomeSpec.emptyFill ? "" : t
 }
 
 func chunks<T>(_ a: [T], _ n: Int) -> [[T]] {
@@ -444,7 +451,8 @@ struct AllCodeCard: View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    LabGlyph(glyph: element.glyph ?? .code)
+                    if element.glyph == .code { LabGlyph(glyph: .code) }
+                    else { Image(systemName: "square.grid.2x2").font(.bench(TypeScale.md)).foregroundStyle(theme.colors.muted) }
                     Spacer()
                     Image(systemName: "chevron.right").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.muted)
                 }
