@@ -48,6 +48,7 @@ Approved in session 12fd90fb (`home-options-v2.html`, `system-page-v2.html`, and
 **Content, every state (R5):** Needs you (when anything does), Apps, every live automation grouped by area, Not live yet, Code and knowledge, search, settings, the composer. No summary sentence, no counts on visible lists, no machine chip (machines appear only when there are workers, by their real names).
 **An automation's row or card:** the health glyph (a filled circle with a check, a filled circle with a cross, a dashed circle for not live), the name, and its pulse from the API (`pulse`): "Book reconciled 3m ago" when well, "Nothing new for 13 days" in the failing colour when not. Nothing else: no area on a row inside its area group, no part counts.
 **A Needs-you card:** the problem as a headline ("Launch stream is silent"), "<name> · since <time>", one line per fact in plain words, then **Ask <name>** (primary) and **Details**. Two problems with one cause are one card.
+**An App whose automation is paused (2026-12-13):** kept open, its tile carries a small pause mark on its icon and the line "Meme hunter is paused" (in place of what it belongs to); it opens as usual. Stopped with its automation, the tile is quieter (icon and name faded), carries the same pause mark and says "Paused with Meme hunter". The words are the same on both devices; on the phone the line sits under the name in small muted text.
 
 **Phone (390 × 844): Pulse.**
 1. Header: the date in small muted text over the greeting ("Good morning", 30pt bold); Search and Settings as 38pt round icon buttons on the right.
@@ -96,6 +97,7 @@ Everything in 1, 2, 4 and 5 fits above the pill without scrolling (R9).
 
 **Not live yet:** the state line "Not live yet", the purpose, a card "To go live, it needs": something to run, a check that it works, your yes; **Set it up** (header on Mac, in the card on the phone); the composer says "Tell Bench how it should work".
 **Paused:** Resume is the primary; the person's reason is quoted; each check says "Not checked while paused".
+**The pause sheet (Pause…):** "Pause <name>", what a pause does to it in one line, and the reason field ("Why, for its history (you can leave it empty)"). When the System has Apps, a choice follows, every time: the label "Its App" (or "Its Apps"), the App names ("Meme dashboard"), and two capsules, **Keep open** (the default, selected) and **Stop it too** ("Stop them too" for more than one). One muted line under it says what the chosen one does: "Meme dashboard stays open and says Meme hunter is paused." or "Meme dashboard stops too, and starts again when you resume Meme hunter." It sends `apps: keep` or `apps: stop`. A System with no Apps shows no choice. Pause is the one filled button; Cancel is tonal.
 
 ## View: Conversations (`#/u/:id/conversations`)
 
@@ -109,6 +111,7 @@ Everything in 1, 2, 4 and 5 fits above the pill without scrolling (R9).
 **Job:** use an App without leaving Bench.
 **Pattern:** the App full-bleed under the top bar. The top bar's crumb is the App's name with its health dot, and its right side gains **Reload** and **Open in browser** in place of Search, Inbox and Settings.
 **States:** down - "The *Vault* is not answering", what its promise last said, **Try again** and **Open the Vault's page**. Loading - the name and `Opening…` until the first byte.
+**Its automation paused (2026-12-13):** kept open - the App opens as usual, with a slim untoned note across the top of the frame: the pause mark and "Meme hunter is paused". Stopped with it - the frame does not try to open the App; it shows a calm paused state in the middle: the pause mark, "Paused with Meme hunter", "It stopped when you paused Meme hunter. It opens again when you resume it.", and **Resume Meme hunter** as the one primary (it resumes the automation, then opens the App). An App paused on its own says "Meme dashboard is paused", the reason or "It opens again when you resume it.", and **Resume Meme dashboard**. Never the down page: nothing is wrong. Spec: `AppFrameSpec` on both clients.
 **Both native clients** request `POST /api/v1/units/:id/open` for the ticket, then serve the App from a loopback gateway (`127.0.0.1`, a random port, a 128-bit nonce in the path) that forwards each request to `/api/v1/units/:id/app/<path>` with the Bench token and `X-Bench-App-Ticket`. A custom scheme was rejected because it cannot carry a POST body. The native frame carries HTTP; a WebSocket inside it is a later step.
 
 ## View: a Project (`#/p/:pid`)

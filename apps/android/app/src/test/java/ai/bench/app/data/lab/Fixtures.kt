@@ -111,6 +111,11 @@ object Fx {
     }
 
     fun app(name: String, slug: String, owner: String = "") = LabUnit(id = slug, slug = slug, kind = "app", stage = "live", name = name, owner = owner, state = "kept", path = PATH, commit = COMMIT)
+    /** An App left open while its System is paused: it names the System (the server's system_paused). */
+    fun keptOpen(a: LabUnit, sys: LabUnit) = a.copy(system_paused = ai.bench.app.data.LabSystemPaused(id = sys.id, slug = sys.slug, name = sys.name, at = iso(90), reason = "Moving it to the new box."))
+    /** An App paused together with its System (the server's paused.with). */
+    fun pausedWith(a: LabUnit, sys: LabUnit) = a.copy(state = "paused", paused = LabPause(at = iso(90), by = "person", reason = "Paused with ${sys.name}.",
+        with = ai.bench.app.data.LabPauseWith(id = sys.id, slug = sys.slug, name = sys.name)))
     fun knowledge(name: String, slug: String) = LabUnit(id = slug, slug = slug, kind = "resource", stage = "live", name = name, path = PATH)
 
     fun session(c: ConvAxis, id: String = "s-${c.name.lowercase()}", minutesAgo: Long = 20): Session? = when (c) {

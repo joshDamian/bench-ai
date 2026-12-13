@@ -29,6 +29,10 @@ import ai.bench.app.data.lab.jobFacts
 import ai.bench.app.data.lab.jobNote
 import ai.bench.app.data.lab.jobRhythm
 import ai.bench.app.data.lab.pauseWords
+import ai.bench.app.data.lab.pausableApps
+import ai.bench.app.data.lab.pauseSheetSpec
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.selection.selectable
 import ai.bench.app.data.lab.setUpText
 import ai.bench.app.data.lab.systemSpec
 import ai.bench.app.data.lab.systemSuggestions
@@ -322,7 +326,9 @@ fun SystemView(
         ) { run(pill) }
 
         sheet?.let { s -> PieceSheet(s, u, onAsk = { q -> sheet = null; onCompose(ComposeTarget(unit = u), q) }) { sheet = null } }
-        if (pausing) PauseDialog(u.name, pauseWords(u), onDismiss = { pausing = false }) { reason -> pausing = false; act(lab, ref, "pause", reason, scope, { busy = it }) { unit = it } }
+        if (pausing) PauseSheet(u, pausableApps(u, lab.units.value.orEmpty()), onDismiss = { pausing = false }) { reason, apps ->
+            pausing = false; act(lab, ref, "pause", reason, scope, { busy = it }, apps) { unit = it }
+        }
         if (archiving) AlertDialog(
             onDismissRequest = { archiving = false },
             title = { Text("Archive ${u.name}?") },
@@ -347,10 +353,10 @@ fun SystemView(
     }
 }
 
-private fun act(lab: LabStore, ref: String, action: String, reason: String?, scope: kotlinx.coroutines.CoroutineScope, busy: (Boolean) -> Unit, done: (LabUnit) -> Unit) {
+private fun act(lab: LabStore, ref: String, action: String, reason: String?, scope: kotlinx.coroutines.CoroutineScope, busy: (Boolean) -> Unit, apps: String? = null, done: (LabUnit) -> Unit) {
     busy(true)
     scope.launch {
-        runCatching { lab.lifecycle(ref, action, reason) }.onSuccess(done)
+        runCatching { lab.lifecycle(ref, action, reason, apps) }.onSuccess(done)
         busy(false)
     }
 }
@@ -507,20 +513,64 @@ private fun PieceSheet(e: SpecElement, u: LabUnit, onAsk: (String) -> Unit, onDo
     }
 }
 
+/**
+ * The pause sheet (Design-brief.md, "The pause sheet"): what a pause does, the reason, and, when
+ * the System has Apps, the person's choice for them each time: Keep open (the default) or Stop
+ * it too. Drawn from pauseSheetSpec, so the Mac's sheet says the same words.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun PauseDialog(name: String, effect: String, onDismiss: () -> Unit, onPause: (String) -> Unit) {
+private fun PauseSheet(u: LabUnit, apps: List<String>, onDismiss: () -> Unit, onPause: (reason: String, apps: String?) -> Unit) {
+    val c = Bench.colors
     var reason by remember { mutableStateOf("") }
-    AlertDialog(
+    var stop by remember { mutableStateOf(false) }
+    val spec = pauseSheetSpec(u, apps, stop)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Pause $name?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
-                Text(effect)
-                OutlinedTextField(reason, { reason = it }, placeholder = { Text("Why, for its history (you can leave this out)") }, singleLine = true,
-                    modifier = Modifier.testTag("system.pause.reason"))
+        modifier = Modifier.statusBarsPadding(),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = (Bench.spec.radius * 2).dp, topEnd = (Bench.spec.radius * 2).dp),
+        containerColor = c.surface1, dragHandle = { GrabHandle() },
+    ) {
+        Column(Modifier.fillMaxWidth().tagsAsIds().verticalScroll(rememberScrollState()).padding(start = Space.s20, end = Space.s20, bottom = Space.s20)
+            .navigationBarsPadding().imePadding().testTag("system.pause")) {
+            spec.first(Role.Name)?.let { Text(it.text, fontSize = Type.xl, fontWeight = weightOf(it.type), color = c.text) }
+            spec.first(Role.Cause)?.let { Text(it.text, fontSize = Type.md, lineHeight = Leading.md, color = c.muted, modifier = Modifier.padding(top = Space.sm)) }
+            spec.first(Role.Field)?.let { f ->
+                OutlinedTextField(reason, { reason = it }, placeholder = { Text(f.text, fontSize = Type.md) }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = Space.lg).testTag("system.pause.reason"))
             }
-        },
-        confirmButton = { TextButton({ onPause(reason) }, modifier = Modifier.testTag("system.pause.confirm")) { Text("Pause") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
+            val choices = spec.of(Role.Choice)
+            if (choices.isNotEmpty()) {
+                spec.first(Role.Setup)?.let { Text(it.text, fontSize = Type.sm, fontWeight = weightOf(it.type), color = c.muted, modifier = Modifier.padding(top = Space.xl)) }
+                spec.elements.firstOrNull { it.fact == "apps-names" }?.let { Text(it.text, fontSize = Type.md, color = c.text, modifier = Modifier.padding(top = Space.xxs)) }
+                FlowRow(Modifier.padding(top = Space.md), horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    choices.forEach { ch -> ChoiceCapsule(ch.text, ch.selected, Modifier.testTag("system.pause.${ch.target}")) { stop = ch.target == "stop" } }
+                }
+                spec.elements.firstOrNull { it.fact == "apps-effect" }?.let {
+                    Text(it.text, fontSize = Type.sm, lineHeight = Leading.sm, color = c.muted, modifier = Modifier.padding(top = Space.sm).testTag("system.pause.effect"))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = Space.xl), horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.End)) {
+                spec.first(Role.Secondary)?.let { TonalButton(it.text, Modifier.testTag("system.pause.cancel")) { onDismiss() } }
+                spec.first(Role.Primary)?.let { p ->
+                    PrimaryButton(p.text, Modifier.testTag("system.pause.confirm")) { onPause(reason, if (choices.isEmpty()) null else if (stop) "stop" else "keep") }
+                }
+            }
+        }
+    }
+}
+
+/** A capsule option: the chosen one filled with the accent's soft tint and an accent ring. */
+@Composable
+fun ChoiceCapsule(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = Bench.colors
+    Box(
+        modifier.height(Size.button).clip(CircleShape)
+            .background(if (selected) c.accent.copy(alpha = Tint.soft) else c.surface3)
+            .border(Size.ring, if (selected) c.accent else c.surface3, CircleShape)
+            .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick)
+            .padding(horizontal = Space.s14),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, fontSize = Type.md, fontWeight = Weight.medium, color = if (selected) c.accent else c.text, maxLines = 1) }
 }

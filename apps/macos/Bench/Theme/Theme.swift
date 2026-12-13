@@ -92,6 +92,9 @@ func statusLabel(_ s: String) -> String {
 enum LabSize {
     /// The widest a Lab page's content grows.
     static let page: CGFloat = 1120
+    /// Something stopped on purpose, such as an App paused with its automation: faded, still
+    /// readable. The phone uses the same (Tint.quiet).
+    static let quiet: Double = 0.5
     /// The side margin of a Lab page.
     static let gutter: CGFloat = 80
     /// Home's composer, centred.

@@ -63,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -294,9 +296,18 @@ private fun AppsRow(apps: List<SpecElement>, act: (SpecElement) -> Unit) {
                 Modifier.width(Size.appIconLabel).clip(RoundedCornerShape(Bench.spec.radius.dp)).clickable { act(a) }.padding(vertical = Space.xxs),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                AppIcon(a.text, a.tint, Size.appIcon)
-                Text(a.text, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = weightOf(a.type), color = c.text, textAlign = TextAlign.Center, maxLines = 2,
+                // An App whose automation is paused carries the pause mark on its icon; one stopped
+                // with it is quieter, icon and name faded (Design-brief.md, "View: Home").
+                Box {
+                    Box(Modifier.alpha(if (a.quiet) Tint.quiet else 1f)) { AppIcon(a.text, a.tint, Size.appIcon) }
+                    if (a.tone == Tone.Paused) Box(Modifier.align(Alignment.TopEnd).offset(x = Space.xs, y = -Space.xs).clip(CircleShape).background(c.bg).padding(Space.hair)) {
+                        Glyph(Tone.Paused, Size.iconXs)
+                    }
+                }
+                Text(a.text, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = weightOf(a.type), color = if (a.quiet) c.muted else c.text, textAlign = TextAlign.Center, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s6 + Space.hair))
+                if (a.detail.isNotBlank()) Text(a.detail, fontSize = Type.xs, lineHeight = Leading.sm, color = c.muted, textAlign = TextAlign.Center, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.xxs).testTag("home.app.pause"))
             }
         }
     }

@@ -85,6 +85,25 @@ enum Fixture {
         return [unit("Book keeper", slug: "book", health: .ok), app, vault, kb, draft]
     }
 
+    /// The automation's App, as a pause of it reaches the App: kept open (system_paused), stopped
+    /// with it (paused.with), paused on its own, or not at all.
+    static func memeBoard(_ pause: AppPause, system: LabUnit, reason: String = "") -> LabUnit {
+        var a = LabUnit()
+        a.id = "meme-board"; a.slug = "meme-board"; a.name = "Meme board"; a.kind = "app"; a.owner = system.slug; a.state = "kept"
+        switch pause {
+        case .none: break
+        case .systemPaused:
+            a.systemPaused = LabPauseRef(id: system.id, slug: system.slug, name: system.name, at: ago(30), reason: "Rebuilding the stream.")
+        case .stoppedWith:
+            a.state = "paused"
+            a.paused = LabPause(at: ago(30), by: "person", reason: "Paused with \(system.name).", with: LabPauseRef(id: system.id, slug: system.slug, name: system.name))
+        case .paused:
+            a.state = "paused"
+            a.paused = LabPause(at: ago(30), by: "person", reason: reason)
+        }
+        return a
+    }
+
     static func providers(_ p: Provider) -> ([ProviderInfo], Defaults) {
         let models = [ModelInfo(id: "opus", name: "opus", display_name: "Opus 5.5", enabled: true)]
         switch p {
@@ -138,9 +157,12 @@ final class HomeSpecTests: XCTestCase {
                                 for provider in Fixture.Provider.allCases {
                                     for projects in [false, true] {
                                         for loaded in [true, false] {
-                                            states += 1
-                                            check(health: health, live: live, paused: paused, full: full, gate: gate, ask: ask,
-                                                  provider: provider, projects: projects, loaded: loaded)
+                                            // stop: at the pause, the person chose to stop its App too (else it stayed open).
+                                            for stop in [false, true] {
+                                                states += 1
+                                                check(health: health, live: live, paused: paused, full: full, gate: gate, ask: ask,
+                                                      provider: provider, projects: projects, loaded: loaded, stop: stop)
+                                            }
                                         }
                                     }
                                 }
@@ -150,14 +172,16 @@ final class HomeSpecTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(states, 4 * 2 * 2 * 2 * 2 * 2 * 3 * 2 * 2)
+        XCTAssertEqual(states, 4 * 2 * 2 * 2 * 2 * 2 * 3 * 2 * 2 * 2)
     }
 
     private func check(health: Fixture.Health, live: Bool, paused: Bool, full: Bool, gate: Bool, ask: Bool,
-                       provider: Fixture.Provider, projects: Bool, loaded: Bool) {
-        let label = "\(health) live=\(live) paused=\(paused) full=\(full) gate=\(gate) ask=\(ask) \(provider) projects=\(projects) loaded=\(loaded)"
+                       provider: Fixture.Provider, projects: Bool, loaded: Bool, stop: Bool) {
+        let label = "\(health) live=\(live) paused=\(paused) full=\(full) gate=\(gate) ask=\(ask) \(provider) projects=\(projects) loaded=\(loaded) stop=\(stop)"
         let subject = Fixture.unit("Meme hunter", slug: "meme", health: health, live: live, paused: paused)
-        let units = [subject] + (full ? Fixture.others() : [])
+        // Its App: kept open or stopped with it while it is paused.
+        let board = Fixture.memeBoard(paused ? (stop ? .stoppedWith : .systemPaused) : AppPause.none, system: subject)
+        let units = [subject] + (full ? Fixture.others() + [board] : [])
         var gates: [LabApproval] = []
         if gate {
             var a = LabApproval()
@@ -209,6 +233,16 @@ final class HomeSpecTests: XCTestCase {
             XCTAssertEqual(spec.element("auto:book")?.badge, "Scanner ran 3m ago")
         }
         if projects { XCTAssertNotNil(spec.element("project:p1")) }
+        // An App whose automation is paused: the pause mark and its line; stopped, quieter.
+        if full {
+            let tile = spec.element("app:meme-board")
+            XCTAssertEqual(tile?.target, "app:meme-board", label)
+            switch (paused, stop) {
+            case (false, _): XCTAssertEqual(tile?.glyph, .app, label); XCTAssertEqual(tile?.tone, .plain, label); XCTAssertEqual(tile?.secondary, ["Meme hunter"], label)
+            case (true, false): XCTAssertEqual(tile?.glyph, .paused, label); XCTAssertEqual(tile?.tone, .plain, label); XCTAssertEqual(tile?.secondary, ["Meme hunter is paused"], label)
+            case (true, true): XCTAssertEqual(tile?.glyph, .paused, label); XCTAssertEqual(tile?.tone, .muted, label); XCTAssertEqual(tile?.secondary, ["Paused with Meme hunter"], label)
+            }
+        }
         // Worst first.
         let autos = spec.items("automations").filter { $0.role == .row }
         if full && failing { XCTAssertEqual(autos.first?.id, "auto:meme", "\(label): worst first") }
@@ -753,5 +787,117 @@ final class NewStatesTests: XCTestCase {
         let spec = SystemSpec.of(SystemInput(unit: u, events: cases.enumerated().map { i, c in var e = c.0; e.id = Int64(i + 1); return e }, choice: Fixture.choice(.ready), now: now))
         let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
         XCTAssertTrue(defects.isEmpty, defects.joined(separator: "; "))
+    }
+}
+
+// MARK: - A pause that reaches Apps (Design-brief.md, "The pause sheet", "Its automation paused")
+
+final class PauseAppsTests: XCTestCase {
+    /// Every System state that offers Pause…, with no App, one and two, each choice: the sheet keeps the rules.
+    func testEveryPauseSheetHoldsTheRules() {
+        var states = 0
+        for health in Fixture.Health.allCases {
+            for apps in [[], ["Meme board"], ["Meme board", "Vault"]] {
+                for stop in [false, true] {
+                    let u = Fixture.unit("Meme hunter", slug: "meme", health: health)
+                    let s = SystemSpec.pauseSheet(u, apps: apps, stop: stop)
+                    let label = "\(health) apps=\(apps) stop=\(stop)"
+                    let defects = SpecRules.defects(s) + Fixture.leaked(s)
+                    XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
+                    XCTAssertEqual(s.element("title")?.text, "Pause Meme hunter", label)
+                    XCTAssertEqual(s.primary.map(\.text), ["Pause"], label)
+                    XCTAssertEqual(s.element("reason")?.text, "Why, for its history (you can leave it empty)", label)
+                    XCTAssertEqual(s.elements.filter { $0.type == .title }.count, 1, label)
+                    let choices = s.items("apps").filter { $0.role == .action }
+                    if apps.isEmpty {
+                        XCTAssertTrue(s.items("apps").isEmpty, "\(label): no Apps, no choice")
+                    } else {
+                        let one = apps.count == 1
+                        XCTAssertEqual(choices.map(\.text), ["Keep open", one ? "Stop it too" : "Stop them too"], label)
+                        XCTAssertEqual(choices.map { $0.tone == .accent }, [!stop, stop], label)
+                        XCTAssertEqual(s.element("apps-label")?.text, one ? "Its App" : "Its Apps", label)
+                        XCTAssertEqual(s.element("apps-names")?.text, one ? "Meme board" : "Meme board and Vault", label)
+                        let effect: String
+                        switch (one, stop) {
+                        case (true, true): effect = "Meme board stops too, and starts again when you resume Meme hunter."
+                        case (true, false): effect = "Meme board stays open and says Meme hunter is paused."
+                        case (false, true): effect = "Meme board and Vault stop too, and start again when you resume Meme hunter."
+                        case (false, false): effect = "Meme board and Vault stay open and say Meme hunter is paused."
+                        }
+                        XCTAssertEqual(s.element("apps-effect")?.text, effect, label)
+                    }
+                    states += 1
+                }
+            }
+        }
+        XCTAssertEqual(states, 4 * 3 * 2)
+    }
+
+    func testTheSheetNamesOnlyTheAppsAPauseCanStop() {
+        var sys = Fixture.unit("Meme hunter", slug: "meme", health: .ok)
+        sys.links = LabLinks(apps: ["meme-board", "vault", "old"].map { LabLinkRef(ref: $0, found: true, id: $0, slug: $0, name: $0) })
+        var vault = Fixture.memeBoard(.paused, system: sys); vault.id = "vault"; vault.slug = "vault"; vault.name = "Vault"
+        var old = Fixture.memeBoard(.none, system: sys); old.id = "old"; old.slug = "old"; old.name = "Old"; old.stage = "archived"
+        XCTAssertEqual(SystemSpec.pausableApps(sys, units: [sys, Fixture.memeBoard(.none, system: sys), vault, old]), ["Meme board"])
+        XCTAssertEqual(SystemSpec.pausableApps(Fixture.unit("Meme hunter", slug: "meme", health: .ok), units: []), [])
+    }
+
+    /// The App frame in each way a pause reaches it, with a reason and without.
+    func testEveryAppFrameStateHoldsTheRules() {
+        let sys = Fixture.unit("Meme hunter", slug: "meme", health: .ok, paused: true)
+        var states = 0
+        for pause in AppPause.allCases {
+            for reason in ["", "Moving it."] {
+                let a = Fixture.memeBoard(pause, system: sys, reason: reason)
+                let s = AppFrameSpec.of(a)
+                let label = "\(pause) reason=\(reason)"
+                let defects = SpecRules.defects(s) + Fixture.leaked(s)
+                XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
+                XCTAssertEqual(appPause(a), pause, label)
+                switch pause {
+                case .none:
+                    XCTAssertTrue(s.elements.isEmpty, label); XCTAssertTrue(AppFrameSpec.opens(a), label)
+                case .systemPaused:
+                    XCTAssertTrue(AppFrameSpec.opens(a), "\(label): it opens as usual")
+                    XCTAssertEqual(s.element("system-paused")?.text, "Meme hunter is paused", label)
+                    XCTAssertTrue(s.primary.isEmpty, label)
+                case .stoppedWith:
+                    XCTAssertFalse(AppFrameSpec.opens(a), label)
+                    XCTAssertEqual(s.element("state")?.text, "Paused with Meme hunter", label)
+                    XCTAssertEqual(s.element("why")?.text, "It stopped when you paused Meme hunter. It opens again when you resume it.", label)
+                    XCTAssertEqual(s.primary.map(\.text), ["Resume Meme hunter"], label)
+                    XCTAssertEqual(s.primary.first?.target, "resume:meme", "\(label): resumes the automation, not the App")
+                case .paused:
+                    XCTAssertFalse(AppFrameSpec.opens(a), label)
+                    XCTAssertEqual(s.element("state")?.text, "Meme board is paused", label)
+                    XCTAssertEqual(s.primary.map(\.text), ["Resume Meme board"], label)
+                    XCTAssertEqual(s.primary.first?.target, "resume:meme-board", label)
+                    if reason.isEmpty { XCTAssertEqual(s.element("why")?.text, "It opens again when you resume it.", label) }
+                    else { XCTAssertEqual(s.element("pause-card")?.text, "“Moving it”", label) }
+                }
+                XCTAssertFalse(s.elements.flatMap(\.words).contains { $0.contains("not answering") }, "\(label): never the down page")
+                states += 1
+            }
+        }
+        XCTAssertEqual(states, 4 * 2)
+        XCTAssertTrue(AppFrameSpec.opens(nil))
+    }
+
+    func testTheNewPauseFieldsDecode() throws {
+        let kept = #"{"id":"a1","slug":"meme-board","kind":"app","name":"Meme board","paused":null,"system_paused":{"id":"s1","slug":"meme","name":"Meme hunter","at":"2026-12-13T09:00:00Z","reason":"Moving it"}}"#
+        let stopped = #"{"id":"a1","slug":"meme-board","kind":"app","name":"Meme board","state":"paused","paused":{"at":"2026-12-13T09:00:00Z","by":"person","reason":"Paused with Meme hunter.","with":{"id":"s1","slug":"meme","name":"Meme hunter"}},"system_paused":null}"#
+        let k = try JSONDecoder().decode(LabUnit.self, from: Data(kept.utf8))
+        let s = try JSONDecoder().decode(LabUnit.self, from: Data(stopped.utf8))
+        XCTAssertEqual(appPauseLine(k), "Meme hunter is paused")
+        XCTAssertEqual(appPauseLine(s), "Paused with Meme hunter")
+        XCTAssertEqual(s.pausedWith?.ref, "s1")
+        XCTAssertFalse(k.isPaused)
+    }
+
+    /// The pause effect line says the same on the phone (pauseWords).
+    func testThePauseLineForMixedJobs() {
+        var u = Fixture.unit("Meme hunter", slug: "meme", health: .ok)
+        u.parts[0].kind = "schedule"
+        XCTAssertEqual(SystemSpec.pauseLine(u), "Bench holds the jobs it runs and does not check it until you resume it. The jobs that run outside Bench keep running.")
     }
 }

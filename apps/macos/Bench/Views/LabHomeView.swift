@@ -322,9 +322,20 @@ private struct AppCard: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: Space.md + Space.half) {
+                // An App whose automation is paused carries the pause mark on its icon; one stopped
+                // with it is quieter, icon and name faded (Design-brief.md, "View: Home").
                 AppIcon(name: element.text, slug: element.slug)
+                    .opacity(quiet ? LabSize.quiet : 1)
+                    .overlay(alignment: .topTrailing) {
+                        if element.glyph == .paused {
+                            LabGlyph(glyph: .paused, size: LabSize.glyphSmall)
+                                .background(theme.colors.surface1, in: Circle())
+                                .offset(x: Space.xs, y: -Space.xs)
+                        }
+                    }
                 VStack(alignment: .leading, spacing: Space.half) {
-                    Text(element.text).font(.bench(TypeScale.md, element.type.weight)).foregroundStyle(theme.colors.text).lineLimit(1)
+                    Text(element.text).font(.bench(TypeScale.md, element.type.weight))
+                        .foregroundStyle(quiet ? theme.colors.muted : theme.colors.text).lineLimit(1)
                     Text(element.secondary.first ?? "").font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -332,7 +343,10 @@ private struct AppCard: View {
             .labSurface(interactive: true, padding: Space.md + Space.half)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Open \(element.text)")
+        .accessibilityLabel(element.glyph == .paused ? "Open \(element.text). \(element.secondary.first ?? "")" : "Open \(element.text)")
+    }
+
+    private var quiet: Bool { element.tone == .muted
     }
 }
 

@@ -266,8 +266,12 @@ class BenchApi(val config: ServerConfig) {
         post("/api/v1/approvals/$id", buildJsonObject { put("decision", if (allow) "allow" else "deny"); put("always", always) })
     suspend fun labWorkers(): List<LabWorker> = get("/api/workers").lossy()
     /** The person's decisions about a System's life: pause, resume, archive, restore. */
-    suspend fun lifecycle(ref: String, action: String, reason: String? = null): LabUnit =
-        post("/api/v1/units/${enc(ref)}/$action", buildJsonObject { reason?.takeIf { it.isNotBlank() }?.let { put("reason", it) } }).decode()
+    /** `apps` is the person's choice for a System's Apps at a pause: "keep" or "stop". */
+    suspend fun lifecycle(ref: String, action: String, reason: String? = null, apps: String? = null): LabUnit =
+        post("/api/v1/units/${enc(ref)}/$action", buildJsonObject {
+            reason?.takeIf { it.isNotBlank() }?.let { put("reason", it) }
+            apps?.let { put("apps", it) }
+        }).decode()
     suspend fun projectGit(id: String): GitState? = runCatching { get("/api/projects/${enc(id)}/git").decode<GitState>() }.getOrNull()
     suspend fun projectAction(id: String, action: String) = post("/api/projects/${enc(id)}/$action")
     suspend fun providers(): List<ProviderInfo> = get("/api/providers").lossy()

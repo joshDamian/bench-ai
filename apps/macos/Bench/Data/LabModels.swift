@@ -312,17 +312,43 @@ struct LabProjectRef: Decodable, Hashable {
     enum CodingKeys: String, CodingKey { case id, name }
 }
 
-/// A pause the person put on a System.
+/// A pause the person put on a System. On an App paused together with its System, `with`
+/// names that System.
 struct LabPause: Decodable, Hashable {
     var at = ""
     var by = ""
     var reason = ""
-    init(at: String = "", by: String = "", reason: String = "") { self.at = at; self.by = by; self.reason = reason }
-    enum CodingKeys: String, CodingKey { case at, by, reason }
+    var with: LabPauseRef?
+    init(at: String = "", by: String = "", reason: String = "", with: LabPauseRef? = nil) { self.at = at; self.by = by; self.reason = reason; self.with = with }
+    enum CodingKeys: String, CodingKey { case at, by, reason, with }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         at = c.value(.at, "")
         by = c.value(.by, "")
+        reason = c.value(.reason, "")
+        with = try? c.decodeIfPresent(LabPauseRef.self, forKey: .with)
+    }
+}
+
+/// A paused System as an App names it: the one it was paused with (`paused.with`), or the one
+/// paused while the App stays open (`system_paused`, which adds when and why).
+struct LabPauseRef: Decodable, Hashable {
+    var id = ""
+    var slug = ""
+    var name = ""
+    var at = ""
+    var reason = ""
+    var ref: String { id.isEmpty ? slug : id }
+    init(id: String = "", slug: String = "", name: String = "", at: String = "", reason: String = "") {
+        self.id = id; self.slug = slug; self.name = name; self.at = at; self.reason = reason
+    }
+    enum CodingKeys: String, CodingKey { case id, slug, name, at, reason }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = c.value(.id, "")
+        slug = c.value(.slug, "")
+        name = c.value(.name, "")
+        at = c.value(.at, "")
         reason = c.value(.reason, "")
     }
 }
@@ -341,6 +367,10 @@ struct LabLinkRef: Decodable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey { case ref, found, id, slug, name, kind, stage, project }
 
+    init(ref: String = "", found: Bool = false, id: String? = nil, slug: String? = nil, name: String? = nil, kind: String? = nil, stage: String? = nil) {
+        self.ref = ref; self.found = found; self.id = id; self.slug = slug; self.name = name; self.kind = kind; self.stage = stage
+    }
+
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         ref = c.value(.ref, "")
@@ -358,6 +388,8 @@ struct LabLinks: Decodable, Hashable {
     var uses: [LabLinkRef] = []
     var apps: [LabLinkRef] = []
     var owner: LabLinkRef?
+
+    init(uses: [LabLinkRef] = [], apps: [LabLinkRef] = [], owner: LabLinkRef? = nil) { self.uses = uses; self.apps = apps; self.owner = owner }
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -398,6 +430,8 @@ struct LabUnit: Decodable, Hashable, Identifiable {
     var links: LabLinks?
     /// Set while the person has paused it: when, by whom, and why.
     var paused: LabPause?
+    /// On an App left open while its System is paused: that System.
+    var systemPaused: LabPauseRef?
     /// The latest sign that it works, or what fails, in the server's words.
     var pulse: LabPulse?
     /// When the manifest was first indexed, for "Created" on a page.
@@ -415,6 +449,7 @@ struct LabUnit: Decodable, Hashable, Identifiable {
              commit, state, valid, attention, problems, counts, declared, manifest, parts, promises, links, paused, pulse
         case gitHash = "git_hash"
         case waitingOn = "waiting_on"
+        case systemPaused = "system_paused"
         case createdAt = "created_at"
         case indexedAt = "indexed_at"
     }
@@ -448,12 +483,15 @@ struct LabUnit: Decodable, Hashable, Identifiable {
         promises = c.value(.promises, [])
         links = try? c.decodeIfPresent(LabLinks.self, forKey: .links)
         paused = try? c.decodeIfPresent(LabPause.self, forKey: .paused)
+        systemPaused = try? c.decodeIfPresent(LabPauseRef.self, forKey: .systemPaused)
         pulse = try? c.decodeIfPresent(LabPulse.self, forKey: .pulse)
         createdAt = c.value(.createdAt, "")
         waitingOn = c.value(.waitingOn, [])
     }
 
     var isPaused: Bool { paused != nil }
+    /// An App paused together with its System: that System.
+    var pausedWith: LabPauseRef? { paused?.with.flatMap { $0.name.isEmpty && $0.ref.isEmpty ? nil : $0 } }
     /// Fine itself, but a live automation it uses is failing (the server's "degraded").
     var isWaiting: Bool { state == "degraded" && !isPaused && !isDraft && !isArchived }
     var isArchived: Bool { stage == "archived" }

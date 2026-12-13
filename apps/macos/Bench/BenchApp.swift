@@ -95,6 +95,8 @@ final class AppModel {
     /// Debug builds: the composer's model menu held open, and the conversations drawn from
     /// made-up sessions, for pictures that must not start a real conversation.
     var debugModelMenu = false
+    /// Debug links only (`bench://pause?apps=stop`): the pause sheet opens with "Stop it too" chosen.
+    var debugPauseStop = false
     var fakeConversations = false
     /// Debug builds: open Settings, for its picture.
     var settingsRequest = 0

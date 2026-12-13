@@ -59,6 +59,22 @@ import ai.bench.app.ui.theme.Bench
 import ai.bench.app.ui.theme.Space
 import ai.bench.app.ui.theme.Type
 import ai.bench.app.ui.theme.Weight
+import ai.bench.app.ui.theme.Leading
+import ai.bench.app.ui.theme.Size
+import ai.bench.app.data.lab.Role
+import ai.bench.app.data.lab.SpecElement
+import ai.bench.app.data.lab.Tone
+import ai.bench.app.data.lab.appFrameOpens
+import ai.bench.app.data.lab.appFrameSpec
+import ai.bench.app.ui.lab.Glyph
+import ai.bench.app.ui.lab.PrimaryButton
+import ai.bench.app.ui.lab.weightOf
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.launch
 
 /**
  * The App frame (Design-brief.md, App frame, Android): a top bar over a full-bleed WebView.
@@ -76,6 +92,7 @@ fun AppFrameScreen(
 ) {
     val c = Bench.colors
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snapshot = lab.units.collectAsState().value?.firstOrNull { it.id == ref || it.slug == ref }
     var unit by remember(ref) { mutableStateOf<LabUnit?>(snapshot) }
     var open by remember(ref) { mutableStateOf<LabOpen?>(null) }
@@ -94,14 +111,20 @@ fun AppFrameScreen(
         error = null
         loaded = false
         try {
-            open = store.api.openApp(ref)
-            unit = unit ?: runCatching { store.api.labUnit(ref) }.getOrNull()
+            // A pause that reaches the App is read first: an App stopped with its automation is
+            // not opened at all; the frame shows its paused state instead (AppFrameSpec).
+            runCatching { lab.unit(ref) }.onSuccess { unit = it }
+            if (appFrameOpens(unit)) open = store.api.openApp(ref)
+            else open = null
         } catch (e: BenchError) {
             error = e.message
         } finally {
             opening = false
         }
     }
+    val spec = appFrameSpec(unit)
+    val opens = appFrameOpens(unit)
+    var resuming by remember(ref) { mutableStateOf(false) }
 
     val o = open
     val gateway = remember(o) {
@@ -141,7 +164,28 @@ fun AppFrameScreen(
             }
         }
 
+        // Kept open while its automation is paused: a slim, untoned note across the top.
+        if (opens) spec.first(Role.Notice)?.let { n ->
+            Row(Modifier.fillMaxWidth().background(c.surfaceRail).padding(horizontal = Space.lg, vertical = Space.sm).testTag("app.paused.note"),
+                verticalAlignment = Alignment.CenterVertically) {
+                Glyph(Tone.Paused, Size.iconXs)
+                Spacer(Modifier.width(Space.sm))
+                Text(n.text, fontSize = Type.sm, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
+            if (!opens && unit != null) {
+                PausedState(spec, resuming) { e ->
+                    resuming = true
+                    scope.launch {
+                        runCatching { lab.lifecycle(e.target, "resume") }
+                        resuming = false
+                        attempt++
+                    }
+                }
+                return@Box
+            }
             if (gateway != null) {
                 key(gateway) {
                     AndroidView(
@@ -208,6 +252,24 @@ fun AppFrameScreen(
                     Text(unit?.name ?: "App", fontSize = Type.lg, fontWeight = Weight.medium, color = c.text)
                     Text("Opening…", fontSize = Type.sm, color = c.muted)
                 }
+            }
+        }
+    }
+}
+
+/** Stopped with its automation, or paused on its own: a calm state whose one action resumes it. */
+@Composable
+private fun PausedState(spec: ai.bench.app.data.lab.Spec, busy: Boolean, onResume: (SpecElement) -> Unit) {
+    val c = Bench.colors
+    Box(Modifier.fillMaxSize().background(c.bg).testTag("app.paused"), contentAlignment = Alignment.Center) {
+        Column(Modifier.padding(Space.xl).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Glyph(Tone.Paused, Size.iconButton)
+            spec.first(Role.StateLine)?.let { Text(it.text, fontSize = Type.xl, fontWeight = weightOf(it.type), color = c.text, textAlign = TextAlign.Center, modifier = Modifier.padding(top = Space.md)) }
+            (spec.first(Role.Cause) ?: spec.first(Role.Quote))?.let {
+                Text(it.text, fontSize = Type.md, lineHeight = Leading.md, color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = Space.sm))
+            }
+            spec.first(Role.Primary)?.let { p ->
+                PrimaryButton(if (busy) "Resuming…" else p.text, Modifier.padding(top = Space.lg).testTag("app.paused.resume"), enabled = !busy) { onResume(p) }
             }
         }
     }

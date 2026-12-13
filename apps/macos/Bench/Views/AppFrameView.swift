@@ -24,6 +24,8 @@ struct LabAppFrameView: View {
     @State private var slow = false
     @State private var pageFailed: String?
     @State private var loadID = 0
+    @State private var resuming = false
+    @State private var resumeFailed: String?
 
     var body: some View {
         // The App takes the whole page; its name, Reload and Open in browser are in the top
@@ -76,6 +78,30 @@ struct LabAppFrameView: View {
     }
 
     @ViewBuilder private var content: some View {
+        let spec = AppFrameSpec.of(unit)
+        if unit != nil, !AppFrameSpec.opens(unit) {
+            paused(spec)
+        } else {
+            VStack(spacing: 0) {
+                // Kept open while its automation is paused: a slim, untoned note across the top.
+                if let note = spec.element("system-paused") {
+                    HStack(spacing: Space.sm) {
+                        LabGlyph(glyph: .paused, size: LabSize.glyphSmall)
+                        Text(note.text).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Space.md)
+                    .padding(.vertical, Space.sm)
+                    .background(theme.colors.surfaceRail)
+                    .overlay(alignment: .bottom) { Rectangle().fill(theme.colors.fill(0.08)).frame(height: LabSize.hairline) }
+                    .accessibilityElement(children: .combine)
+                }
+                frame
+            }
+        }
+    }
+
+    @ViewBuilder private var frame: some View {
         if let page = page, let gateway = gateway {
             ZStack(alignment: .top) {
                 AppWebView(url: page, gateway: gateway, reloadID: loadID) { message in
@@ -102,6 +128,45 @@ struct LabAppFrameView: View {
                     .font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Stopped with its automation, or paused on its own: a calm state whose one action resumes
+    /// it (AppFrameSpec), never the down page.
+    private func paused(_ s: ScreenSpec) -> some View {
+        VStack(spacing: Space.md) {
+            LabGlyph(glyph: .paused, size: LabSize.controlLarge)
+            if let st = s.element("state") { Text(st.text).font(.bench(TypeScale.xl, st.type.weight)) }
+            if let why = s.element("why") ?? s.element("pause-card") {
+                Text(why.text).font(.bench(TypeScale.md)).foregroundStyle(theme.colors.muted)
+                    .multilineTextAlignment(.center).frame(maxWidth: LabSize.line / 1.4)
+            }
+            if let p = s.primary.first {
+                Button(resuming ? "Resuming…" : p.text) { resume(p.target) }
+                    .buttonStyle(PrimaryButton(height: LabSize.control))
+                    .disabled(resuming)
+                    .padding(.top, Space.xs)
+            }
+            if let failed = resumeFailed {
+                Text(failed).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.bad)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func resume(_ target: String?) {
+        guard let t = target, t.hasPrefix("resume:") else { return }
+        let ref = String(t.dropFirst("resume:".count))
+        resuming = true
+        resumeFailed = nil
+        Task { @MainActor in
+            defer { resuming = false }
+            do {
+                try await lab.lifecycle(ref, "resume")
+                await start()
+            } catch {
+                resumeFailed = error.shown ?? "That did not work."
+            }
         }
     }
 
@@ -163,6 +228,13 @@ struct LabAppFrameView: View {
         do {
             let u = try await lab.read(ref)
             unit = u
+            // An App stopped with its automation is not opened at all: the frame shows its
+            // paused state instead (AppFrameSpec).
+            guard AppFrameSpec.opens(u) else {
+                opening = false
+                slow = false
+                return
+            }
             let o = try await lab.open(ref)
             open = o
             guard let g = AppGateway(api: lab.api, ref: ref, ticket: o.ticket) else {
