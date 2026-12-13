@@ -2411,6 +2411,13 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 		refuse(w, "401 Unauthorized")
 		return
 	}
+	// A native client's App frame carries the App's own WebSocket through the native route:
+	// it goes to the App proxy, which checks the App's ticket, exactly as the HTTP requests do
+	// (docs/SYSTEMS.md section 10).
+	if m := nativeAppRe.FindStringSubmatch(u.Path); m != nil {
+		s.serveNativeApp(w, r, m[1], m[2])
+		return
+	}
 	if m := previewRe.FindStringSubmatch(u.Path); m != nil {
 		id, _ := url.PathUnescape(m[1])
 		port, _ := strconv.Atoi(m[2])
