@@ -491,7 +491,9 @@ struct AllAppsCard: View {
                     Text(element.text).font(.bench(TypeScale.md, element.type.weight)).foregroundStyle(theme.colors.text).lineLimit(1)
                     // Which Apps are paused, said once (the phone says the same).
                     if let line = element.secondary.first {
-                        Text(line).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).lineLimit(1)
+                        // Two names can be long: the line wraps to a second line rather than end in "…".
+                        Text(line).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
