@@ -5,7 +5,8 @@ package bench
 // is <slug>.apps.<bench-host>; in the native clients the same name reaches the same proxy over
 // the custom scheme the client handles. The origin authenticates with a short-lived ticket,
 // not the Bench token. Unlike the preview proxy it passes the App's own cookies through,
-// streams responses as they arrive, and carries WebSockets.
+// streams responses as they arrive, and carries WebSockets. A part placed on a worker is
+// reached through the worker link's byte tunnel (lab_tunnel.go) with the same proxy.
 
 import (
 	"context"
@@ -65,7 +66,7 @@ func (r *Registry) OpenApp(ref, project, scheme, requestHost string) (*Obj, erro
 	if u.Open.Mode != "embed" {
 		return nil, failf(409, "%s opens in %s mode, not in the Bench client.", u.Name, u.Open.Mode)
 	}
-	if _, err := r.appAddress(context.Background(), u); err != nil {
+	if _, err := r.appRoute(context.Background(), u, view.Str("key")); err != nil {
 		return nil, err
 	}
 
@@ -204,11 +205,12 @@ func (r *Registry) appTicketFor(token, slug string) (*appTicket, bool) {
 	return t, true
 }
 
-// appAddress resolves the address the App's part listens on, as a host:port a proxy can dial.
-// A part pinned to another machine is refused, with the reason, until workers carry Apps.
-func (r *Registry) appAddress(ctx context.Context, u *Unit) (string, error) {
+// appRoute resolves where the App proxy sends an App's requests. A part placed on a worker is
+// reached through the worker link's byte tunnel (lab_tunnel.go); a part on this server is
+// dialled at its listen address, as a host:port.
+func (r *Registry) appRoute(ctx context.Context, u *Unit, unitKey string) (*appRoute, error) {
 	if u.Open == nil {
-		return "", fail("The App does not say how it opens", 409)
+		return nil, fail("The App does not say how it opens", 409)
 	}
 	pt := u.part(u.Open.Part)
 	if pt == nil && u.Open.Part == "" {
@@ -219,17 +221,20 @@ func (r *Registry) appAddress(ctx context.Context, u *Unit) (string, error) {
 		}
 	}
 	if pt == nil {
-		return "", failf(409, "The App's open names no part with a listen address.")
+		return nil, failf(409, "The App's open names no part with a listen address.")
 	}
 	if pt.Listen == "" {
-		return "", failf(409, "The part %s has no listen address to proxy to.", pt.Name)
+		return nil, failf(409, "The part %s has no listen address to proxy to.", pt.Name)
 	}
-	if pt.On != "" && pt.On != r.machine {
-		return "", failf(409, "The part %s runs on %s; the App proxy reaches other machines in a later phase.", pt.Name, pt.On)
+	if route, err := r.workerRoute(unitKey, pt); route != nil || err != nil {
+		return route, err
+	}
+	if pt.On != "" && !strings.EqualFold(pt.On, r.machine) && !strings.EqualFold(pt.On, "server") {
+		return nil, failf(409, "The part %s runs on %s, which is not a worker enrolled with this Bench, so the App proxy cannot reach it.", pt.Name, pt.On)
 	}
 	host, port, msg := splitListen(pt.Listen)
 	if msg != "" {
-		return "", failf(409, "The listen address of %s is not usable: %s", pt.Name, msg)
+		return nil, failf(409, "The listen address of %s is not usable: %s", pt.Name, msg)
 	}
 	switch host {
 	case "localhost":
@@ -237,11 +242,22 @@ func (r *Registry) appAddress(ctx context.Context, u *Unit) (string, error) {
 	case "tailnet":
 		ip, err := r.tailnetAddress(ctx)
 		if err != nil {
-			return "", fail("The tailnet address is not known: "+err.Error(), 409)
+			return nil, fail("The tailnet address is not known: "+err.Error(), 409)
 		}
 		host = ip
 	}
-	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	return &appRoute{dial: addr, host: addr, shown: addr, transport: appTransport}, nil
+}
+
+// serveRoute checks, before proxying, that a worker's App can be reached at all, so the person
+// sees a page that names the machine instead of a failed request.
+func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, route *appRoute) bool {
+	if route.workerID != "" && !s.Svc.Workers().Connected(route.workerID) {
+		writeMachineOffline(w, r, route.machine)
+		return false
+	}
+	return true
 }
 
 // serveApp is the whole App origin. Every request on it is proxied to the App's part after
@@ -283,12 +299,13 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
 		token = r.Header.Get("X-Bench-App-Ticket")
 		bootstrap = token != ""
 	}
-	if _, ok := s.Svc.Lab.appTicketFor(token, slug); !ok {
+	ticket, ok := s.Svc.Lab.appTicketFor(token, slug)
+	if !ok {
 		authErr("A valid App ticket is needed. Open the App from Bench.")
 		return
 	}
 
-	addr, err := s.Svc.Lab.appAddress(r.Context(), u)
+	route, err := s.Svc.Lab.appRoute(r.Context(), u, ticket.unitKey)
 	if err != nil {
 		code := 409
 		if fe, ok := err.(*HTTPError); ok {
@@ -312,12 +329,17 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
 		}).String()
 	}
 
-	target := &url.URL{Scheme: "http", Host: addr}
+	if cookie != "" && route.workerID != "" && !s.Svc.Workers().Connected(route.workerID) {
+		w.Header().Add("Set-Cookie", cookie) // so a reload works once the machine is back
+	}
+	if !s.serveRoute(w, r, route) {
+		return
+	}
 	proxy := &httputil.ReverseProxy{
 		Director: func(req *http.Request) {
-			req.URL.Scheme = target.Scheme
-			req.URL.Host = target.Host
-			req.Host = target.Host
+			req.URL.Scheme = "http"
+			req.URL.Host = route.dial
+			req.Host = route.host
 			// Bench's own ticket is not the App's business. Every other cookie passes: an App
 			// with its own login must keep it.
 			if ck := req.Header.Get("Cookie"); ck != "" {
@@ -336,7 +358,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
 			}
 			req.Header.Set("X-Forwarded-For", r.RemoteAddr)
 		},
-		Transport:     appTransport,
+		Transport:     route.transport,
 		FlushInterval: -1, // stream as it arrives: server-sent events and long answers must not stall
 		ModifyResponse: func(res *http.Response) error {
 			if cookie != "" {
@@ -358,13 +380,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
 			}
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
-			msg := "The App on " + addr + " did not answer"
-			if strings.Contains(err.Error(), "connection refused") {
-				msg = "Nothing is listening on " + addr
-			}
-			writeJSON(w, req, O("error", msg, "code", "down"), 502)
-		},
+		ErrorHandler: route.proxyError,
 	}
 	proxy.ServeHTTP(w, r)
 }
@@ -411,7 +427,7 @@ func (s *Server) serveNativeApp(w http.ResponseWriter, r *http.Request, ref, res
 		writeJSON(w, r, O("error", "A valid App ticket is needed. Open the App from Bench."), 401)
 		return
 	}
-	addr, err := s.Svc.Lab.appAddress(r.Context(), u)
+	route, err := s.Svc.Lab.appRoute(r.Context(), u, view.Str("key"))
 	if err != nil {
 		code := 409
 		if fe, ok := err.(*HTTPError); ok {
@@ -420,14 +436,17 @@ func (s *Server) serveNativeApp(w http.ResponseWriter, r *http.Request, ref, res
 		writeJSON(w, r, O("error", err.Error()), code)
 		return
 	}
+	if !s.serveRoute(w, r, route) {
+		return
+	}
 
 	proxy := &httputil.ReverseProxy{
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "http"
-			req.URL.Host = addr
+			req.URL.Host = route.dial
 			req.URL.Path = rest
 			req.URL.RawPath = ""
-			req.Host = addr
+			req.Host = route.host
 			req.Header.Del("Authorization")
 			req.Header.Del("X-Bench-App-Ticket")
 			if ck := req.Header.Get("Cookie"); ck != "" {
@@ -445,7 +464,7 @@ func (s *Server) serveNativeApp(w http.ResponseWriter, r *http.Request, ref, res
 			}
 			req.Header.Set("X-Forwarded-For", r.RemoteAddr)
 		},
-		Transport:     appTransport,
+		Transport:     route.transport,
 		FlushInterval: -1,
 		ModifyResponse: func(res *http.Response) error {
 			res.Header.Del("X-Frame-Options")
@@ -459,13 +478,7 @@ func (s *Server) serveNativeApp(w http.ResponseWriter, r *http.Request, ref, res
 			}
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
-			msg := "The App on " + addr + " did not answer"
-			if strings.Contains(err.Error(), "connection refused") {
-				msg = "Nothing is listening on " + addr
-			}
-			writeJSON(w, req, O("error", msg, "code", "down"), 502)
-		},
+		ErrorHandler: route.proxyError,
 	}
 	proxy.ServeHTTP(w, r)
 }
