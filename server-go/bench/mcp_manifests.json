@@ -1004,6 +1004,40 @@
             }
           },
           {
+            "name": "runbook_note",
+            "description": "Write a note in a unit's runbook: what you found and what you did, so the next session does not start from zero. Bench appends it under the runbook's Log heading with the date and your name, and commits it. With no runbook in the manifest, it goes to .bench/runbooks/<slug>.md, which is made when missing. A note changes nothing the unit runs, so it needs no approval. An operator writes in its own unit's runbook; leave out unit.",
+            "inputSchema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "description": "The note, in plain words: what happened, what you found, what you did, and what is still open"
+                },
+                "unit": {
+                  "type": "string",
+                  "description": "The unit's id or slug; by default the unit this session is about"
+                },
+                "project": {
+                  "type": "string",
+                  "description": "A project's id or name, when the slug is ambiguous"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            },
+            "annotations": {
+              "readOnlyHint": false
+            },
+            "execution": {
+              "taskSupport": "forbidden"
+            },
+            "_meta": {
+              "anthropic/alwaysLoad": true
+            }
+          },
+          {
             "name": "type_list",
             "description": "List the type library: the manifest types a new unit can be created from. Each line gives name@version, kind and purpose. Project types and the person's own types appear together. Filter by kind (system, app, resource).",
             "inputSchema": {
@@ -1116,6 +1150,9 @@
         },
         {
           "name": "app_open"
+        },
+        {
+          "name": "runbook_note"
         }
       ]
     }

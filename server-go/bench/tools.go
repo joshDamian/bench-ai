@@ -251,6 +251,15 @@ func BenchApproval(tool string, input *Obj, session *Obj, getTask func(string) *
 	if name == "log" && session != nil && editFree[session.Str("permission_mode")] {
 		return &Approval{Allow: true}
 	}
+	// An operator's changes pass the lab's gate, which asks the person by the Unit's policy; a
+	// card before it would ask twice and make "allow" in a policy mean nothing. Its notes need
+	// no answer at all (docs/SYSTEMS.md section 14a).
+	if session != nil && session.Str("purpose") == "operator" && (name == "runbook_note" || name == "part_control" || name == "unit_apply") {
+		return &Approval{Allow: true}
+	}
+	if name == "runbook_note" && session != nil && editFree[session.Str("permission_mode")] {
+		return &Approval{Allow: true}
+	}
 	var t *Obj
 	if session != nil && session.Str("task_id") != "" {
 		t = getTask(session.Str("task_id"))
@@ -275,6 +284,8 @@ func BenchApproval(tool string, input *Obj, session *Obj, getTask func(string) *
 		title = "Bench: log a decision — " + cutAny(input.Get("decision"))
 	case "notify":
 		title = "Bench: notify your devices — " + cutAny(input.Get("title"))
+	case "runbook_note":
+		title = "Bench: write in the runbook — " + cutAny(input.Get("text"))
 	case "create_task":
 		title = "Bench: create task — " + cutAny(input.Get("title"))
 	case "start_session":

@@ -10008,6 +10008,159 @@
   }
  },
  {
+  "name": "lab: runbook before a note",
+  "value": {
+   "status": 200,
+   "body": {
+    "path": "",
+    "found": false,
+    "text": ""
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: runbook note",
+  "value": {
+   "status": 200,
+   "body": {
+    "unit": {
+     "id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+     "slug": "vault",
+     "name": "Vault"
+    },
+    "path": ".bench/runbooks/vault.md",
+    "created": true,
+    "heading": "### <time> — Bench Test",
+    "author": "Bench Test",
+    "commit": "<sha12>"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: second runbook note",
+  "value": {
+   "status": 200,
+   "body": {
+    "unit": {
+     "id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+     "slug": "vault",
+     "name": "Vault"
+    },
+    "path": ".bench/runbooks/vault.md",
+    "created": false,
+    "heading": "### <time> — Bench Test",
+    "author": "Bench Test",
+    "commit": "<sha13>"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: runbook after notes",
+  "value": {
+   "status": 200,
+   "body": {
+    "path": ".bench/runbooks/vault.md",
+    "found": true,
+    "text": "# Vault runbook\n\n## Log\n\n### <time> — Bench Test\nChecked the vault by hand; it answers.\n\n### <time> — Bench Test\nNothing else to do.\n",
+    "truncated": false,
+    "modified_at": "<time>"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: empty runbook note",
+  "value": {
+   "status": 400,
+   "body": {
+    "error": "Give the note's text."
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: runbook note on an unknown unit",
+  "value": {
+   "status": 404,
+   "body": {
+    "error": "No unit named nope"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: note events",
+  "value": {
+   "status": 200,
+   "body": {
+    "events": [
+     {
+      "id": 5,
+      "at": "<at>",
+      "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+      "part": "",
+      "kind": "operator.noted",
+      "actor_kind": "person",
+      "actor_id": "person",
+      "summary": "Bench Test wrote in the runbook of Vault: Nothing else to do.",
+      "data": {
+       "path": ".bench/runbooks/vault.md",
+       "commit": "<sha13>",
+       "created": false,
+       "author": "Bench Test"
+      },
+      "caused_by": null
+     },
+     {
+      "id": 4,
+      "at": "<at>",
+      "unit_id": "01JQZ8V0M3X9K7C4T2R6B8N1DB",
+      "part": "",
+      "kind": "operator.noted",
+      "actor_kind": "person",
+      "actor_id": "person",
+      "summary": "Bench Test wrote in the runbook of Vault: Checked the vault by hand; it answers.",
+      "data": {
+       "path": ".bench/runbooks/vault.md",
+       "commit": "<sha12>",
+       "created": true,
+       "author": "Bench Test"
+      },
+      "caused_by": null
+     }
+    ],
+    "count": 2,
+    "limit": 100,
+    "next_before": null
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
   "name": "lab: reindex with a typed type",
   "value": {
    "status": 200,
@@ -10027,7 +10180,7 @@
      {
       "id": "<id1>",
       "name": "repo",
-      "commit": "<sha12>",
+      "commit": "<sha14>",
       "units": 2,
       "types": 2,
       "error": ""

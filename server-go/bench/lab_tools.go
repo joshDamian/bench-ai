@@ -11,12 +11,14 @@ import (
 // cheap to read and short enough to keep in context: the shape on the wire is for clients,
 // the shape here is for a model.
 //
-// Every one of them is read-only. Changing a unit goes through the gate, never a tool that
-// writes directly.
+// Changing a unit goes through the gate, never a tool that writes directly. The one write
+// that does not is runbook_note: a note changes no declared state (lab_runbook.go).
+//
+// An operator session acts as the operator of its Unit; any other session as an agent.
 
 func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, sessionID string) {
 	lab := svc.Lab
-	agent := gateActor{Kind: "agent", ID: sessionID}
+	agent := sessionActor(svc, sessionID)
 
 	tools["unit_list"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
 		q := UnitQuery{Kind: a.Str("kind"), Stage: a.Str("stage"), Area: a.Str("area"),
@@ -70,6 +72,9 @@ func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, s
 			return "", fail("Give a patch: a mapping of manifest keys to set.", 400)
 		}
 		res, err := lab.applyPatch(ref, text, agent)
+		if agent.Kind == "operator" {
+			lab.recordOperatorActed(sessionID, agent, "manifest_change", ref, "", res, err)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -93,6 +98,9 @@ func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, s
 		}
 		action := a.Str("action")
 		res, err := lab.Control(ref, a.Str("project"), a.Str("part"), action, agent)
+		if agent.Kind == "operator" {
+			lab.recordOperatorActed(sessionID, agent, action, ref, a.Str("part"), res, err)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -109,6 +117,40 @@ func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, s
 			return "", err
 		}
 		return labLogsText(res), nil
+	})
+
+	// A note in the Unit's runbook, under its Log. An operator writes in its own Unit's
+	// runbook only; any other session names a Unit, or writes in the one it is linked to.
+	tools["runbook_note"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
+		ref := a.Str("unit")
+		own := ""
+		if s := svc.Store.GetSession(sessionID); s != nil {
+			own = s.Str("unit_id")
+		}
+		if agent.Kind == "operator" {
+			if ref != "" && ref != own {
+				if u, err := lab.Unit(ref, a.Str("project")); err != nil || unitSessionID(u) != own {
+					return "", fail("An operator writes only in its own Unit's runbook. Leave out unit.", 403)
+				}
+			}
+			ref = own
+		}
+		if ref == "" {
+			ref = own
+		}
+		if ref == "" {
+			return "", fail("Name the unit: this session is not linked to one.", 400)
+		}
+		res, err := lab.RunbookNote(ref, a.Str("project"), a.Str("text"), agent, sessionID)
+		if err != nil {
+			return "", err
+		}
+		how := "Added to"
+		if res.Bool("created") {
+			how = "Started"
+		}
+		return fmt.Sprintf("%s the runbook of %s (%s), under Log, as %q.\ncommit %s",
+			how, res.ObjAt("unit").Str("name"), res.Str("path"), res.Str("heading"), short(res.Str("commit"))), nil
 	})
 
 	// Opening an App gives a link with a short-lived ticket. The ticket opens that App's

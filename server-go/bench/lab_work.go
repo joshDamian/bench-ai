@@ -55,8 +55,9 @@ func (r *Registry) UnitSessions(ref, project string) (*Obj, error) {
 }
 
 // UnitRunbook reads the runbook the manifest names, from the Unit's own repository. A
-// manifest with no runbook, or one whose file is missing, says so rather than failing: the
-// page shows the empty state and the way to make one.
+// manifest that names none uses .bench/runbooks/<slug>.md when that file exists, the file a
+// runbook note starts (lab_runbook.go). A manifest with no runbook, or one whose file is
+// missing, says so rather than failing: the page shows the empty state and the way to make one.
 func (r *Registry) UnitRunbook(ref, project string) (*Obj, error) {
 	u, err := r.unitRef(ref, project)
 	if err != nil {
@@ -66,11 +67,17 @@ func (r *Registry) UnitRunbook(ref, project string) (*Obj, error) {
 	if d := u.ObjAt("declared"); d != nil {
 		rel = strings.TrimSpace(d.Str("runbook"))
 	}
+	p := r.svc.Store.GetProject(u.ObjAt("project").Str("id"))
+	if rel == "" && p != nil && u.Str("slug") != "" {
+		fallback := runbookFallback(u.Str("slug"))
+		if st, err := os.Stat(filepath.Join(p.Str("path"), filepath.FromSlash(fallback))); err == nil && !st.IsDir() {
+			rel = fallback
+		}
+	}
 	out := O("path", rel, "found", false, "text", "")
 	if rel == "" {
 		return out, nil
 	}
-	p := r.svc.Store.GetProject(u.ObjAt("project").Str("id"))
 	if p == nil {
 		return out, nil
 	}
