@@ -3,7 +3,9 @@ package bench
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -120,8 +122,8 @@ func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, s
 			return "", err
 		}
 		if res.Str("decision") == "ask" {
-			return fmt.Sprintf("The gate asks the person first (%s). Nothing changed yet; the person answers approval %v. Do not retry.",
-				res.Str("reason"), res.ObjAt("approval").Get("id")), nil
+			return fmt.Sprintf("The gate asks the person first (%s). Nothing changed yet; the person answers approval %s. Do not retry.",
+				res.Str("reason"), plainNum(res.ObjAt("approval").Get("id"))), nil
 		}
 		return res.Str("summary") + " Commit " + res.Str("commit") + ".", nil
 	})
@@ -286,7 +288,7 @@ func labUnitText(u, evs *Obj) string {
 			st := p.ObjAt("state")
 			fmt.Fprintf(&b, "  %s  %s  %s", p.Str("name"), dash(p.Str("kind")), st.Str("status"))
 			if pid := st.Get("pid"); pid != nil {
-				fmt.Fprintf(&b, "  pid %v", pid)
+				fmt.Fprintf(&b, "  pid %s", plainNum(pid))
 			}
 			if d := st.Str("detail"); d != "" {
 				fmt.Fprintf(&b, "  %s", oneLine(d, 200))
@@ -363,7 +365,7 @@ func labEventsText(page *Obj) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d event%s, newest first.\n", len(list), pluralSuffix(len(list)))
 	for _, e := range list {
-		fmt.Fprintf(&b, "\n#%v  %s  %s", e.Get("id"), shortTime(e.Str("at")), e.Str("kind"))
+		fmt.Fprintf(&b, "\n#%s  %s  %s", plainNum(e.Get("id")), shortTime(e.Str("at")), e.Str("kind"))
 		if u := e.Str("unit_id"); u != "" {
 			fmt.Fprintf(&b, "  %s", u)
 		}
@@ -375,7 +377,7 @@ func labEventsText(page *Obj) string {
 		}
 	}
 	if next := page.Get("next_before"); next != nil {
-		fmt.Fprintf(&b, "\n\nOlder: call again with before=%v", next)
+		fmt.Fprintf(&b, "\n\nOlder: call again with before=%s", plainNum(next))
 	}
 	return b.String()
 }
@@ -415,7 +417,7 @@ func labApplyText(res *Obj) string {
 	if d := res.Str("decision"); d == "ask" {
 		fmt.Fprintf(&b, "Waiting for the person's answer before anything changes.\n%s\n", res.Str("reason"))
 		if ap := res.ObjAt("approval"); ap != nil {
-			fmt.Fprintf(&b, "approval #%v  %s", ap.Get("id"), ap.Str("action"))
+			fmt.Fprintf(&b, "approval #%s  %s", plainNum(ap.Get("id")), ap.Str("action"))
 		}
 		return b.String()
 	}
@@ -434,7 +436,7 @@ func labControlText(res *Obj) string {
 	case "ask":
 		fmt.Fprintf(&b, "%s is waiting for the person's answer: %s", res.Str("part"), res.Str("reason"))
 		if ap := res.ObjAt("approval"); ap != nil {
-			fmt.Fprintf(&b, "\napproval #%v", ap.Get("id"))
+			fmt.Fprintf(&b, "\napproval #%s", plainNum(ap.Get("id")))
 		}
 		return b.String()
 	case "allow":
@@ -454,8 +456,8 @@ func labLogsText(res *Obj) string {
 		return "The log is empty (the runner gave no lines)."
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Log of %s in %s, through %s (%v lines):\n", res.Str("part"), res.Str("unit"),
-		dash(res.Str("runner")), res.Get("lines"))
+	fmt.Fprintf(&b, "Log of %s in %s, through %s (%s lines):\n", res.Str("part"), res.Str("unit"),
+		dash(res.Str("runner")), plainNum(res.Get("lines")))
 	b.WriteString(text)
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -499,7 +501,7 @@ func refLine(o *Obj) string {
 func factsLine(f *Obj) string {
 	var parts []string
 	for _, k := range f.Keys() {
-		parts = append(parts, k+"="+fmt.Sprint(f.Get(k)))
+		parts = append(parts, k+"="+plainNum(f.Get(k)))
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, " ")
@@ -552,8 +554,8 @@ func shortTime(at string) string {
 func labCreateText(res *Obj) string {
 	if res.Str("decision") == "ask" {
 		ap := res.ObjAt("approval")
-		return fmt.Sprintf("Nothing is created yet. Making %s (%s) needs the person's answer: %s The approval is %v and waits for them; do not ask again until they answer.",
-			res.Str("unit"), res.Str("slug"), res.Str("reason"), ap.Get("id"))
+		return fmt.Sprintf("Nothing is created yet. Making %s (%s) needs the person's answer: %s The approval is %s and waits for them; do not ask again until they answer.",
+			res.Str("unit"), res.Str("slug"), res.Str("reason"), plainNum(ap.Get("id")))
 	}
 	out := fmt.Sprintf("Created %s as a draft: %s, id %s, commit %s.", res.Str("unit"), res.Str("path"), res.Str("id"), res.Str("commit"))
 	if rb := res.Str("runbook"); rb != "" {
@@ -563,4 +565,13 @@ func labCreateText(res *Obj) string {
 		out += fmt.Sprintf(" It has no code, so Bench made a repository for it at %s and added it as the project %s.", p.Str("path"), p.Str("name"))
 	}
 	return out
+}
+
+// plainNum prints a JSON value for a person: a whole number as digits (3380504, not the
+// 3.380504e+06 that %v gives a float64), anything else as fmt prints it.
+func plainNum(v any) string {
+	if f, ok := v.(float64); ok && f == math.Trunc(f) && math.Abs(f) < 1e15 {
+		return strconv.FormatInt(int64(f), 10)
+	}
+	return fmt.Sprint(v)
 }
