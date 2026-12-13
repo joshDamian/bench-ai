@@ -371,7 +371,7 @@ All of it goes under `/api/v1/`, so the API can change later without breaking cl
 |---|---|---|
 | `GET /units`, `GET /units/{id}` | `unit_list`, `unit_get` | The registry with observed state |
 | `POST /units/{id}/apply` | `unit_apply` | Proposes a manifest patch through the gate |
-| `POST /units` | `unit_create` | Creates a draft, optionally from a type |
+| `POST /units` | `unit_create` | Creates a draft, optionally from a type, with its runbook from the type's outline; through the gate |
 | `POST /units/{id}/parts/{p}/{restart,stop,start}` | `part_control` | Through the gate |
 | `GET /units/{id}/parts/{p}/logs` | `part_logs` | From the runner |
 | `GET /events?unit=&kind=&since=` and a live stream | `events_query` | History and live updates |
@@ -379,6 +379,7 @@ All of it goes under `/api/v1/`, so the API can change later without breaking cl
 | `GET /approvals`, `POST /approvals/{id}` | none | The person answers. Agents cannot. |
 | `GET /types` | `type_list` | The type library |
 | `POST /units/{id}/open` | `app_open` | Returns a ticket and the App's origin |
+| `POST /units/{id}/runbook/notes` | `runbook_note` | Appends a dated entry to the runbook's Log and commits it; no approval needed |
 
 A session that works on a Unit is linked to it (`sessions.unit_id`). It gets the Unit's runbook, recent events and promise states in its context when it starts. This is what makes conversations disposable.
 
