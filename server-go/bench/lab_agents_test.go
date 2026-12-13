@@ -25,6 +25,9 @@ func agentService(t *testing.T, files map[string]string) (*Service, string) {
 		for _, s := range svc.Store.all("SELECT id FROM sessions") {
 			svc.Runtime.Close(s.Str("id"))
 		}
+		// Close does not wait for the fake model to exit; one still writing would make the
+		// test's temporary folder fail to delete.
+		time.Sleep(300 * time.Millisecond)
 	})
 	return svc, dir
 }
@@ -202,6 +205,10 @@ func TestAgentPartRunsOnAnEventAndNotWhileARunGoes(t *testing.T) {
 	if triage == nil || upstream == nil {
 		t.Fatalf("want one run in each unit: %s", ToJSON(agentSessions(svc)))
 	}
+	// A run's row appears a moment before its first message is stored.
+	waitFor(t, func() bool {
+		return len(userMessages(svc, triage.Str("id"))) > 0 && len(userMessages(svc, upstream.Str("id"))) > 0
+	})
 	msg := userMessages(svc, triage.Str("id"))[0]
 	if !strings.HasPrefix(msg, "A promise broke. Find out why and write it down.") || !strings.Contains(msg, "The ledger was not written") ||
 		!strings.Contains(msg, "event #"+jsNum(ev.Num("id"))) {
@@ -233,7 +240,8 @@ func TestAgentPartRunsOnAnEventAndNotWhileARunGoes(t *testing.T) {
 	fire(svc, idAgentA, "promise.broken", "supervisor", "Broke again.")
 	waitFor(t, func() bool { return len(agentSessions(svc)) == 3 })
 	st := agentPartState(t, svc, "ledger", "triage")
-	if st.Str("status") != "up" || !strings.Contains(st.Str("detail"), "It runs when a promise broke") {
+	// The fake model can end the run before this reads it, so the run may already be over.
+	if (st.Str("status") != "up" && st.Str("status") != "idle") || !strings.Contains(st.Str("detail"), "It runs when a promise broke") {
 		t.Fatalf("state of an event-driven part: %s", ToJSON(st))
 	}
 }

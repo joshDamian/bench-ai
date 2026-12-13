@@ -12,7 +12,7 @@ const pinsSchema = `
 // Pins lists the pins, oldest first, so a section shows them in the order they were pinned.
 func (s *Store) Pins() *Obj {
 	pins := []any{}
-	for _, r := range s.all("SELECT kind,id,at FROM home_pins ORDER BY at, kind, id") {
+	for _, r := range s.all("SELECT kind,id,at FROM home_pins ORDER BY rowid") {
 		pins = append(pins, O("kind", r.Str("kind"), "id", r.Str("id"), "at", r.Str("at")))
 	}
 	return O("pins", pins)
