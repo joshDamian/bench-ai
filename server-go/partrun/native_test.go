@@ -71,9 +71,12 @@ func TestNativeServiceRunsLogsAndStopKillsTheGroup(t *testing.T) {
 		t.Fatalf("apply: %+v", got)
 	}
 	pgid := got.Pid
+	// The shell prints its folder with links resolved: on macOS the temp folder /var/... is
+	// /private/var/..., so compare with the resolved path.
+	realRoot, _ := filepath.EvalSymlinks(root)
 	waitUntil(t, 3*time.Second, "the log", func() bool {
 		text, _ := n.Logs(context.Background(), s, 10, "")
-		return strings.Contains(text, "hello from "+root) && strings.Contains(text, "oops")
+		return (strings.Contains(text, "hello from "+root) || strings.Contains(text, "hello from "+realRoot)) && strings.Contains(text, "oops")
 	})
 	if _, err := os.Stat(filepath.Join(n.Dir, s.UnitName()+".json")); err != nil {
 		t.Fatalf("no pid file: %v", err)

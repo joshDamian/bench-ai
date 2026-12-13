@@ -1740,6 +1740,20 @@ func (s *Server) labRoutes() {
 		req.ID = "" // a fresh id, always; only an approved ask carries one
 		return lab.CreateUnit(req, ctxtActor(c))
 	})
+	// A spend for a Unit, gated against its daily cap and the lab's unattended caps. A body
+	// that names a part reports for that part, so the part is the actor, not the person.
+	s.route("POST", "/api/v1/units/:id/spend", func(c *ctxt) (any, error) {
+		amount, ok := capValue(c.body.Get("amount"))
+		if !ok || c.body.Get("amount") == nil {
+			return nil, fail("Give the amount to spend in dollars.", 400)
+		}
+		act := ctxtActor(c)
+		part := strings.TrimSpace(c.body.Str("part"))
+		if part != "" && act.Kind == "person" {
+			act = gateActor{Kind: "part", ID: c.params[0] + "/" + part}
+		}
+		return lab.Spend(c.params[0], q(c, "project"), part, amount, c.body.Str("note"), act)
+	})
 	// start, restart and stop go through the gate; an ask comes back with the approval.
 	s.route("POST", "/api/v1/units/:id/parts/:name/:action", func(c *ctxt) (any, error) {
 		return lab.Control(c.params[0], q(c, "project"), c.params[1], c.params[2], ctxtActor(c))

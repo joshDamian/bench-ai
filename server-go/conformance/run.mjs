@@ -8,6 +8,7 @@
 //   node server-go/conformance/run.mjs --update     # a change is meant: record Go's answers
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -556,6 +557,21 @@ async function scenario(srv, repo, root) {
   });
   await step('lab: create refuses a taken slug', () => api('POST', '/api/v1/units', { project: 'repo', slug: 'vault', name: 'Vault', kind: 'system' }));
   await step('lab: create refuses a missing input', () => api('POST', '/api/v1/units', { project: 'repo', slug: 'other-quotes', name: 'Other', type: 'fx-quote-node@1' }));
+  // A Unit with no code: Bench makes a repository for it under the projects folder.
+  await step('lab: create a unit with no code', async () => {
+    const r = await api('POST', '/api/v1/units', { slug: 'notes', name: 'Notes', kind: 'resource', purpose: 'Notes with no code.' });
+    const v = masked(r);
+    if (v.body) delete v.body.registry;
+    return v;
+  });
+  await step('lab: the managed repository', () => {
+    const dir = path.join(root, 'projects', 'notes');
+    const git2 = (...a) => { try { return execFileSync('git', ['-C', dir, ...a]).toString(); } catch (e) { return String(e.message); } };
+    return { commits: git2('rev-list', '--count', 'HEAD').trim(), files: git2('ls-tree', '-r', '--name-only', 'HEAD'), subject: git2('log', '-1', '--format=%s').trim() };
+  });
+  // The spend action, gated by the Unit's daily cap and the lab's unattended caps.
+  await step('lab: a spend by the person', () => api('POST', '/api/v1/units/vault/spend', { amount: 2.5, note: 'a test' }));
+  await step('lab: a spend of nothing', () => api('POST', '/api/v1/units/vault/spend', { amount: 0 }));
   // Undoing a takeover (docs/SYSTEMS.md section 14b): refused, with why, when there is nothing to undo.
   await step('lab: takeover undo of an unknown unit', () => api('POST', '/api/v1/units/nope/parts/trader/takeover/undo', {}));
   await step('lab: takeover undo of an unknown part', () => api('POST', '/api/v1/units/hyperliquid-trader/parts/nope/takeover/undo', {}));
@@ -571,7 +587,13 @@ const root = path.join(base, 'go', 'data');
 const repo = path.join(base, 'go', 'repo');
 fs.mkdirSync(root, { recursive: true });
 makeRepo(repo);
-const srv = await start('go', root, 5522);
+// A free port of its own, so two runs at once (two worktrees) never reach each other's server.
+const port = await new Promise((resolve, reject) => {
+  const probe = net.createServer();
+  probe.once('error', reject);
+  probe.listen(0, '127.0.0.1', () => { const p = probe.address().port; probe.close(() => resolve(p)); });
+});
+const srv = await start('go', root, port);
 let got;
 try {
   const steps = await scenario(srv, repo, root);

@@ -34,11 +34,24 @@ func (execLaunchctl) Run(ctx context.Context, args ...string) (string, string, e
 
 // Launchd runs parts as launchd agents of one user.
 type Launchd struct {
-	Home string    // the user's home folder
-	UID  int       // the user's id, for the gui/<uid> domain
-	Ctl  Launchctl // how launchctl is run
-	Path string    // PATH for the parts; launchd's own is only the system folders
+	Home string           // the user's home folder
+	UID  int              // the user's id, for the gui/<uid> domain
+	Ctl  Launchctl        // how launchctl is run
+	Path string           // PATH for the parts; launchd's own is only the system folders
+	Now  func() time.Time // the clock a job's timeout is measured by; time.Now when nil
 }
+
+func (l *Launchd) now() time.Time {
+	if l.Now != nil {
+		return l.Now()
+	}
+	return time.Now()
+}
+
+// A job's run has two small files beside its log: when it was loaded, and, once Bench stopped
+// it for running past its timeout, that it did. launchd keeps neither fact.
+func launchdStartedPath(home string, s *Spec) string  { return LaunchdLogPath(home, s) + ".started" }
+func launchdTimedOutPath(home string, s *Spec) string { return LaunchdLogPath(home, s) + ".timedout" }
 
 // NewLaunchd is the runner for the user this process runs as.
 func NewLaunchd() *Launchd {
@@ -78,6 +91,10 @@ func (l *Launchd) Apply(ctx context.Context, s *Spec) State {
 	// A job with this label may be loaded from before; replacing it is deliberate. An error
 	// here means there was none, which is fine.
 	l.Ctl.Run(ctx, "bootout", l.domain()+"/"+s.Label())
+	os.Remove(launchdTimedOutPath(l.Home, s))
+	if s.Kind == "job" {
+		os.WriteFile(launchdStartedPath(l.Home, s), []byte(l.now().UTC().Format(time.RFC3339Nano)), 0o644)
+	}
 	if _, errOut, err := l.Ctl.Run(ctx, "bootstrap", l.domain(), plist); err != nil {
 		msg := strings.TrimSpace(firstLine(errOut))
 		if msg == "" {
@@ -103,6 +120,8 @@ func (l *Launchd) Apply(ctx context.Context, s *Spec) State {
 
 func (l *Launchd) Stop(ctx context.Context, s *Spec) State {
 	l.Ctl.Run(ctx, "bootout", l.domain()+"/"+s.Label())
+	os.Remove(launchdStartedPath(l.Home, s))
+	os.Remove(launchdTimedOutPath(l.Home, s))
 	os.Remove(l.PlistPath(s))
 	return st("down", "Stopped.", 0)
 }
@@ -116,6 +135,37 @@ var (
 // Status reads `launchctl print`. A service is up while launchd says it is running; a
 // schedule is up while launchd holds it, and shows the pid of a run in progress.
 func (l *Launchd) Status(ctx context.Context, s *Spec) State {
+	if s.Kind == "job" {
+		return l.jobStatus(ctx, s)
+	}
+	return l.status(ctx, s)
+}
+
+// jobStatus is a job's state, and the place its timeout is kept: launchd has no limit on how
+// long a run may take, so a run looked at past its timeout is booted out and has failed.
+func (l *Launchd) jobStatus(ctx context.Context, s *Spec) State {
+	timeout, hasTimeout := ParseDuration(s.Timeout)
+	if raw, err := os.ReadFile(launchdTimedOutPath(l.Home, s)); err == nil {
+		return st("failed", "Timed out after "+strings.TrimSpace(string(raw))+": Bench stopped it.", 0)
+	}
+	got := l.status(ctx, s)
+	if got.Status != "up" || !hasTimeout || timeout <= 0 {
+		return got
+	}
+	raw, err := os.ReadFile(launchdStartedPath(l.Home, s))
+	if err != nil {
+		return got
+	}
+	started, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(raw)))
+	if err != nil || l.now().Sub(started) <= timeout {
+		return got
+	}
+	l.Ctl.Run(ctx, "bootout", l.domain()+"/"+s.Label())
+	os.WriteFile(launchdTimedOutPath(l.Home, s), []byte(s.Timeout), 0o644)
+	return st("failed", "Timed out after "+s.Timeout+": Bench stopped it.", 0)
+}
+
+func (l *Launchd) status(ctx context.Context, s *Spec) State {
 	out, errOut, err := l.Ctl.Run(ctx, "print", l.domain()+"/"+s.Label())
 	if err != nil {
 		if strings.Contains(errOut+out, "Could not find service") || strings.Contains(err.Error(), "113") {

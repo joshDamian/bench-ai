@@ -345,7 +345,7 @@ The design that fixes all four: each embedded App gets its own origin. In the na
 
 The ticket is 32 random bytes, made by `POST /units/{id}/open` or the `app_open` tool. It names one App, lives 12 hours, and lives in Bench's memory only, so a restart revokes every ticket. A browser can start with `?bench_app_ticket=`; the proxy moves it into the HttpOnly cookie `bench_app_ticket` and takes it out of the URL. A native client may send `X-Bench-App-Ticket` instead. The proxy forwards the ticket to no App and removes it from every request it proxies; every other cookie passes both ways.
 
-In this build the proxy reaches a part on the Bench host only. A part pinned to another machine is refused with a message that names the machine, until the worker App proxy exists. The native clients carry the HTTP proxy through their loopback gateway; a WebSocket inside a native App frame is not carried yet.
+The proxy reaches a part on the Bench host directly, and a part placed on a worker through the worker link's byte tunnel (section 14b). The worker opens a tunnel only to the listen address of a part placed on it, on its own machine. When that worker is not linked, the App shows a page that names the machine. A part pinned to a machine that is not an enrolled worker is refused with a message that names the machine. The native clients carry the HTTP proxy through their loopback gateway; a WebSocket inside a native App frame is not carried yet.
 
 ## 11. Lifecycle and migration
 
@@ -371,7 +371,8 @@ All of it goes under `/api/v1/`, so the API can change later without breaking cl
 |---|---|---|
 | `GET /units`, `GET /units/{id}` | `unit_list`, `unit_get` | The registry with observed state |
 | `POST /units/{id}/apply` | `unit_apply` | Proposes a manifest patch through the gate |
-| `POST /units` | `unit_create` | Creates a draft, optionally from a type, with its runbook from the type's outline; through the gate |
+| `POST /units` | `unit_create` | Creates a draft, optionally from a type, with its runbook from the type's outline; through the gate. With no project, Bench makes a repository for it under the projects folder and adds it as a project |
+| `POST /units/{id}/spend` | none | A spend of `amount` dollars, gated against the Unit's daily cap and the lab's unattended caps; a body that names a `part` reports as that part. An allowed spend is a `unit.spent` event |
 | `POST /units/{id}/parts/{p}/{restart,stop,start}` | `part_control` | Through the gate |
 | `POST /units/{id}/parts/{p}/takeover/undo` | `takeover_undo` | Puts back the saved cron lines or systemd units, stops the part Bench started, sets it observed again; through the gate |
 | `GET /units/{id}/parts/{p}/logs` | `part_logs` | From the runner |
@@ -448,7 +449,7 @@ Decisions that turn phase 5 into code. Three pieces, built separately: operators
 Everything the design names that phases 1 to 5 left out, decided so it can be built before any deploy.
 
 ### Agent and job parts
-- **`agent`** is a Claude run owned by a Unit. It runs on `every` or `cron`, or on an event (`on: <wake name>`, the same names as `operator.wake`). Each run is a session linked to the Unit (`unitId`, `started_by` = `schedule`), so it starts from the Unit's context, with the part's `prompt` as its first message, the part's `model` when set, and the Unit's budget as its cap. A run never overlaps the last one. Its state is `up` while running, and the part's status says when it last ran and how it ended. Today's standalone `schedules` stay as they are; a schedule can be moved into a Unit by writing it as an agent part.
+- **`agent`** is a Claude run owned by a Unit. It runs on `every` or `cron`, or on an event (`wake: <wake name>`, the same names as `operator.wake`; `on:` keeps its one meaning, pinning a part to a machine). Each run is a session linked to the Unit (`unitId`, `started_by` = `schedule`), so it starts from the Unit's context, with the part's `prompt` as its first message, the part's `model` when set, and the Unit's budget as its cap. A run never overlaps the last one. Its state is `up` while running, and the part's status says when it last ran and how it ended. Today's standalone `schedules` stay as they are; a schedule can be moved into a Unit by writing it as an agent part.
 - **`job`** is a one-off command. It runs once for each applied fingerprint, to the end, with the part's `timeout`. Its state is `done` (exit 0) or `failed` (with the exit code and the last 50 lines). A job is run again only when its fingerprint changes or a person asks (`part_control start`).
 
 ### Dependencies

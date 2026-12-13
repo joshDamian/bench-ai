@@ -176,8 +176,14 @@ func TestAnOlderWorkerIsNeverGivenAPart(t *testing.T) {
 	ts := labServer(t, svc)
 	labProject(t, svc, "lab", map[string]string{".bench/units/gpu-farm.yaml": gpuFarm})
 	_, fw := workerPair(t, ts, svc, "Old", []any{"gpu"}, 1) // a hello with no supervisor field
-	svc.Lab.Supervise()
-	st := partStateOf(t, svc, "crunch")
+	// The hello starts a round in the background; a Supervise call during it is skipped, so wait
+	// for a round to have written the part's state.
+	var st *Obj
+	waitLong(t, "a round to place the part", func() bool {
+		svc.Lab.Supervise()
+		st = partStateOf(t, svc, "crunch")
+		return st != nil && st.Str("detail") != "Not checked yet."
+	})
 	if st == nil || st.Str("machine") == "Old" || st.Str("status") == "up" {
 		t.Fatalf("an old worker was given the part: %s", ToJSON(st))
 	}

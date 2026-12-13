@@ -140,6 +140,10 @@ func (r *Registry) UndoTakeover(ref, project, partName string, act gateActor) (*
 	r.deleteSupervised(key)
 	r.svc.Store.exec("DELETE FROM part_runs WHERE key=?", key)
 	r.IndexAll()
+	if !local {
+		// Its worker is told now: the list it is sent next leaves the part out.
+		r.Supervise()
+	}
 	r.writePartStates([]partStateWrite{{key: v.Key, unitID: v.ID, unitName: v.Name, part: partName,
 		state: partState("unknown", "Given back to what ran it before the takeover; Bench watches it again.", nil)}})
 

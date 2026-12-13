@@ -132,6 +132,11 @@ func (r *Registry) overrideFor(target gateTarget, action string) (string, bool) 
 // ask or a deny, and is empty for an allow.
 func (r *Registry) gate(act gateActor, target gateTarget, action string) (string, string) {
 	decision, reason := gateDefault(action, target.Spends, act.Kind)
+	if action == "spend" {
+		// Bench's default for spending is the lab-wide unattended caps (lab_spend.go). A spend
+		// with an amount goes through gateSpend, which also counts the Unit's daily cap.
+		decision, reason, _ = r.labSpendLayer(act, 0)
+	}
 	// The unit's own policy, when it says anything about this action.
 	if u := r.declaredUnit(target.UnitKey, target.UnitID); u != nil {
 		if policy := u.Raw.ObjAt("policy"); policy != nil {
@@ -366,6 +371,8 @@ func (r *Registry) performApproved(row *Obj) (string, error) {
 			return "", err
 		}
 		return "created: " + v.Str("commit"), nil
+	case "spend":
+		return r.spendApproved(row)
 	case "takeover":
 		request, _ := ParseJSON(row.Str("request")).(*Obj)
 		if request == nil {

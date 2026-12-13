@@ -237,8 +237,9 @@ func (sc *Scheduler) Tick(at time.Time) {
 		if !Due(sch, at) {
 			continue
 		}
-		// Paused: it waits, and runs later today if unpaused. Over the day's cap: skipped for today.
-		if ok, paused, reason := sc.svc.Unattended(); !ok {
+		// The gate's spending rule decides (lab_spend.go). Paused: it waits, and runs later
+		// today if unpaused. Over the day's cap: skipped for today.
+		if ok, paused, reason := sc.svc.unattendedAllowed(sch.Str("id")); !ok {
 			if paused {
 				continue
 			}

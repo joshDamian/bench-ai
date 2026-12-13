@@ -824,14 +824,14 @@
           },
           {
             "name": "unit_create",
-            "description": "Make a new unit as a draft. From a type (name@version) it pins the type, holds the inputs you give, takes its promises and parts from the type, and gets a runbook at .bench/runbooks/<slug>.md from the type outline; without a type it is a plain draft with a name, kind and purpose. The slug must be free in the lab, the project must exist, and every required input must be given. It is gated as unit_create: if the gate answers ask, nothing is written and you get the approval that waits for the person; do not retry until they answer.",
+            "description": "Make a new unit as a draft. From a type (name@version) it pins the type, holds the inputs you give, takes its promises and parts from the type, and gets a runbook at .bench/runbooks/<slug>.md from the type outline; without a type it is a plain draft with a name, kind and purpose. The slug must be free in the lab, the project must exist when you name one, and every required input must be given. Without a project, Bench makes a repository for the unit with its manifest and runbook in the first commit. It is gated as unit_create: if the gate answers ask, nothing is written and you get the approval that waits for the person; do not retry until they answer.",
             "inputSchema": {
               "$schema": "http://json-schema.org/draft-07/schema#",
               "type": "object",
               "properties": {
                 "project": {
                   "type": "string",
-                  "description": "The project it goes in, by id or name"
+                  "description": "The project it goes in, by id or name. Leave it out for a unit with no code: Bench makes a small git repository for it in the projects folder, named after the slug, and adds it as a project"
                 },
                 "slug": {
                   "type": "string",
@@ -868,7 +868,6 @@
                 }
               },
               "required": [
-                "project",
                 "slug",
                 "name"
               ]

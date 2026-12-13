@@ -202,7 +202,7 @@ func (sc *Scheduler) Look(sch *Obj, at time.Time) {
 		st.UpdateSchedule(id, checked)
 		return
 	}
-	if ok, _, _ := sc.svc.Unattended(); had && !ok {
+	if ok, _, _ := sc.svc.unattendedAllowed(id); had && !ok {
 		st.UpdateSchedule(id, checked)
 		return
 	}

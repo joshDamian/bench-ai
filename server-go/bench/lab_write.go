@@ -54,6 +54,13 @@ func (r *Registry) applyPatch(ref, patchText string, act gateActor) (*Obj, error
 	if err := validateManifestText(v.Slug, next); err != nil {
 		return nil, err
 	}
+	// A Unit that live Units still use is not archived from under them (lab_deps.go). This is
+	// before the gate, so nobody is asked a question whose answer cannot be carried out.
+	if patchObj.Str("stage") == "archived" && u.Stage != "archived" {
+		if err := r.refuseArchiveInUse(v.Key, v.Name); err != nil {
+			return nil, err
+		}
+	}
 	if bytes.Equal(bytes.TrimSpace(old), bytes.TrimSpace(next)) {
 		return O("unit", u.Name, "slug", u.Slug, "path", v.Path, "changed", false, "commit", ""), nil
 	}

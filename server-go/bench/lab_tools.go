@@ -204,7 +204,7 @@ func labListText(page *Obj) string {
 		fmt.Fprintf(&b, " of %d", n)
 	}
 	var parts []string
-	for _, s := range []string{"broken", "at_risk", "recovering", "unknown", "kept"} {
+	for _, s := range []string{"broken", "degraded", "at_risk", "recovering", "unknown", "kept"} {
 		if n := int(health.Num(s)); n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, s))
 		}
@@ -224,6 +224,13 @@ func labListText(page *Obj) string {
 			fmt.Fprintf(&b, "\n  %s", oneLine(p, 160))
 		}
 		var notes []string
+		if w := objs(u.Get("waiting_on")); len(w) > 0 {
+			var names []string
+			for _, x := range w {
+				names = append(names, x.Str("name"))
+			}
+			notes = append(notes, "waiting on "+plainList(names)+", which "+map[bool]string{true: "is", false: "are"}[len(names) == 1]+" broken")
+		}
 		if pr := objs(u.Get("problems")); len(pr) > 0 {
 			notes = append(notes, fmt.Sprintf("%d manifest problem%s", len(pr), pluralSuffix(len(pr))))
 		}
@@ -251,6 +258,14 @@ func labUnitText(u, evs *Obj) string {
 		fmt.Fprintf(&b, "%s\n", oneLine(p, 400))
 	}
 	fmt.Fprintf(&b, "slug %s  id %s\n", dash(u.Str("slug")), dash(u.Str("id")))
+	if w := objs(u.Get("waiting_on")); len(w) > 0 {
+		var names []string
+		for _, x := range w {
+			names = append(names, x.Str("name")+" ("+x.Str("slug")+")")
+		}
+		fmt.Fprintf(&b, "degraded: it waits on %s, which %s broken; look there first\n", plainList(names),
+			map[bool]string{true: "is", false: "are"}[len(names) == 1])
+	}
 	proj := u.ObjAt("project")
 	fmt.Fprintf(&b, "project %s  manifest %s\n", dash(proj.Str("name")), dash(u.Str("path")))
 	if v := u.Str("area"); v != "" {
@@ -543,6 +558,9 @@ func labCreateText(res *Obj) string {
 	out := fmt.Sprintf("Created %s as a draft: %s, id %s, commit %s.", res.Str("unit"), res.Str("path"), res.Str("id"), res.Str("commit"))
 	if rb := res.Str("runbook"); rb != "" {
 		out += " Its runbook is " + rb + "."
+	}
+	if p := res.ObjAt("project"); p != nil && p.Bool("managed") {
+		out += fmt.Sprintf(" It has no code, so Bench made a repository for it at %s and added it as the project %s.", p.Str("path"), p.Str("name"))
 	}
 	return out
 }

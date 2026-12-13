@@ -1,7 +1,7 @@
 package bench
 
 // Agent parts (docs/SYSTEMS.md sections 5 and 14b): a Claude run owned by a Unit. It runs on
-// `every` or `cron`, or on an event (`on: <wake name>`, the names operator.wake uses). Each run
+// `every` or `cron`, or on an event (`wake: <wake name>`, the names operator.wake uses). Each run
 // is a session linked to the Unit (`unitId`, started_by `schedule`), so it starts from the
 // Unit's runbook, promises and events, with the part's prompt as its first message, the part's
 // model when it names one, and the Unit's budget as its cap. A run never overlaps the last one.
@@ -107,7 +107,7 @@ func (r *Registry) agentRunner() *agentParts {
 func (r *Registry) AgentRound() { r.agentRunner().round(time.Now()) }
 
 func agentFingerprint(slug string, p *UnitPart) string {
-	return Hash(strings.Join([]string{slug, p.Name, "agent", p.Prompt, p.Model, p.Every, p.Cron, p.On}, "\x00"))
+	return Hash(strings.Join([]string{slug, p.Name, "agent", p.Prompt, p.Model, p.Every, p.Cron, p.Wake}, "\x00"))
 }
 
 // agentNext is when a timed agent part runs after `from`. An event-driven part has no time.
@@ -128,7 +128,7 @@ func agentNext(p *UnitPart, from time.Time) time.Time {
 // at once, as a schedule does, unless its last run is less than one interval ago; a cron part
 // waits for its next time.
 func agentFirst(p *UnitPart, now time.Time, lastStart string) time.Time {
-	if p.On != "" {
+	if p.Wake != "" {
 		return time.Time{}
 	}
 	if p.Cron != "" {
@@ -174,7 +174,7 @@ func (a *agentParts) round(now time.Time) {
 			pr := a.sync(v, p, now)
 			switch {
 			case v.Paused != nil, pr.hold:
-			case p.On == "":
+			case p.Wake == "":
 				if next, ok := parseISO(pr.nextRun); ok && !now.Before(next) {
 					pr.nextRun = isoOrEmpty(agentNext(p, now))
 					a.trigger(v, u, p, pr, "", nil)
@@ -298,7 +298,7 @@ func (a *agentParts) handle(ev *Obj) {
 		}
 		u := unitFrom(h.v.Declared, h.v.Slug)
 		for _, p := range u.Parts {
-			if p.Kind != "agent" || p.On != h.wake || (h.v == v && p.Name == ev.Str("part")) {
+			if p.Kind != "agent" || p.Wake != h.wake || (h.v == v && p.Name == ev.Str("part")) {
 				continue
 			}
 			pr := a.sync(h.v, p, time.Now())
@@ -339,9 +339,17 @@ func (a *agentParts) trigger(v *unitView, u *Unit, p *UnitPart, pr *partRun, wak
 		skip(why)
 		return
 	}
-	if ok, _, why := r.svc.Unattended(); !ok {
-		skip(why + ".")
+	// The gate's spending rule: the lab's unattended caps, and the Unit's daily cap.
+	if d, why, _ := r.labSpendLayer(gateActor{Kind: "schedule", ID: operatorUnitID(v)}, 0); d == "deny" {
+		skip(strings.TrimSuffix(why, ".") + ".")
 		return
+	}
+	if cap := unitDailyCap(u); cap > 0 {
+		target := gateTarget{UnitID: v.ID, UnitName: v.Name, UnitKey: v.Key, Part: p.Name, Slug: v.Slug}
+		if spent := r.unitSpentToday(target); overCap(spent, 0, cap) {
+			skip(fmt.Sprintf("%s has spent $%s of its $%s daily cap today.", v.Name, money(spent), jsNum(cap)))
+			return
+		}
 	}
 	if ready, why := w.modelReady(); !ready {
 		skip(why)
@@ -471,8 +479,8 @@ func agentState(v *unitView, p *UnitPart, pr *partRun) *Obj {
 	case pr.hold:
 		status = map[bool]string{true: "up", false: "down"}[pr.status == "running"]
 		b.WriteString(" Stopped by the person: no new run starts.")
-	case p.On != "":
-		b.WriteString(" It runs when " + wakeReasons[p.On] + ".")
+	case p.Wake != "":
+		b.WriteString(" It runs when " + wakeReasons[p.Wake] + ".")
 	case pr.nextRun != "":
 		b.WriteString(" Next run at " + localClock(pr.nextRun) + ".")
 	}

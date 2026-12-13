@@ -154,7 +154,7 @@ name: Ledger
 parts:
   triage:
     kind: agent
-    on: promise_broken
+    wake: promise_broken
     prompt: A promise broke. Find out why and write it down.
 `
 
@@ -167,7 +167,7 @@ uses: [ledger]
 parts:
   upstream:
     kind: agent
-    on: dependency_broken
+    wake: dependency_broken
     prompt: The ledger broke a promise. Hold the reports until it recovers.
 `
 
@@ -327,9 +327,10 @@ func TestAgentPartKeepsItsNextRunAcrossARestart(t *testing.T) {
 
 func TestAgentPartsAreValidated(t *testing.T) {
 	for _, c := range []struct{ body, want string }{
-		{"    every: 1h\n    on: promise_broken\n", "exactly one of every, cron and on"},
-		{"", "exactly one of every, cron and on"},
-		{"    on: lunch\n", "an agent part runs on one of"},
+		{"    every: 1h\n    wake: promise_broken\n", "exactly one of every, cron and wake"},
+		{"", "exactly one of every, cron and wake"},
+		{"    wake: lunch\n", "an agent part wakes on one of"},
+		{"    on: promise_broken\n", "write wake: promise_broken"},
 	} {
 		text := manifest(idAgentA, "ledger", "system", "live", "Ledger") + "parts:\n  digest:\n    kind: agent\n    prompt: Do it.\n" + c.body
 		_, problems := ParseUnit("ledger", []byte(text))
@@ -346,5 +347,80 @@ func TestAgentPartsAreValidated(t *testing.T) {
 	ok := manifest(idAgentA, "ledger", "system", "live", "Ledger") + "parts:\n  digest:\n    kind: agent\n    prompt: Do it.\n    cron: \"0 7 * * *\"\n    model: sonnet\n"
 	if _, problems := ParseUnit("ledger", []byte(ok)); problemErrors(problems) != 0 {
 		t.Fatalf("a valid agent part has problems: %v", problems)
+	}
+}
+
+// An agent run is unattended spending: its cost counts toward the lab's unattended daily cap
+// exactly as a scheduled run's does, and once the cap is reached the next run is skipped.
+func TestAgentRunsCountTowardTheUnattendedCap(t *testing.T) {
+	svc, _ := agentService(t, map[string]string{".bench/units/ledger.yaml": digestUnit})
+	if _, err := svc.Spending().Set(O("daily_cap", 1.0)); err != nil {
+		t.Fatal(err)
+	}
+	before, runsBefore := svc.unattendedSpentToday()
+	svc.Lab.AgentRound()
+	runs := agentSessions(svc)
+	if len(runs) != 1 {
+		t.Fatalf("%d runs, want 1", len(runs))
+	}
+	// A session the person started on the same Unit is not unattended.
+	mine := svc.Store.AddSession(O("title", "mine", "cwd", t.TempDir(), "provider_id", "claude", "permission_mode", "default", "unit_id", idAgentA))
+	svc.Store.UpdateSession(mine.Str("id"), O("cost", 5.0))
+
+	svc.Store.UpdateSession(runs[0].Str("id"), O("cost", 1.25))
+	endRun(svc, runs[0].Str("id"))
+	svc.Lab.AgentRound()
+	after, runsAfter := svc.unattendedSpentToday()
+	if after-before < 1.249 || after-before > 1.251 || runsAfter != runsBefore+1 {
+		t.Fatalf("unattended spend moved from $%v (%d runs) to $%v (%d runs), want +$1.25 and +1 run", before, runsBefore, after, runsAfter)
+	}
+	if ok, _, why := svc.unattendedAllowed(""); ok {
+		t.Fatalf("the gate still allows unattended runs past the cap (%s)", why)
+	}
+
+	makeDue(svc, "ledger", "digest")
+	svc.Lab.AgentRound()
+	if n := len(agentSessions(svc)); n != 1 {
+		t.Fatalf("%d runs past the unattended cap, want still 1", n)
+	}
+	skipped := unitEvents(t, svc, idAgentA, "part.skipped")
+	if len(skipped) != 1 || !strings.Contains(skipped[0].Str("summary"), "Today's $1 cap is reached") {
+		t.Fatalf("part.skipped %s", ToJSON(skipped))
+	}
+}
+
+const unitCapUnit = `schema: bench/unit@1
+id: 01JQZ8V0M3X9K7C4T2R6B8N4AA
+kind: system
+stage: live
+name: Ledger
+policy:
+  spend: { daily_cap: 1 }
+parts:
+  digest:
+    kind: agent
+    every: 1h
+    prompt: Write the digest.
+`
+
+// The Unit's own policy.spend.daily_cap holds its agent runs too.
+func TestAgentRunsAreHeldToTheUnitsDailyCap(t *testing.T) {
+	svc, _ := agentService(t, map[string]string{".bench/units/ledger.yaml": unitCapUnit})
+	svc.Lab.AgentRound()
+	runs := agentSessions(svc)
+	if len(runs) != 1 {
+		t.Fatalf("%d runs, want 1", len(runs))
+	}
+	svc.Store.UpdateSession(runs[0].Str("id"), O("cost", 1.1))
+	endRun(svc, runs[0].Str("id"))
+	svc.Lab.AgentRound()
+	makeDue(svc, "ledger", "digest")
+	svc.Lab.AgentRound()
+	if n := len(agentSessions(svc)); n != 1 {
+		t.Fatalf("%d runs past the unit's daily cap, want 1", n)
+	}
+	skipped := unitEvents(t, svc, idAgentA, "part.skipped")
+	if len(skipped) != 1 || !strings.Contains(skipped[0].Str("summary"), "of its $1 daily cap") {
+		t.Fatalf("part.skipped %s", ToJSON(skipped))
 	}
 }

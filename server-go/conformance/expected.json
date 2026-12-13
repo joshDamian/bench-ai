@@ -8209,7 +8209,7 @@
       "indexed_at": "<time>",
       "state": "unknown",
       "valid": true,
-      "attention": 3,
+      "attention": 4,
       "problems": [],
       "counts": {
        "parts": 0,
@@ -8222,6 +8222,7 @@
        "unknown": 0
       },
       "paused": null,
+      "waiting_on": [],
       "pulse": null
      },
      {
@@ -8246,7 +8247,7 @@
       "indexed_at": "<time>",
       "state": "unknown",
       "valid": true,
-      "attention": 3,
+      "attention": 4,
       "problems": [],
       "counts": {
        "parts": 1,
@@ -8259,6 +8260,7 @@
        "unknown": 0
       },
       "paused": null,
+      "waiting_on": [],
       "pulse": null
      }
     ],
@@ -8269,6 +8271,7 @@
       "kept": 0,
       "at_risk": 0,
       "broken": 0,
+      "degraded": 0,
       "recovering": 0,
       "unknown": 2
      },
@@ -8364,7 +8367,7 @@
       "indexed_at": "<time>",
       "state": "unknown",
       "valid": true,
-      "attention": 3,
+      "attention": 4,
       "problems": [],
       "counts": {
        "parts": 0,
@@ -8377,6 +8380,7 @@
        "unknown": 0
       },
       "paused": null,
+      "waiting_on": [],
       "pulse": null
      },
      {
@@ -8401,7 +8405,7 @@
       "indexed_at": "<time>",
       "state": "unknown",
       "valid": true,
-      "attention": 3,
+      "attention": 4,
       "problems": [],
       "counts": {
        "parts": 1,
@@ -8414,6 +8418,7 @@
        "unknown": 0
       },
       "paused": null,
+      "waiting_on": [],
       "pulse": null
      }
     ],
@@ -8424,6 +8429,7 @@
       "kept": 0,
       "at_risk": 0,
       "broken": 0,
+      "degraded": 0,
       "recovering": 0,
       "unknown": 2
      },
@@ -8519,7 +8525,7 @@
       "indexed_at": "<time>",
       "state": "unknown",
       "valid": true,
-      "attention": 3,
+      "attention": 4,
       "problems": [],
       "counts": {
        "parts": 1,
@@ -8532,6 +8538,7 @@
        "unknown": 0
       },
       "paused": null,
+      "waiting_on": [],
       "pulse": null
      }
     ],
@@ -8542,6 +8549,7 @@
       "kept": 0,
       "at_risk": 0,
       "broken": 0,
+      "degraded": 0,
       "recovering": 0,
       "unknown": 2
      },
@@ -8635,7 +8643,7 @@
     "indexed_at": "<time>",
     "state": "unknown",
     "valid": true,
-    "attention": 3,
+    "attention": 4,
     "problems": [],
     "counts": {
      "parts": 1,
@@ -8648,6 +8656,7 @@
      "unknown": 0
     },
     "paused": null,
+    "waiting_on": [],
     "pulse": null,
     "declared": {
      "schema": "bench/unit@1",
@@ -8743,7 +8752,7 @@
     "indexed_at": "<time>",
     "state": "unknown",
     "valid": true,
-    "attention": 3,
+    "attention": 4,
     "problems": [],
     "counts": {
      "parts": 1,
@@ -8756,6 +8765,7 @@
      "unknown": 0
     },
     "paused": null,
+    "waiting_on": [],
     "pulse": null,
     "declared": {
      "schema": "bench/unit@1",
@@ -9165,7 +9175,11 @@
         },
         "on": {
          "type": "string",
-         "description": "Pin the part to a machine. For an agent part, the event that starts a run instead: promise_broken, promise_at_risk, part_crashed, part_failed, takeover_failed or dependency_broken."
+         "description": "Pin the part to a machine."
+        },
+        "wake": {
+         "type": "string",
+         "description": "For an agent part: the event that starts a run, one of promise_broken, promise_at_risk, part_crashed, part_failed, takeover_failed or dependency_broken."
         },
         "move_after": {
          "type": "string",
@@ -9743,7 +9757,10 @@
          "description": "What the machine must offer, such as tailnet or gpu."
         },
         "on": {
-         "description": "Pin the part to a machine. For an agent part, the event that starts a run instead: promise_broken, promise_at_risk, part_crashed, part_failed, takeover_failed or dependency_broken."
+         "description": "Pin the part to a machine."
+        },
+        "wake": {
+         "description": "For an agent part: the event that starts a run, one of promise_broken, promise_at_risk, part_crashed, part_failed, takeover_failed or dependency_broken."
         },
         "move_after": {
          "description": "How long the machine a part runs on may be gone before Bench moves the part to another one that has its needs. Off when not set."
@@ -9940,7 +9957,7 @@
     "indexed_at": "<time>",
     "state": "unknown",
     "valid": true,
-    "attention": 3,
+    "attention": 4,
     "problems": [],
     "counts": {
      "parts": 1,
@@ -9953,6 +9970,7 @@
      "unknown": 0
     },
     "paused": null,
+    "waiting_on": [],
     "pulse": null,
     "declared": {
      "schema": "bench/unit@1",
@@ -10386,6 +10404,71 @@
    "status": 400,
    "body": {
     "error": "fx-quote-node@1 needs venue; give it in inputs."
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: create a unit with no code",
+  "value": {
+   "status": 200,
+   "body": {
+    "unit": "Notes",
+    "slug": "notes",
+    "id": "<ulid>",
+    "decision": "allow",
+    "path": ".bench/units/notes.yaml",
+    "runbook": ".bench/runbooks/notes.md",
+    "commit": "<commit>",
+    "project": {
+     "id": "<id23>",
+     "name": "notes",
+     "path": "<root>/projects/notes",
+     "managed": true
+    }
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: the managed repository",
+  "value": {
+   "commits": "1",
+   "files": ".bench/runbooks/notes.md\n.bench/units/notes.yaml\n",
+   "subject": "Create notes"
+  }
+ },
+ {
+  "name": "lab: a spend by the person",
+  "value": {
+   "status": 200,
+   "body": {
+    "unit": "Vault",
+    "slug": "vault",
+    "amount": 2.5,
+    "decision": "allow",
+    "spent_today": 2.5
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: a spend of nothing",
+  "value": {
+   "status": 400,
+   "body": {
+    "error": "Give the amount to spend in dollars: more than 0 and at most 1,000,000."
    },
    "headers": {
     "cache-control": "no-store",

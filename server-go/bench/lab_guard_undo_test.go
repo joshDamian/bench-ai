@@ -1,10 +1,14 @@
 package bench
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bench/server-go/partrun"
+	bworker "bench/server-go/worker"
 )
 
 // Manifest writes only through the gate, and undoing a takeover (docs/SYSTEMS.md section 14b).
@@ -196,5 +200,140 @@ func TestTakeoverUndoAfterOtherChangesPutsBackOnlyWhatItTook(t *testing.T) {
 	}
 	if strings.Contains(string(text), "run:") {
 		t.Fatalf("the manifest still has the run command Bench used:\n%s", text)
+	}
+}
+
+const observedGpuFarm = `schema: bench/unit@1
+id: 01JQZ8V0M3X9K7C4T2R6B8N2FA
+kind: system
+stage: live
+name: Farm
+parts:
+  farm:
+    kind: observed
+    says: The farm, run from cron until Bench takes it over.
+    needs: [gpu]
+    match: { cron: "farm.mjs" }
+promises:
+  ran:
+    says: A round ran recently
+    check: { up: farm }
+`
+
+func TestTakeoverUndoTellsTheWorkerThePartRunsOnToStopIt(t *testing.T) {
+	svc := labService(t)
+	svc.Lab.SetRunner(newFakeRunner())
+	ts := labServer(t, svc)
+	state := fakeCrontab(t, []string{takeoverCronLine})
+	labProject(t, svc, "lab", map[string]string{".bench/units/farm.yaml": observedGpuFarm})
+
+	enroled, token := enrolWorker(t, ts.URL, O("name", "Rig", "platform", "linux", "labels", []any{"gpu"}, "slots", 1))
+	native := partrun.NewNative(t.TempDir())
+	t.Cleanup(native.Close)
+	parts := bworker.NewPartsWith(native)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn, err := bworker.DialWith(ctx, bworker.Config{Server: ts.URL, Token: token, Name: "Rig", Platform: "linux",
+		Labels: []string{"gpu"}, Kinds: []string{"exec"}, Slots: 1}, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan struct{})
+	go func() { conn.Serve(ctx); close(served) }()
+	waitLong(t, "the worker to say hello", func() bool {
+		w := svc.Workers().Worker(enroled.Str("id"))
+		return w != nil && truthy(w.Get("online")) && w.Str("supervisor") == "native"
+	})
+
+	become := O("kind", "service", "run", "exec sleep 300", "restart", "always")
+	if _, err := svc.Lab.Takeover("farm", "", "farm", TakeoverRequest{Become: become, Force: true}, personActor()); err != nil {
+		t.Fatal(err)
+	}
+	// The part needs gpu, so the supervisor moves it to Rig, which runs it as a real process.
+	svc.Lab.Supervise()
+	var pid int
+	waitLong(t, "the part to run on the worker", func() bool {
+		st := jobState(t, svc, "farm", "farm")
+		pid = int(st.Num("pid"))
+		return st.Str("status") == "up" && st.Str("machine") == "Rig" && pid > 0
+	})
+	if !processAlive(pid) {
+		t.Fatalf("pid %d is not alive", pid)
+	}
+
+	res, err := svc.Lab.UndoTakeover("farm", "", "farm", personActor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Str("decision") != "allow" {
+		t.Fatalf("undo %s", ToJSON(res))
+	}
+	waitLong(t, "the worker to stop the part", func() bool { return !processAlive(pid) })
+	if cron, _ := os.ReadFile(state); !strings.Contains(string(cron), "farm.mjs") {
+		t.Fatalf("the cron line is not back:\n%s", cron)
+	}
+	if n := svc.Store.one("SELECT COUNT(*) AS n FROM placements").Num("n"); n != 0 {
+		t.Fatalf("%v placements left after the undo", n)
+	}
+	cancel()
+	<-served
+}
+
+const observedSystemdFarm = `schema: bench/unit@1
+id: 01JQZ8V0M3X9K7C4T2R6B8N2FA
+kind: system
+stage: live
+name: Farm
+parts:
+  farm:
+    kind: observed
+    says: The farm, run by an old user unit.
+    match: { systemd: old-farm.service }
+promises:
+  ran:
+    says: It runs
+    check: { up: farm }
+`
+
+func TestTakeoverUndoStartsTheOldSystemdUnitAgain(t *testing.T) {
+	svc := labService(t)
+	fr := newFakeRunner()
+	svc.Lab.SetRunner(fr)
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls.txt")
+	script := "#!/bin/sh\necho \"$@\" >> " + calls + "\ncase \"$*\" in *is-active*) echo active;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	labProject(t, svc, "lab", map[string]string{".bench/units/farm.yaml": observedSystemdFarm})
+
+	become := O("kind", "service", "run", "node farm.mjs")
+	if _, err := svc.Lab.Takeover("farm", "", "farm", TakeoverRequest{Become: become, StopSystemd: []string{"old-farm.service"}, Force: true}, personActor()); err != nil {
+		t.Fatal(err)
+	}
+	took, _ := os.ReadFile(calls)
+	if !strings.Contains(string(took), "--user stop old-farm.service") || !strings.Contains(string(took), "--user disable old-farm.service") {
+		t.Fatalf("the takeover did not stop the old unit:\n%s", took)
+	}
+	os.WriteFile(calls, nil, 0o644)
+
+	res, err := svc.Lab.UndoTakeover("farm", "", "farm", personActor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	undoCalls, _ := os.ReadFile(calls)
+	if !strings.Contains(string(undoCalls), "--user enable --now old-farm.service") {
+		t.Fatalf("the undo did not start the old unit again:\n%s", undoCalls)
+	}
+	if got := arr(res.Get("started_systemd")); len(got) != 1 || got[0] != "old-farm.service" {
+		t.Fatalf("undo %s", ToJSON(res))
+	}
+	if !fr.stopped["bench-farm-farm"] {
+		t.Fatal("the part Bench started was not stopped")
+	}
+	ev := unitEvents(t, svc, idFarm, "part.takeover_undone")
+	if len(ev) != 1 || !strings.Contains(ev[0].Str("summary"), "systemd units run again") {
+		t.Fatalf("part.takeover_undone %s", ToJSON(ev))
 	}
 }

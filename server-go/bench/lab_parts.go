@@ -310,18 +310,22 @@ func (r *Registry) workerJobReport(unitKey, unitID, unitName, part, workerID, wo
 // agentWakes are the events an agent part may run on: the names operator.wake uses.
 var agentWakes = []string{"promise_broken", "promise_at_risk", "part_crashed", "part_failed", "takeover_failed", "dependency_broken"}
 
-// validateAgentPart holds an agent part to one way of starting: every, cron, or on an event.
+// validateAgentPart holds an agent part to one way of starting: every, cron, or an event
+// (wake). on: only pins a part to a machine, so a wake name there is a mistake to name.
 func validateAgentPart(pl *problemList, at string, p *UnitPart) {
+	if contains(agentWakes, p.On) {
+		pl.errorf(at+".on", "on: pins a part to a machine; to start an agent part on an event, write wake: %s", p.On)
+	}
 	ways := 0
-	for _, v := range []string{p.Every, p.Cron, p.On} {
+	for _, v := range []string{p.Every, p.Cron, p.Wake} {
 		if v != "" {
 			ways++
 		}
 	}
 	if ways != 1 {
-		pl.errorf(at, "an agent part runs on exactly one of every, cron and on")
+		pl.errorf(at, "an agent part runs on exactly one of every, cron and wake")
 	}
-	if p.On != "" && !contains(agentWakes, p.On) {
-		pl.errorf(at+".on", "an agent part runs on one of %s", strings.Join(agentWakes, ", "))
+	if p.Wake != "" && !contains(agentWakes, p.Wake) {
+		pl.errorf(at+".wake", "an agent part wakes on one of %s", strings.Join(agentWakes, ", "))
 	}
 }
