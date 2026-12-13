@@ -107,6 +107,25 @@ func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, s
 		return labControlText(res), nil
 	})
 
+	tools["takeover_undo"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
+		ref := a.Str("unit")
+		if ref == "" {
+			ref = a.Str("id")
+		}
+		res, err := lab.UndoTakeover(ref, a.Str("project"), a.Str("part"), agent)
+		if agent.Kind == "operator" {
+			lab.recordOperatorActed(sessionID, agent, "takeover_undo", ref, a.Str("part"), res, err)
+		}
+		if err != nil {
+			return "", err
+		}
+		if res.Str("decision") == "ask" {
+			return fmt.Sprintf("The gate asks the person first (%s). Nothing changed yet; the person answers approval %v. Do not retry.",
+				res.Str("reason"), res.ObjAt("approval").Get("id")), nil
+		}
+		return res.Str("summary") + " Commit " + res.Str("commit") + ".", nil
+	})
+
 	tools["part_logs"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
 		ref := a.Str("unit")
 		if ref == "" {

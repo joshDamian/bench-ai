@@ -316,3 +316,51 @@ func TestChooseRunner(t *testing.T) {
 		}
 	}
 }
+
+// A job that is still running when its host restarts is taken back, and when it ends, how it
+// ended is read from the file it writes, though it is no longer the runner's child.
+func TestNativeJobEndsOnceAndIsReadAfterARestart(t *testing.T) {
+	dir, root := t.TempDir(), t.TempDir()
+	s := &Spec{Slug: "rec", Name: "record", Kind: "job", Root: root, Run: "echo ran >> runs.txt; sleep 0.6; echo bye; exit 7",
+		Fingerprint: "f1", Applied: "a1"}
+	ctx := context.Background()
+	n := NewNative(dir)
+	n.Poll = 50 * time.Millisecond
+	if st := n.Apply(ctx, s); st.Status != "up" {
+		t.Fatalf("apply %+v", st)
+	}
+	n.Close() // the host exits; the job keeps running
+
+	again := NewNative(dir)
+	again.Poll = 50 * time.Millisecond
+	defer again.Close()
+	if st := again.Status(ctx, s); st.Status != "up" || !strings.Contains(st.Detail, "taken back") {
+		t.Fatalf("after the restart %+v", st)
+	}
+	var st State
+	for i := 0; i < 60; i++ {
+		st = again.Status(ctx, s)
+		if st.Status != "up" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if st.Status != "failed" || st.LastExit == nil || *st.LastExit != 7 {
+		t.Fatalf("the job's end after a restart %+v", st)
+	}
+	if logs, _ := again.Logs(ctx, s, 50, ""); !strings.Contains(logs, "bye") {
+		t.Fatalf("logs %q", logs)
+	}
+	// A spec for another run of the job is not that record: it has not started.
+	other := *s
+	other.Applied = "a2"
+	fresh := NewNative(dir)
+	defer fresh.Close()
+	if st := fresh.Status(ctx, &other); st.Status != "down" {
+		t.Fatalf("another run's state %+v", st)
+	}
+	b, _ := os.ReadFile(filepath.Join(root, "runs.txt"))
+	if strings.Count(string(b), "\n") != 1 {
+		t.Fatalf("the job ran %d times", strings.Count(string(b), "\n"))
+	}
+}

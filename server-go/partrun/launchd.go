@@ -89,7 +89,7 @@ func (l *Launchd) Apply(ctx context.Context, s *Spec) State {
 	var got State
 	for i := 0; i < 10; i++ {
 		got = l.Status(ctx, s)
-		if got.Status == "up" || s.Kind == "schedule" {
+		if got.Status == "up" || got.Status == "done" || got.Status == "failed" || s.Kind == "schedule" {
 			return got
 		}
 		select {
@@ -143,6 +143,12 @@ func (l *Launchd) Status(ctx context.Context, s *Spec) State {
 	}
 	var got State
 	switch {
+	case s.Kind == "job" && state == "running":
+		got = st("up", "launchd job "+s.Label()+" is running.", pid)
+	case s.Kind == "job" && last != nil && *last == 0:
+		got = st("done", "Finished with exit code 0.", 0)
+	case s.Kind == "job" && last != nil:
+		got = st("failed", "Exited with code "+strconv.Itoa(*last)+".", 0)
 	case s.Kind == "schedule":
 		detail := "launchd holds the schedule."
 		if pid != 0 {
@@ -253,6 +259,10 @@ func Plist(s *Spec, home, path string) ([]byte, error) {
 			key(t, "StartInterval")
 			integer(t, int(d/time.Second))
 		}
+	case "job":
+		// One run when it is loaded, never started again: a job ends on its own.
+		key(t, "KeepAlive")
+		boolean(t, false)
 	default:
 		key(t, "KeepAlive")
 		switch s.Restart {

@@ -114,7 +114,8 @@ type Registry struct {
 
 	subs map[chan *Obj]bool
 
-	ops *operatorWaker // the operator waker, while it runs (lab_operator.go)
+	ops    *operatorWaker // the operator waker, while it runs (lab_operator.go)
+	agents *agentParts    // the agent parts' loop, while it runs (lab_agents.go)
 
 	// Tickets for embedded App origins (lab_app.go). In memory only: a ticket that a restart
 	// forgets is a ticket that a restart revokes, which is the safer default.
@@ -175,6 +176,7 @@ func (r *Registry) Start() {
 	go r.loop(r.superviseEvery, r.Supervise, stop)
 	r.StartNotifications()
 	r.StartOperators()
+	r.StartAgents()
 	// Reconcile once now, so a part declared live starts when Bench does, not 15 seconds later.
 	if os.Getenv("BENCH_NO_SUPERVISOR") == "1" {
 		r.mu.Lock()
@@ -212,6 +214,7 @@ func (r *Registry) Stop() {
 	if ops != nil {
 		r.StopOperators()
 	}
+	r.StopAgents()
 	r.mu.Lock()
 	for ch := range r.subs {
 		delete(r.subs, ch)

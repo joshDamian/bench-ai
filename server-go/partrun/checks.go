@@ -247,6 +247,12 @@ func Up(name, kind string, part *State) Result {
 		return result("ok", name+" is running.", facts, "")
 	case "down":
 		return result("fail", name+" is not running.", facts, "Start "+name+".")
+	case "done":
+		return result("ok", name+" ran to the end.", facts, "")
+	case "idle":
+		return result("ok", name+" waits for its next run.", facts, "")
+	case "failed":
+		return result("fail", name+" failed: "+part.Detail, facts, "Read its log, fix the cause, then start "+name+" again.")
 	}
 	return result("warn", part.Detail, facts, "")
 }

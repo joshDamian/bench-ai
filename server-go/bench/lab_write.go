@@ -307,6 +307,7 @@ func (r *Registry) Takeover(ref, project, partName string, req TakeoverRequest, 
 	if oldPart == nil {
 		return nil, fail("The manifest has no part body for "+partName+".", 500)
 	}
+	observed := oldPart.Clone() // kept in the event, so the takeover can be undone
 	oldPart.Delete("match")
 	for _, k := range req.Become.Keys() {
 		oldPart.Set(k, req.Become.Get(k))
@@ -402,8 +403,8 @@ func (r *Registry) Takeover(ref, project, partName string, req TakeoverRequest, 
 	r.writePartStates([]partStateWrite{{key: v.Key, unitID: v.ID, unitName: v.Name, part: partName, state: state}})
 	r.recordPartEvent(lp, "unit.takeover", act, "Took over "+partName+" from cron.",
 		O("commit", commit, "removed_cron", strs(oldCron), "backup", backup, "stopped", strs(stopped),
-			"unit_name", lp.spec(r.runnerName()).unitName(), "held_since", heldSince,
-			"undo", "Restore the crontab from "+dash(backup)+" and revert commit "+commit+"."))
+			"unit_name", lp.spec(r.runnerName()).unitName(), "held_since", heldSince, "observed", observed, "path", v.Path,
+			"undo", "Undo it with takeover_undo, or POST /api/v1/units/"+firstNonEmpty(v.Slug, v.ID)+"/parts/"+partName+"/takeover/undo."))
 	return O("unit", u.Name, "slug", u.Slug, "part", partName, "decision", "allow", "state", state.Str("status"),
 		"detail", state.Str("detail"), "commit", commit, "removed_cron", strs(oldCron), "backup", backup), nil
 }

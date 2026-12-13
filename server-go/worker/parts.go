@@ -49,6 +49,12 @@ type Parts struct {
 	cursors map[string]partrun.Cursor
 	adopted bool
 	send    func(any) error
+	// jobsFile keeps which run of each job this worker has started, so a worker that
+	// restarts does not run a job a second time (the server sends the same list again).
+	jobsFile string
+	// jobRunning is set while a job in the list runs, so its end is reported within a second
+	// rather than at the next regular report.
+	jobRunning bool
 }
 
 // NewParts makes the supervisor with the runner this machine should use. want overrides the
@@ -63,7 +69,9 @@ func NewParts(want, dir string) *Parts {
 	default:
 		r = partrun.NewNative(dir)
 	}
-	return newPartsWith(r)
+	p := newPartsWith(r)
+	p.jobsFile = filepath.Join(dir, "jobs.json")
+	return p
 }
 
 func newPartsWith(r partrun.Runner) *Parts {
@@ -94,10 +102,14 @@ func (p *Parts) Apply(ctx context.Context, rawParts, rawChecks any) {
 		if n, ok := p.runner.(*partrun.Native); ok {
 			n.Adopt(specs)
 			for _, s := range specs {
-				if n.Status(ctx, s).Status == "up" {
+				switch n.Status(ctx, s).Status {
+				case "up", "done", "failed":
 					p.applied[s.UnitName()] = s.Fingerprint + "\x1f" + s.Applied
 				}
 			}
+		}
+		for name, run := range p.loadJobs() {
+			p.applied[name] = run
 		}
 		p.adopted = true
 	}
@@ -120,6 +132,7 @@ func (p *Parts) Apply(ctx context.Context, rawParts, rawChecks any) {
 	}
 	p.specs = want
 	p.checks = checks
+	p.saveJobsLocked()
 	p.mu.Unlock()
 
 	for _, s := range stop {
@@ -144,8 +157,12 @@ func (p *Parts) Report(ctx context.Context) {
 		return
 	}
 	items := []any{}
+	running := false
 	for _, s := range specs {
 		st := p.runner.Status(ctx, s)
+		if s.Kind == "job" && st.Status == "up" {
+			running = true
+		}
 		it := map[string]any{"unit_key": s.UnitKey, "part": s.Name, "status": st.Status, "detail": st.Detail,
 			"runner": p.runner.Name()}
 		if st.Pid != 0 {
@@ -156,7 +173,7 @@ func (p *Parts) Report(ctx context.Context) {
 		}
 		if st.LastExit != nil {
 			it["last_exit"] = *st.LastExit
-			if st.Status == "down" {
+			if st.Status == "down" || st.Status == "failed" {
 				if tail, err := p.runner.Logs(ctx, s, 50, ""); err == nil {
 					it["log"] = tail
 				}
@@ -164,6 +181,9 @@ func (p *Parts) Report(ctx context.Context) {
 		}
 		items = append(items, it)
 	}
+	p.mu.Lock()
+	p.jobRunning = running
+	p.mu.Unlock()
 	send(map[string]any{"type": "part_state", "parts": items})
 }
 
@@ -269,12 +289,21 @@ func (p *Parts) Logs(ctx context.Context, unitKey, part string, lines int, since
 func (p *Parts) loop(ctx context.Context) {
 	report := time.NewTicker(reportEvery)
 	checks := time.NewTicker(5 * time.Second)
+	jobs := time.NewTicker(time.Second)
 	defer report.Stop()
 	defer checks.Stop()
+	defer jobs.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-jobs.C:
+			p.mu.Lock()
+			running := p.jobRunning
+			p.mu.Unlock()
+			if running {
+				p.Report(ctx)
+			}
 		case <-report.C:
 			p.Report(ctx)
 		case now := <-checks.C:
@@ -306,3 +335,32 @@ func partsDir(cache string) string {
 // NewPartsWith makes the supervisor with a given runner (a test's, or a worker's choice made
 // elsewhere).
 func NewPartsWith(r partrun.Runner) *Parts { return newPartsWith(r) }
+
+// loadJobs reads which run of each job this worker started before it restarted.
+func (p *Parts) loadJobs() map[string]string {
+	out := map[string]string{}
+	if p.jobsFile == "" {
+		return out
+	}
+	if raw, err := os.ReadFile(p.jobsFile); err == nil {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return out
+}
+
+// saveJobsLocked writes which run of each job in the list this worker has started.
+func (p *Parts) saveJobsLocked() {
+	if p.jobsFile == "" {
+		return
+	}
+	jobs := map[string]string{}
+	for name, s := range p.specs {
+		if s.Kind == "job" && p.applied[name] != "" {
+			jobs[name] = p.applied[name]
+		}
+	}
+	raw, _ := json.Marshal(jobs)
+	if err := os.MkdirAll(filepath.Dir(p.jobsFile), 0o700); err == nil {
+		os.WriteFile(p.jobsFile, raw, 0o600)
+	}
+}

@@ -371,6 +371,13 @@ func (r *Registry) performApproved(row *Obj) (string, error) {
 		if request == nil {
 			return "", fmt.Errorf("the approval carries no takeover request")
 		}
+		if request.Bool("undo") {
+			v, err := r.UndoTakeover(row.Str("unit_id"), "", row.Str("part"), personActor())
+			if err != nil {
+				return "", err
+			}
+			return "undone: " + v.Str("commit"), nil
+		}
 		req := TakeoverRequest{Become: request.ObjAt("become"), Force: request.Bool("force")}
 		for _, p := range arr(request.Get("remove_cron")) {
 			if s, ok := p.(string); ok {

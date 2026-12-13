@@ -67,11 +67,14 @@ func (r *Registry) Control(ref, project, partName, action string, act gateActor)
 	if p == nil {
 		return nil, fail("There is no part named "+partName+" in "+u.Name+".", 404)
 	}
-	if p.Kind != "service" && p.Kind != "schedule" {
-		return nil, failf(409, "%s is a %s part. Bench can only start and stop service and schedule parts; an observed part belongs to what already runs it.", partName, p.Kind)
+	if p.Kind == "observed" {
+		return nil, failf(409, "%s is an observed part. Bench does not run it; it belongs to what already runs it.", partName)
 	}
 	if u.Stage != "live" && action != "stop" {
 		return nil, failf(409, "%s is %s. Change the unit to live before any part can run.", u.Name, u.Stage)
+	}
+	if p.Kind == "agent" {
+		return r.controlAgent(v, u, p, action, act)
 	}
 	return r.controlLive(r.livePartOf(v, u, repo, p), p.Spends != "", action, act)
 }
@@ -86,6 +89,9 @@ func (r *Registry) controlByID(unitID, partName, action string, act gateActor) (
 	p := u.part(partName)
 	if p == nil {
 		return nil, fail("There is no part named "+partName+" in "+u.Name+".", 404)
+	}
+	if p.Kind == "agent" {
+		return r.controlAgent(v, u, p, action, act)
 	}
 	return r.controlLive(r.livePartOf(v, u, repo, p), p.Spends != "", action, act)
 }
@@ -104,6 +110,9 @@ func (r *Registry) controlLive(lp *livePart, spends bool, action string, act gat
 	}
 	if lp.pinned != "" {
 		return nil, fail("No machine can run "+lp.partName+" now: "+lp.pinned, 409)
+	}
+	if lp.kind == "job" {
+		return r.controlJob(lp, action, act)
 	}
 	if lp.workerID != "" {
 		return r.controlOnWorker(lp, action, act)
@@ -178,7 +187,14 @@ func (r *Registry) PartLogs(ref, project, partName string, lines int, since stri
 	if p == nil {
 		return nil, fail("There is no part named "+partName+" in "+u.Name+".", 404)
 	}
-	if p.Kind != "service" && p.Kind != "schedule" {
+	if p.Kind == "agent" {
+		hint := "An agent part's runs are sessions linked to the unit; it has not run yet."
+		if pr := r.partRun(v.Key + "\x1f" + p.Name); pr != nil && pr.sessionID != "" {
+			hint = "An agent part's runs are sessions linked to the unit. Its last run is session " + pr.sessionID + "."
+		}
+		return O("part", p.Name, "unit", u.Name, "logs", "", "hint", hint, "lines", 0), nil
+	}
+	if p.Kind != "service" && p.Kind != "schedule" && p.Kind != "job" {
 		hint := "Bench does not run this part, so it has no log of it."
 		switch {
 		case p.Match != nil && p.Match.Cron != "":

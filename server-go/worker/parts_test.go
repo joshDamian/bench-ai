@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -65,9 +67,9 @@ func TestPartsAppliesOnlyWhatChangedAndStopsWhatLeft(t *testing.T) {
 	ctx := context.Background()
 
 	p.Apply(ctx, list(spec("a", "f1", ""), spec("b", "f1", "")), nil)
-	p.Apply(ctx, list(spec("a", "f1", ""), spec("b", "f1", "")), nil) // the same list: nothing new
+	p.Apply(ctx, list(spec("a", "f1", ""), spec("b", "f1", "")), nil)   // the same list: nothing new
 	p.Apply(ctx, list(spec("a", "f2", ""), spec("b", "f1", "t2")), nil) // a changed fingerprint, a new applied
-	p.Apply(ctx, list(spec("a", "f2", "")), nil)                       // b left the list
+	p.Apply(ctx, list(spec("a", "f2", "")), nil)                        // b left the list
 
 	got := strings.Join(f.calls, "; ")
 	for _, want := range []string{"apply a f1", "apply b f1", "apply a f2", "apply b f1t2", "stop b"} {
@@ -116,3 +118,52 @@ func TestPartsRunsAnUpCheckAndAnswersLogs(t *testing.T) {
 }
 
 func timeNowForTest() time.Time { return time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC) }
+
+// A job placed on this worker runs once per run the server asks for, also across a restart of
+// the worker: the server sends the same list again, and the job must not run a second time.
+func TestPartsRunAJobOnceAcrossAWorkerRestart(t *testing.T) {
+	dir, root := t.TempDir(), t.TempDir()
+	runs := filepath.Join(root, "runs.txt")
+	job := func(applied string) []any {
+		return list(map[string]any{"unit_key": "u1", "slug": "rec", "name": "record", "kind": "job",
+			"run": "echo ran >> runs.txt", "root": root, "fingerprint": "f1", "applied": applied})
+	}
+	count := func() int {
+		b, _ := os.ReadFile(runs)
+		return strings.Count(string(b), "\n")
+	}
+	wait := func(n int) {
+		t.Helper()
+		for i := 0; i < 100 && count() < n; i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	ctx := context.Background()
+	p := NewParts("native", dir)
+	p.Apply(ctx, job("a1"), nil)
+	wait(1)
+	p.Apply(ctx, job("a1"), nil)
+	time.Sleep(200 * time.Millisecond)
+	if n := count(); n != 1 {
+		t.Fatalf("the job ran %d times, want 1", n)
+	}
+	if st := p.runner.Status(ctx, &partrun.Spec{Slug: "rec", Name: "record", Kind: "job", Fingerprint: "f1", Applied: "a1"}); st.Status != "done" {
+		t.Fatalf("job state %+v", st)
+	}
+	p.runner.(*partrun.Native).Close()
+
+	// The worker restarts: a new supervisor on the same folder gets the same list.
+	again := NewParts("native", dir)
+	again.Apply(ctx, job("a1"), nil)
+	time.Sleep(300 * time.Millisecond)
+	if n := count(); n != 1 {
+		t.Fatalf("the job ran %d times after a worker restart, want 1", n)
+	}
+	// The server asks for another run (a person's start): it runs again.
+	again.Apply(ctx, job("a2"), nil)
+	wait(2)
+	if n := count(); n != 2 {
+		t.Fatalf("the job ran %d times after a new run was asked for, want 2", n)
+	}
+	again.runner.(*partrun.Native).Close()
+}

@@ -163,3 +163,31 @@ func (failingLaunchctl) Run(ctx context.Context, args ...string) (string, string
 	}
 	return "", "", nil
 }
+
+// A job is one run when it is loaded and is never kept alive; launchctl print says how it ended.
+func TestLaunchdJobRunsOnceAndSaysHowItEnded(t *testing.T) {
+	spec := &Spec{Slug: "rec", Name: "record", Kind: "job", Run: "./record.sh", Root: "/Users/me/lab/rec"}
+	body, err := Plist(spec, "/Users/me", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	if !strings.Contains(text, "<key>RunAtLoad</key>\n\t<true/>") || !strings.Contains(text, "<key>KeepAlive</key>\n\t<false/>") ||
+		strings.Contains(text, "StartInterval") || strings.Contains(text, "ThrottleInterval") {
+		t.Fatalf("job plist:\n%s", text)
+	}
+	fake := &fakeLaunchctl{loaded: map[string]bool{}, print: "gui/501/bench.rec.record = {\n\tstate = running\n\tpid = 77\n}\n"}
+	l := &Launchd{Home: t.TempDir(), UID: 501, Ctl: fake}
+	ctx := context.Background()
+	if st := l.Apply(ctx, spec); st.Status != "up" || st.Pid != 77 {
+		t.Fatalf("running job %+v", st)
+	}
+	fake.print = "gui/501/bench.rec.record = {\n\tstate = not running\n\tlast exit code = 0\n}\n"
+	if st := l.Status(ctx, spec); st.Status != "done" {
+		t.Fatalf("job that ended well %+v", st)
+	}
+	fake.print = "gui/501/bench.rec.record = {\n\tstate = not running\n\tlast exit code = 2\n}\n"
+	if st := l.Status(ctx, spec); st.Status != "failed" || st.LastExit == nil || *st.LastExit != 2 {
+		t.Fatalf("job that failed %+v", st)
+	}
+}

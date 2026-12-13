@@ -556,6 +556,10 @@ async function scenario(srv, repo, root) {
   });
   await step('lab: create refuses a taken slug', () => api('POST', '/api/v1/units', { project: 'repo', slug: 'vault', name: 'Vault', kind: 'system' }));
   await step('lab: create refuses a missing input', () => api('POST', '/api/v1/units', { project: 'repo', slug: 'other-quotes', name: 'Other', type: 'fx-quote-node@1' }));
+  // Undoing a takeover (docs/SYSTEMS.md section 14b): refused, with why, when there is nothing to undo.
+  await step('lab: takeover undo of an unknown unit', () => api('POST', '/api/v1/units/nope/parts/trader/takeover/undo', {}));
+  await step('lab: takeover undo of an unknown part', () => api('POST', '/api/v1/units/hyperliquid-trader/parts/nope/takeover/undo', {}));
+  await step('lab: takeover undo of a part never taken over', () => api('POST', '/api/v1/units/hyperliquid-trader/parts/trader/takeover/undo', {}));
 
   return out;
 }

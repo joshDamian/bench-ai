@@ -21,13 +21,13 @@ type Spec struct {
 	UnitID      string            `json:"unit_id"`
 	Slug        string            `json:"slug"`
 	Name        string            `json:"name"`
-	Kind        string            `json:"kind"` // service or schedule
+	Kind        string            `json:"kind"` // service, schedule or job
 	Run         string            `json:"run"`
 	Root        string            `json:"root"`
 	Restart     string            `json:"restart,omitempty"` // always, on-failure (default) or never
 	Every       string            `json:"every,omitempty"`
 	Cron        string            `json:"cron,omitempty"`
-	Timeout     string            `json:"timeout,omitempty"` // how long one run of a schedule may take
+	Timeout     string            `json:"timeout,omitempty"` // how long one run of a schedule or a job may take
 	Listen      string            `json:"listen,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
 	Fingerprint string            `json:"fingerprint"`
@@ -60,7 +60,8 @@ func safeName(name string) string {
 	return string(out)
 }
 
-// State is what a runner says about one part. Status is up, down or unknown.
+// State is what a runner says about one part. Status is up, down or unknown; a job that has
+// ended is done (it exited 0) or failed (with its exit code in LastExit).
 type State struct {
 	Status   string `json:"status"`
 	Detail   string `json:"detail"`

@@ -254,7 +254,7 @@ func BenchApproval(tool string, input *Obj, session *Obj, getTask func(string) *
 	// An operator's changes pass the lab's gate, which asks the person by the Unit's policy; a
 	// card before it would ask twice and make "allow" in a policy mean nothing. Its notes need
 	// no answer at all (docs/SYSTEMS.md section 14a).
-	if session != nil && session.Str("purpose") == "operator" && (name == "runbook_note" || name == "part_control" || name == "unit_apply") {
+	if session != nil && session.Str("purpose") == "operator" && (name == "runbook_note" || name == "part_control" || name == "unit_apply" || name == "takeover_undo") {
 		return &Approval{Allow: true}
 	}
 	if name == "runbook_note" && session != nil && editFree[session.Str("permission_mode")] {
