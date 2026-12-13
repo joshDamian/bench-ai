@@ -35,6 +35,8 @@ struct LabUnitView: View {
     @State private var showNotes = false
     @State private var pausing = false
     @State private var pauseReason = ""
+    /// The pause sheet's choice for the System's Apps: false keeps them open (the default).
+    @State private var pauseStop = false
     @State private var confirmArchive = false
     @State private var busy: String?
     @State private var failed: String?
@@ -567,7 +569,7 @@ struct LabUnitView: View {
             self.target = own
             text = "Set up \(u.name) so it can go live: "
             typing = true
-        case "action:pause": pauseReason = ""; pausing = true
+        case "action:pause": pauseReason = ""; pauseStop = false; pausing = true
         case "action:resume": act(u, "resume")
         case "action:restore": act(u, "restore")
         case "action:archive": confirmArchive = true
@@ -590,40 +592,69 @@ struct LabUnitView: View {
         case .open(let id): onOpen(id)
         case .search: model.showQuickOpen = true
         case .pause(let r):
-            if r == unit?.ref { pauseReason = ""; pausing = true } else { model.pauseRequest = r; onOpen("unit:\(r)") }
+            if r == unit?.ref { pauseReason = ""; pauseStop = false; pausing = true } else { model.pauseRequest = r; onOpen("unit:\(r)") }
         }
     }
 
     private func takePause() {
         guard let r = model.pauseRequest, r == ref || r == unit?.ref || r == unit?.slug else { return }
         model.pauseRequest = nil
-        if unit?.isPaused == true { if let u = unit { act(u, "resume") } } else { pauseReason = ""; pausing = true }
+        if unit?.isPaused == true { if let u = unit { act(u, "resume") } } else { pauseReason = ""; pauseStop = model.debugPauseStop; pausing = true }
+        model.debugPauseStop = false
     }
 
+    /// The pause sheet (Design-brief.md, "The pause sheet"), drawn from SystemSpec.pauseSheet:
+    /// when the System has Apps, the person chooses each time to keep them open or stop them too.
     private func pauseSheet(_ u: LabUnit) -> some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            Text("Pause \(u.name)").font(.bench(TypeScale.xl, .medium))
-            Text(SystemSpec.pauseLine(u)).font(.bench(TypeScale.md)).foregroundStyle(theme.colors.muted).fixedSize(horizontal: false, vertical: true)
-            TextField("Why, for its history (you can leave it empty)", text: $pauseReason)
+        let apps = SystemSpec.pausableApps(u, units: lab.units)
+        let s = SystemSpec.pauseSheet(u, apps: apps, stop: pauseStop)
+        return VStack(alignment: .leading, spacing: Space.md) {
+            if let t = s.element("title") { Text(t.text).font(.bench(TypeScale.xl, t.type.weight)) }
+            if let e = s.element("effect") {
+                Text(e.text).font(.bench(TypeScale.md)).foregroundStyle(theme.colors.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            TextField(s.element("reason")?.text ?? "", text: $pauseReason)
                 .textFieldStyle(.roundedBorder)
+            if let label = s.element("apps-label") {
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    Text(label.text).font(.bench(TypeScale.sm, label.type.weight)).foregroundStyle(theme.colors.muted)
+                    if let names = s.element("apps-names") { Text(names.text).font(.bench(TypeScale.md)) }
+                    HStack(spacing: Space.sm) {
+                        ForEach(s.items("apps").filter { $0.role == .action }) { c in
+                            ChoiceCapsule(text: c.text, selected: c.tone == .accent) { pauseStop = c.target == "apps:stop" }
+                        }
+                    }
+                    if let effect = s.element("apps-effect") {
+                        Text(effect.text).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, Space.sm)
+            }
             HStack {
                 Spacer()
-                Button("Cancel") { pausing = false }.buttonStyle(TonalButton(height: LabSize.control)).keyboardShortcut(.cancelAction)
-                Button("Pause") { pausing = false; act(u, "pause", reason: pauseReason) }.buttonStyle(PrimaryButton(height: LabSize.control)).keyboardShortcut(.defaultAction)
+                Button(s.element("cancel")?.text ?? "") { pausing = false }.buttonStyle(TonalButton(height: LabSize.control)).keyboardShortcut(.cancelAction)
+                Button(s.element("pause")?.text ?? "") {
+                    pausing = false
+                    act(u, "pause", reason: pauseReason, apps: apps.isEmpty ? nil : (pauseStop ? "stop" : "keep"))
+                }
+                .buttonStyle(PrimaryButton(height: LabSize.control)).keyboardShortcut(.defaultAction)
             }
+            .padding(.top, Space.sm)
         }
         .padding(Space.xl)
         .frame(width: LabSize.menu + Space.xl)
+        .foregroundStyle(theme.colors.text)
+        .background(theme.colors.surface1)
         .environment(\.theme, theme)
     }
 
-    private func act(_ u: LabUnit, _ action: String, reason: String? = nil) {
+    private func act(_ u: LabUnit, _ action: String, reason: String? = nil, apps: String? = nil) {
         failed = nil
         busy = ["pause": "Pausing…", "resume": "Resuming…", "archive": "Archiving…", "restore": "Restoring…"][action]
         Task { @MainActor in
             defer { busy = nil }
             do {
-                var next = try await lab.lifecycle(u.ref, action, reason: reason)
+                var next = try await lab.lifecycle(u.ref, action, reason: reason, apps: apps)
                 if next.manifest == nil { next.manifest = unit?.manifest }
                 unit = next
                 target = own

@@ -160,6 +160,8 @@ data class LabUnit(
     val links: LabLinks? = null,
     /** Set while the person has paused it: when, by whom, and why. */
     val paused: LabPause? = null,
+    /** On an App left open while its System is paused: that System. */
+    val system_paused: LabSystemPaused? = null,
     /** One line beside the name, made by the server: the latest sign of work, or what is wrong. */
     val pulse: LabPulse? = null,
     /** Set while it is fine itself but something it uses is failing: who it waits on. */
@@ -170,6 +172,8 @@ data class LabUnit(
     val isApp get() = kind == "app"
     val isDraft get() = stage == "draft"
     val isPaused get() = paused != null
+    /** An App paused together with its System: that System. */
+    val pausedWith get() = paused?.with?.takeIf { it.name.isNotBlank() || it.ref.isNotBlank() }
     val isArchived get() = stage == "archived"
     val isResource get() = kind == "resource"
     val isSystem get() = kind == "system"

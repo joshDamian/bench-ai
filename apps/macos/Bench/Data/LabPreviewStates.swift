@@ -35,11 +35,33 @@ enum LabPreviewStates {
         var app = LabUnit(); app.id = "meme-dashboard"; app.slug = app.id; app.name = "Meme dashboard"; app.kind = "app"; app.owner = "meme-hunter"; app.state = "kept"
         var vault = LabUnit(); vault.id = "vault"; vault.slug = "vault"; vault.name = "Vault"; vault.kind = "app"; vault.state = "kept"
         var kb = LabUnit(); kb.id = "trading-kb"; kb.slug = kb.id; kb.name = "Trading knowledge base"; kb.kind = "resource"; kb.purpose = "What is known about markets."
+        // A pause that reaches Apps (the phone's Preview.kt has the same): HyperFX Simplex node is
+        // paused with its App kept open; Textile Stitch bot is paused with its App stopped too.
+        func link(_ slug: String, _ name: String) -> LabLinkRef { LabLinkRef(ref: slug, found: true, id: slug, slug: slug, name: name, kind: "app", stage: "live") }
+        var fx = system("hyperfx-simplex-node", "HyperFX Simplex node", "Money", "Prices FX quotes and keeps its inventory in its band.", "paused", nil,
+                        [check("quotes", "Quotes were priced in the last 5 minutes", "kept", 60 * 30)], [part("quoter", "Quoter", "down", every: "1m")])
+        fx.parts[0].kind = "schedule"
+        fx.paused = LabPause(at: ago(120), by: "person", reason: "Moving it to the new box.")
+        fx.links = LabLinks(apps: [link("hyperfx-portal", "HyperFX portal")])
+        var stitch = system("textile-stitch-bot", "Textile Stitch bot", "Money", "Makes a market for cNGN on Textile.", "paused", nil,
+                            [check("band", "Inventory stayed in its band", "kept", 60 * 30)], [part("maker", "Market maker", "down")])
+        stitch.parts[0].kind = "service"
+        stitch.paused = LabPause(at: ago(45), by: "person", reason: "")
+        stitch.links = LabLinks(apps: [link("stitch-board", "Stitch board")])
+        var portal = LabUnit(); portal.id = "hyperfx-portal"; portal.slug = portal.id; portal.name = "HyperFX portal"; portal.kind = "app"
+        portal.owner = "hyperfx-simplex-node"; portal.state = "kept"
+        portal.systemPaused = LabPauseRef(id: "hyperfx-simplex-node", slug: "hyperfx-simplex-node", name: "HyperFX Simplex node", at: ago(120), reason: "Moving it to the new box.")
+        var board = LabUnit(); board.id = "stitch-board"; board.slug = board.id; board.name = "Stitch board"; board.kind = "app"
+        board.owner = "textile-stitch-bot"; board.state = "paused"
+        board.paused = LabPause(at: ago(45), by: "person", reason: "Paused with Textile Stitch bot.",
+                                with: LabPauseRef(id: "textile-stitch-bot", slug: "textile-stitch-bot", name: "Textile Stitch bot"))
+        var hunter = system("meme-hunter", "Meme hunter", "Money", "Scans meme launches, grades public callers and trades small under written rules.", "broken",
+                            LabPulse(state: "failing", text: "Nothing new", at: ago(60 * 24 * 13), promise: stream),
+                            [check("stream-alive", stream, "broken", 60 * 24 * 13), check("scanning", "The scanner ran in the last 10 minutes", "kept", 60 * 16)],
+                            [part("tick", "Scanner", "up", every: "2m"), part("stream", nil, "down")])
+        hunter.links = LabLinks(apps: [link("meme-dashboard", "Meme dashboard")])
         let list = [
-            system("meme-hunter", "Meme hunter", "Money", "Scans meme launches, grades public callers and trades small under written rules.", "broken",
-                   LabPulse(state: "failing", text: "Nothing new", at: ago(60 * 24 * 13), promise: stream),
-                   [check("stream-alive", stream, "broken", 60 * 24 * 13), check("scanning", "The scanner ran in the last 10 minutes", "kept", 60 * 16)],
-                   [part("tick", "Scanner", "up", every: "2m"), part("stream", nil, "down")]),
+            hunter,
             system(waiter, "Hyperliquid trader", "Money", "Trades the Hyperliquid book under written limits and reconciles it every few minutes.", "kept",
                    LabPulse(state: "ok", text: "Book reconciled", at: ago(2)),
                    [check("book", "The book was reconciled in the last 15 minutes", "kept", 60 * 20)], [part("trader", "Trader", "up", every: "5m")]),
@@ -48,7 +70,7 @@ enum LabPreviewStates {
             system("melee-farm", "Melee farm", "Work", "Runs the melee rounds.", "kept", LabPulse(state: "ok", text: "Round ran", at: ago(50)),
                    [check("round", "A round ran in the last 2 hours", "kept", 60 * 9)], [part("round", "Round", "up", every: "1h")]),
             system("delphi-agent", "Delphi agent", "Work", "Answers forecasting questions.", "unknown", nil, [], [], stage: "draft"),
-            app, vault, kb,
+            fx, stitch, portal, board, app, vault, kb,
         ]
         return list.map(overlay)
     }

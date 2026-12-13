@@ -146,9 +146,11 @@ final class BenchAPI: @unchecked Sendable {
     }
 
     /// The person's decisions about a System's life: pause, resume, archive, restore.
-    func lifecycle(_ ref: String, _ action: String, reason: String? = nil) async throws -> LabUnit {
+    /// `apps` is the person's choice for a System's Apps at a pause: "keep" or "stop".
+    func lifecycle(_ ref: String, _ action: String, reason: String? = nil, apps: String? = nil) async throws -> LabUnit {
         var body: [String: Any] = [:]
         if let reason, !reason.isEmpty { body["reason"] = reason }
+        if let apps { body["apps"] = apps }
         return try decode(LabUnit.self, await call("/api/v1/units/\(Self.enc(ref))/\(action)", method: "POST", body: body))
     }
 

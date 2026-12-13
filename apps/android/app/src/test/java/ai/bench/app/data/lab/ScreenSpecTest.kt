@@ -200,12 +200,13 @@ class ScreenSpecTest {
 
     // -- Home -------------------------------------------------------------------------------
 
-    private data class HomeCase(val health: HealthAxis, val live: Boolean, val paused: Boolean, val full: Boolean, val gate: Boolean, val conv: ConvAxis, val error: Boolean, val provider: ProviderAxis) {
-        override fun toString() = "home[health=$health live=$live paused=$paused full=$full gate=$gate conv=$conv error=$error provider=$provider]"
+    /** `stop`: at the pause, the person chose to stop its App too (else it was kept open). */
+    private data class HomeCase(val health: HealthAxis, val live: Boolean, val paused: Boolean, val full: Boolean, val gate: Boolean, val conv: ConvAxis, val error: Boolean, val provider: ProviderAxis, val stop: Boolean) {
+        override fun toString() = "home[health=$health live=$live paused=$paused full=$full gate=$gate conv=$conv error=$error provider=$provider stop=$stop]"
     }
 
     private fun homeCases() = HealthAxis.values().flatMap { h -> listOf(true, false).flatMap { live -> listOf(false, true).flatMap { p -> listOf(true, false).flatMap { full ->
-        listOf(false, true).flatMap { g -> ConvAxis.values().flatMap { c -> listOf(false, true).flatMap { e -> ProviderAxis.values().map { pr -> HomeCase(h, live, p, full, g, c, e, pr) } } } } } } } }
+        listOf(false, true).flatMap { g -> ConvAxis.values().flatMap { c -> listOf(false, true).flatMap { e -> ProviderAxis.values().flatMap { pr -> listOf(false, true).map { st -> HomeCase(h, live, p, full, g, c, e, pr, st) } } } } } } } } }
 
     private fun homeState(k: HomeCase): HomeState {
         val featured = Fx.system(health = k.health, live = k.live, paused = k.paused, apps = listOf("meme-dashboard"), uses = listOf("trading-kb"))
@@ -213,7 +214,14 @@ class ScreenSpecTest {
             Fx.system("Hyperliquid trader", "hyperliquid-trader", "Money", HealthAxis.Ok, uses = listOf("trading-kb")),
             Fx.system("Research manager", "research-manager", "Work", HealthAxis.Ok),
             Fx.system("Delphi agent", "delphi-agent", "Work", HealthAxis.Unknown, live = false, full = false),
-            Fx.app("Vault", "vault"), Fx.app("Meme dashboard", "meme-dashboard", "meme-hunter"),
+            Fx.app("Vault", "vault"), Fx.app("Meme dashboard", "meme-dashboard", "meme-hunter").let { a ->
+                // Its automation paused: the App kept open says so; stopped with it, it is paused itself.
+                when {
+                    !k.paused -> a
+                    k.stop -> Fx.pausedWith(a, featured)
+                    else -> Fx.keptOpen(a, featured)
+                }
+            },
             Fx.knowledge("Trading knowledge base", "trading-kb"),
         )
         val conv = Fx.session(k.conv)
@@ -293,6 +301,18 @@ class ScreenSpecTest {
                 assertEquals(w, Tone.WaitingOn.name, row.caption)
                 if (k.full) assertTrue("$w: before the passing ones", spec.elements.indexOf(row) < spec.elements.indexOfFirst { it.text == "Hyperliquid trader" })
             }
+            // An App whose automation is paused: the pause mark and its line; stopped, quieter.
+            units.firstOrNull { it.slug == "meme-dashboard" }?.let { a ->
+                val tile = spec.elements.first { it.role == Role.App && it.text == "Meme dashboard" }
+                when {
+                    !k.paused -> { assertEquals(w, "", tile.detail); assertEquals(w, Tone.Plain, tile.tone); assertFalse(w, tile.quiet) }
+                    k.stop -> { assertEquals(w, "Paused with Meme hunter", tile.detail); assertEquals(w, Tone.Paused, tile.tone); assertTrue(w, tile.quiet) }
+                    else -> { assertEquals(w, "Meme hunter is paused", tile.detail); assertEquals(w, Tone.Paused, tile.tone); assertFalse(w, tile.quiet) }
+                }
+                assertEquals(w, Act.OpenApp, tile.act)
+                assertEquals(w, a.ref, tile.target)
+            }
+
             // R6: the composer is the screen's one primary; the cards carry their own.
             assertEquals(w, listOf(Role.Composer), spec.elements.filter { it.primary && it.group.isEmpty() }.map { it.role })
 
@@ -300,7 +320,7 @@ class ScreenSpecTest {
             checkComposer(ComposerState(providers = Fx.providers(k.provider), defaults = Fx.defaults), k.provider, "$w composer", null)
             walked++
         }
-        assertEquals(4 * 2 * 2 * 2 * 2 * 5 * 2 * 3, walked)
+        assertEquals(4 * 2 * 2 * 2 * 2 * 5 * 2 * 3 * 2, walked)
     }
 
     @Test fun homeSortsFailingThenWaitingThenTheRest() {
@@ -717,5 +737,109 @@ class ScreenSpecTest {
         val facts = jobFacts(job, u, Fx.now).toMap()
         assertTrue(facts.keys.toString(), "Run by" in facts)
         assertFalse(facts.keys.any { it.contains("Runs on") || it.contains("yes", ignoreCase = true) })
+    }
+
+    // -- a pause that reaches Apps (Design-brief.md, "The pause sheet", "Its automation paused") --
+
+    /** Every System state that offers Pause…, with its App and without, each choice: the sheet keeps the rules. */
+    @Test fun everyPauseSheetKeepsTheRules() {
+        var walked = 0
+        for (k in sysCases().filter { !it.paused && it.live }) for (apps in listOf(emptyList(), listOf("Meme dashboard"), listOf("Meme dashboard", "Vault"))) for (stop in listOf(false, true)) {
+            val u = sysState(k).unit
+            val spec = pauseSheetSpec(u, apps, stop)
+            val w = "$k apps=$apps stop=$stop"
+            SpecRules.r1(spec, w); SpecRules.r2(spec, Fx.raw(u), w); SpecRules.r3(spec, w); SpecRules.r15(spec, w)
+            assertEquals(w, "Pause Meme hunter", spec.first(Role.Name)!!.text)
+            assertEquals(w, listOf("Pause"), spec.elements.filter { it.primary }.map { it.text })
+            assertEquals(w, "Why, for its history (you can leave it empty)", spec.first(Role.Field)!!.text)
+            val choices = spec.of(Role.Choice)
+            if (apps.isEmpty()) {
+                assertTrue("$w: no Apps, no choice", choices.isEmpty() && spec.group("apps").isEmpty())
+            } else {
+                val one = apps.size == 1
+                assertEquals(w, listOf("Keep open", if (one) "Stop it too" else "Stop them too"), choices.map { it.text })
+                assertEquals(w, listOf(!stop, stop), choices.map { it.selected })
+                assertEquals(w, if (one) "Its App" else "Its Apps", spec.first(Role.Setup)!!.text)
+                assertEquals(w, if (one) "Meme dashboard" else "Meme dashboard and Vault", spec.elements.first { it.fact == "apps-names" }.text)
+                val effect = spec.elements.first { it.fact == "apps-effect" }.text
+                assertEquals(w, when {
+                    one && stop -> "Meme dashboard stops too, and starts again when you resume Meme hunter."
+                    one -> "Meme dashboard stays open and says Meme hunter is paused."
+                    stop -> "Meme dashboard and Vault stop too, and start again when you resume Meme hunter."
+                    else -> "Meme dashboard and Vault stay open and say Meme hunter is paused."
+                }, effect)
+            }
+            walked++
+        }
+        assertEquals(4 * 1 * 1 * 5 * 2 * 3 * 3 * 2, walked)
+    }
+
+    @Test fun theSheetNamesOnlyTheAppsAPauseCanStop() {
+        val sys = Fx.system(apps = listOf("meme-dashboard", "vault", "old-board"))
+        val units = listOf(sys, Fx.app("Meme dashboard", "meme-dashboard"), Fx.app("Vault", "vault").copy(paused = ai.bench.app.data.LabPause(at = Fx.iso(5))),
+            Fx.app("Old board", "old-board").copy(stage = "archived"))
+        assertEquals(listOf("Meme dashboard"), pausableApps(sys, units))
+        assertEquals(emptyList<String>(), pausableApps(Fx.system(), units))
+    }
+
+    /** The App frame in each way a pause reaches it, with a reason and without. */
+    @Test fun everyAppFrameStateKeepsTheRules() {
+        val sys = Fx.system(paused = true)
+        var walked = 0
+        for (pause in AppPause.values()) for (reason in listOf("", "Moving it.")) {
+            val base = Fx.app("Meme dashboard", "meme-dashboard", "meme-hunter")
+            val a = when (pause) {
+                AppPause.None -> base
+                AppPause.SystemPaused -> Fx.keptOpen(base, sys)
+                AppPause.StoppedWith -> Fx.pausedWith(base, sys)
+                AppPause.Paused -> base.copy(paused = ai.bench.app.data.LabPause(at = Fx.iso(5), by = "person", reason = reason))
+            }
+            val spec = appFrameSpec(a)
+            val w = "app[$pause reason=$reason]"
+            SpecRules.r1(spec, w); SpecRules.r2(spec, Fx.raw(a) + Fx.raw(sys), w); SpecRules.r3(spec, w); SpecRules.r15(spec, w)
+            assertEquals(w, appPause(a), pause)
+            val primary = spec.elements.filter { it.primary }
+            when (pause) {
+                AppPause.None -> { assertTrue(w, spec.elements.isEmpty()); assertTrue(w, appFrameOpens(a)) }
+                AppPause.SystemPaused -> {
+                    assertTrue("$w: it opens as usual", appFrameOpens(a))
+                    assertEquals(w, "Meme hunter is paused", spec.first(Role.Notice)!!.text)
+                    assertTrue("$w: no action over the App", primary.isEmpty())
+                }
+                AppPause.StoppedWith -> {
+                    assertFalse(w, appFrameOpens(a))
+                    assertEquals(w, "Paused with Meme hunter", spec.first(Role.StateLine)!!.text)
+                    assertEquals(w, "It stopped when you paused Meme hunter. It opens again when you resume it.", spec.first(Role.Cause)!!.text)
+                    assertEquals(w, listOf("Resume Meme hunter"), primary.map { it.text })
+                    assertEquals("$w: resumes the automation, not the App", sys.ref, primary[0].target)
+                }
+                AppPause.Paused -> {
+                    assertFalse(w, appFrameOpens(a))
+                    assertEquals(w, "Meme dashboard is paused", spec.first(Role.StateLine)!!.text)
+                    assertEquals(w, listOf("Resume Meme dashboard"), primary.map { it.text })
+                    assertEquals(w, a.ref, primary[0].target)
+                    if (reason.isEmpty()) assertEquals(w, "It opens again when you resume it.", spec.first(Role.Cause)!!.text)
+                    else assertEquals(w, "“Moving it”", spec.first(Role.Quote)!!.text)
+                }
+            }
+            assertFalse("$w: never the down page", spec.words.any { it.contains("not answering") })
+            walked++
+        }
+        assertEquals(4 * 2, walked)
+        assertTrue("no App yet: the frame opens", appFrameOpens(null))
+    }
+
+    @Test fun theNewPauseFieldsDecode() {
+        val json = ai.bench.app.data.BenchJson
+        val kept = """{"id":"a1","slug":"meme-dashboard","kind":"app","name":"Meme dashboard","paused":null,
+            "system_paused":{"id":"s1","slug":"meme-hunter","name":"Meme hunter","at":"2026-12-13T09:00:00Z","reason":"Moving it"}}"""
+        val stopped = """{"id":"a1","slug":"meme-dashboard","kind":"app","name":"Meme dashboard","state":"paused",
+            "paused":{"at":"2026-12-13T09:00:00Z","by":"person","reason":"Paused with Meme hunter.","with":{"id":"s1","slug":"meme-hunter","name":"Meme hunter"}},"system_paused":null}"""
+        val k = json.decodeFromString(ai.bench.app.data.LabUnit.serializer(), kept)
+        val s = json.decodeFromString(ai.bench.app.data.LabUnit.serializer(), stopped)
+        assertEquals("Meme hunter is paused", appPauseLine(k))
+        assertEquals("Paused with Meme hunter", appPauseLine(s))
+        assertEquals("s1", appPauseResumeRef(s))
+        assertFalse(k.isPaused)
     }
 }

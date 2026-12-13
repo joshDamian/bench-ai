@@ -79,8 +79,8 @@ class LabStore(val api: BenchApi) {
     }
 
     /** Pause, resume, archive or restore, then read the lab again so every screen agrees. */
-    suspend fun lifecycle(ref: String, action: String, reason: String? = null): LabUnit {
-        val u = api.lifecycle(ref, action, reason)
+    suspend fun lifecycle(ref: String, action: String, reason: String? = null, apps: String? = null): LabUnit {
+        val u = api.lifecycle(ref, action, reason, apps)
         _units.value = _units.value?.map { if (it.ref == u.ref) u.copy(manifest = null) else it }
         load(quiet = true)
         return u

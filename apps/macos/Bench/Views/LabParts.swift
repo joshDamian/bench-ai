@@ -202,6 +202,31 @@ extension LabCardHeading where Trailing == EmptyView {
 }
 
 /// A suggestion: a rounded chip that fills the composer and sends nothing.
+/// A capsule option of a set: the chosen one on the accent's soft tint with an accent ring
+/// (docs/UI-RULES.md R13). The pause sheet's "Keep open" and "Stop it too".
+struct ChoiceCapsule: View {
+    @Environment(\.theme) private var theme
+    let text: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .font(.bench(TypeScale.sm, .medium))
+                .foregroundStyle(selected ? theme.colors.accent : theme.colors.text)
+                .lineLimit(1)
+                .padding(.horizontal, Space.md + Space.xs)
+                .frame(height: LabSize.control)
+                .background(selected ? theme.colors.accent.opacity(0.12) : theme.colors.fill(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? theme.colors.accent : theme.colors.fill(0.12), lineWidth: LabSize.hairline * 1.5))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
 struct SuggestionChip: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduce

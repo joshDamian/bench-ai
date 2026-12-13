@@ -1,6 +1,11 @@
 package ai.bench.app.ui.lab
 
 import ai.bench.app.data.LabEvent
+import ai.bench.app.data.LabLinkRef
+import ai.bench.app.data.LabLinks
+import ai.bench.app.data.LabPause
+import ai.bench.app.data.LabPauseWith
+import ai.bench.app.data.LabSystemPaused
 import ai.bench.app.data.LabPart
 import ai.bench.app.data.LabPartState
 import ai.bench.app.data.LabPulse
@@ -80,12 +85,13 @@ fun previewLab(): List<LabUnit> {
         LabPart(name = name, kind = kind, title = title, every = every, state = LabPartState(status = status, since = ago(60 * 30)))
     fun sys(slug: String, name: String, area: String, purpose: String, pulse: LabPulse?, state: String, promises: List<ai.bench.app.data.LabPromise>, parts: List<LabPart>, stage: String = "live") =
         LabUnit(id = slug, slug = slug, kind = "system", stage = stage, name = name, area = area, purpose = purpose, state = state, pulse = pulse, promises = promises, parts = parts)
+    fun link(slug: String, name: String) = LabLinkRef(ref = slug, found = true, id = slug, slug = slug, name = name, kind = "app", stage = "live")
     val stream = "The launch stream wrote to its log in the last 15 minutes"
     return listOf(
         sys("meme-hunter", "Meme hunter", "Money", "Scans meme launches, grades public callers and trades small under written rules.",
             LabPulse("failing", "Nothing new", at = ago(60 * 24 * 13), promise = stream), "broken",
             listOf(check("stream-alive", stream, "broken", 60 * 24 * 13), check("scanning", "The scanner ran in the last 10 minutes", "kept", 60 * 16)),
-            listOf(part("tick", "Scanner", "up", "2m"), part("stream", null, "down"))),
+            listOf(part("tick", "Scanner", "up", "2m"), part("stream", null, "down"))).copy(links = LabLinks(apps = listOf(link("meme-dashboard", "Meme dashboard")))),
         sys("hyperliquid-trader", "Hyperliquid trader", "Money", "Trades the Hyperliquid book under written limits and reconciles it every few minutes.",
             LabPulse("ok", "Book reconciled", at = ago(2)), "kept",
             listOf(check("book", "The book was reconciled in the last 15 minutes", "kept", 60 * 20)), listOf(part("trader", "Trader", "up", "5m"))),
@@ -94,6 +100,18 @@ fun previewLab(): List<LabUnit> {
         sys("melee-farm", "Melee farm", "Work", "Runs the melee rounds.", LabPulse("ok", "Round ran", at = ago(50)), "kept",
             listOf(check("round", "A round ran in the last 2 hours", "kept", 60 * 9)), listOf(part("round", "Round", "up", "1h"))),
         sys("delphi-agent", "Delphi agent", "Work", "Answers forecasting questions.", null, "unknown", emptyList(), emptyList(), stage = "draft"),
+        // A pause that reaches Apps (the Mac's LabPreviewStates has the same): HyperFX Simplex node
+        // is paused with its App kept open; Textile Stitch bot is paused with its App stopped too.
+        sys("hyperfx-simplex-node", "HyperFX Simplex node", "Money", "Prices FX quotes and keeps its inventory in its band.", null, "paused",
+            listOf(check("quotes", "Quotes were priced in the last 5 minutes", "kept", 60 * 30)), listOf(part("quoter", "Quoter", "down", "1m", kind = "schedule")))
+            .copy(paused = LabPause(at = ago(120), by = "person", reason = "Moving it to the new box."), links = LabLinks(apps = listOf(link("hyperfx-portal", "HyperFX portal")))),
+        sys("textile-stitch-bot", "Textile Stitch bot", "Money", "Makes a market for cNGN on Textile.", null, "paused",
+            listOf(check("band", "Inventory stayed in its band", "kept", 60 * 30)), listOf(part("maker", "Market maker", "down", kind = "service")))
+            .copy(paused = LabPause(at = ago(45), by = "person", reason = ""), links = LabLinks(apps = listOf(link("stitch-board", "Stitch board")))),
+        LabUnit(id = "hyperfx-portal", slug = "hyperfx-portal", kind = "app", stage = "live", name = "HyperFX portal", owner = "hyperfx-simplex-node", state = "kept",
+            system_paused = LabSystemPaused(id = "hyperfx-simplex-node", slug = "hyperfx-simplex-node", name = "HyperFX Simplex node", at = ago(120), reason = "Moving it to the new box.")),
+        LabUnit(id = "stitch-board", slug = "stitch-board", kind = "app", stage = "live", name = "Stitch board", owner = "textile-stitch-bot", state = "paused",
+            paused = LabPause(at = ago(45), by = "person", reason = "Paused with Textile Stitch bot.", with = LabPauseWith(id = "textile-stitch-bot", slug = "textile-stitch-bot", name = "Textile Stitch bot"))),
         LabUnit(id = "vault", slug = "vault", kind = "app", stage = "live", name = "Vault", state = "kept"),
         LabUnit(id = "meme-dashboard", slug = "meme-dashboard", kind = "app", stage = "live", name = "Meme dashboard", owner = "meme-hunter", state = "kept"),
         LabUnit(id = "trading-kb", slug = "trading-kb", kind = "resource", stage = "live", name = "Trading knowledge base", state = "unknown"),

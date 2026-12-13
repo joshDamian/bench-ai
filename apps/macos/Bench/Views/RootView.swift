@@ -351,7 +351,14 @@ enum DebugLinks {
         case "lifecycle":
             // The same store call the System page's menu makes.
             if let ref = item("ref"), let action = item("action"), let lab = model.lab {
-                Task { try? await lab.lifecycle(ref, action, reason: item("reason")) }
+                Task { try? await lab.lifecycle(ref, action, reason: item("reason"), apps: item("apps")) }
+            }
+        case "pause":
+            // The System page's pause sheet, with its App choice ("apps=stop" chooses Stop it too).
+            if let ref = item("ref") {
+                model.debugPauseStop = item("apps") == "stop"
+                model.pauseRequest = ref
+                model.selection = "unit:\(ref)"
             }
         case "home":
             model.selection = Place.lab.rawValue

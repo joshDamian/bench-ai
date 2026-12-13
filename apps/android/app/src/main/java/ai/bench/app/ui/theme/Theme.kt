@@ -124,6 +124,8 @@ object Tint {
     const val line = 0.3f
     const val shadow = 0.22f
     const val fade = 0.92f
+    /** Something stopped on purpose, such as an App paused with its automation: faded, still readable. The Mac uses the same (LabSize.quiet). */
+    const val quiet = 0.5f
 }
 
 /** The App icons' colours, the same six and in the same order as the Mac (Theme.swift). */

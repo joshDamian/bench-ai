@@ -119,8 +119,8 @@ final class LabStore {
 
     /// Pause, resume, archive or restore, and put the answer into the list at once.
     @discardableResult
-    func lifecycle(_ ref: String, _ action: String, reason: String? = nil) async throws -> LabUnit {
-        let u = try await api.lifecycle(ref, action, reason: reason)
+    func lifecycle(_ ref: String, _ action: String, reason: String? = nil, apps: String? = nil) async throws -> LabUnit {
+        let u = try await api.lifecycle(ref, action, reason: reason, apps: apps)
         if let i = units.firstIndex(where: { $0.ref == u.ref }) {
             var merged = u
             merged.manifest = nil

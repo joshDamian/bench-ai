@@ -196,15 +196,60 @@ fun systemSpec(s: SystemState): Spec {
     return Spec("system", out)
 }
 
+// -- the pause sheet (Design-brief.md, "The pause sheet") ---------------------------------------
+
+/** The Apps a pause can stop with this System: its `apps:` that are live, not archived and not paused already. */
+fun pausableApps(u: LabUnit, units: List<LabUnit>): List<String> =
+    u.links?.apps.orEmpty().filter { it.found }.mapNotNull { l ->
+        val a = units.firstOrNull { x -> x.isApp && ((l.id != null && x.id == l.id) || (l.slug != null && x.slug == l.slug)) }
+        when {
+            a == null -> l.name?.takeIf { it.isNotBlank() } ?: l.slug
+            a.isArchived || a.isPaused -> null
+            else -> a.name
+        }
+    }.distinct()
+
+/**
+ * The pause sheet as data: its title, what a pause does, the reason field, and, when the System
+ * has Apps, the person's choice for them ("Keep open" or "Stop it too") with what the chosen one
+ * does. `stop` is the current choice. The Mac's sheet says the same words (SystemSpec.pauseSheet).
+ */
+fun pauseSheetSpec(u: LabUnit, apps: List<String>, stop: Boolean): Spec {
+    val out = mutableListOf<SpecElement>()
+    out += SpecElement(Role.Name, text = "Pause ${u.name}", fact = "title")
+    out += SpecElement(Role.Cause, text = pauseWords(u), fact = "effect")
+    out += SpecElement(Role.Field, text = "Why, for its history (you can leave it empty)", fact = "reason")
+    if (apps.isNotEmpty()) {
+        val one = apps.size == 1
+        val names = plainList(apps)
+        out += SpecElement(Role.Setup, text = if (one) "Its App" else "Its Apps", fact = "apps-label", group = "apps")
+        out += SpecElement(Role.Footnote, text = names, fact = "apps-names", group = "apps")
+        out += SpecElement(Role.Choice, text = "Keep open", fact = "apps:keep", target = "keep", selected = !stop, group = "apps")
+        out += SpecElement(Role.Choice, text = if (one) "Stop it too" else "Stop them too", fact = "apps:stop", target = "stop", selected = stop, group = "apps")
+        out += SpecElement(Role.Footnote, text = pauseAppsEffect(apps, u.name, stop), fact = "apps-effect", tone = Tone.Muted, group = "apps")
+    }
+    out += SpecElement(Role.Primary, text = "Pause", fact = "pause", act = Act.Pause, primary = true)
+    out += SpecElement(Role.Secondary, text = "Cancel", fact = "cancel", act = Act.Back)
+    return Spec("pause", out)
+}
+
+/** "Meme dashboard stays open and says Meme hunter is paused." / "… stops too, and starts again when you resume Meme hunter." */
+fun pauseAppsEffect(apps: List<String>, system: String, stop: Boolean): String {
+    val one = apps.size == 1
+    val names = plainList(apps)
+    return if (stop) "$names ${if (one) "stops" else "stop"} too, and ${if (one) "starts" else "start"} again when you resume $system."
+    else "$names ${if (one) "stays open and says" else "stay open and say"} $system is paused."
+}
+
 /** What pausing does to this System, true for its jobs. */
 fun pauseWords(u: LabUnit): String {
-    val runs = u.parts.count { !it.isWatched }
-    val watched = u.parts.size - runs
+    // The Mac says the same (SystemSpec.pauseLine).
+    val outside = u.parts.count { it.isWatched }
     return when {
-        u.parts.isEmpty() -> "Bench stops checking it until you resume it."
-        runs == 0 -> "Bench stops its checks. Its jobs run outside Bench, so they keep running."
-        watched == 0 -> "Bench holds its jobs stopped and stops its checks."
-        else -> "Bench holds the jobs it runs and stops its checks. The jobs that run outside Bench keep running."
+        u.parts.isEmpty() -> "Bench does not check it until you resume it."
+        outside == u.parts.size -> "Bench does not check it while it is paused. Its jobs keep running outside Bench."
+        outside == 0 -> "Bench holds its jobs and does not check it until you resume it."
+        else -> "Bench holds the jobs it runs and does not check it until you resume it. The jobs that run outside Bench keep running."
     }
 }
 

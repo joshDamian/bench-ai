@@ -145,7 +145,13 @@ fun homeSpec(s: HomeState): Spec {
     val apps = units.filter { it.isApp && !it.isDraft && !it.isArchived }.sortedBy { it.name.lowercase() }
     out += SpecElement(Role.Section, text = "Apps", fact = "section:apps")
     if (apps.isEmpty()) out += SpecElement(Role.Empty, text = "No apps yet", fact = "apps:none", group = "apps", tone = Tone.Muted)
-    apps.forEach { out += SpecElement(Role.App, text = it.name, fact = "app:${it.ref}", group = "apps", target = it.ref, act = Act.OpenApp, tint = appTintIndex(it.slug.ifBlank { it.name }, appSlugs(units))) }
+    // An App whose automation is paused carries the pause mark and says so; one stopped with it is quieter.
+    apps.forEach {
+        val pause = appPause(it)
+        out += SpecElement(Role.App, text = it.name, fact = "app:${it.ref}", group = "apps", target = it.ref, act = Act.OpenApp,
+            tint = appTintIndex(it.slug.ifBlank { it.name }, appSlugs(units)), detail = appPauseLine(it),
+            tone = if (pause == AppPause.None) Tone.Plain else Tone.Paused, quiet = pause == AppPause.StoppedWith || pause == AppPause.Paused)
+    }
 
     // Every live automation, by area, the worst area first.
     val live = automations(units)

@@ -25,6 +25,10 @@ enum class Role {
     Conversation, Check, Job, Tile, Setup, SetupStep, Footnote,
     TargetChip, Suggestion, Tool, ModelChip, Send, ModelLine,
     Composer,
+    /** One of a set of capsule options, such as the pause sheet's "Keep open" and "Stop it too". */
+    Choice,
+    /** A text field the person fills, such as the pause reason; its text is the placeholder. */
+    Field,
 }
 
 /**
@@ -40,11 +44,11 @@ enum class TypeRole(val weight: Int) { Title(650), Name(600), Label(600), Sectio
 fun typeOf(role: Role): TypeRole = when (role) {
     Role.Greeting, Role.Name -> TypeRole.Title
     Role.Needs, Role.App, Role.Row, Role.Tile, Role.Conversation, Role.SetupStep -> TypeRole.Name
-    Role.Primary, Role.Secondary, Role.Back, Role.MenuItem, Role.AppButton -> TypeRole.Label
+    Role.Primary, Role.Secondary, Role.Back, Role.MenuItem, Role.AppButton, Role.Choice -> TypeRole.Label
     Role.Section, Role.Setup -> TypeRole.Section
     Role.Header, Role.Search, Role.Settings, Role.Notice, Role.NeedLine, Role.Empty, Role.Menu,
     Role.StateLine, Role.Cause, Role.Quote, Role.Check, Role.Job, Role.Footnote,
-    Role.TargetChip, Role.Suggestion, Role.Tool, Role.ModelChip, Role.Send, Role.ModelLine, Role.Composer -> TypeRole.Body
+    Role.TargetChip, Role.Suggestion, Role.Tool, Role.ModelChip, Role.Send, Role.ModelLine, Role.Composer, Role.Field -> TypeRole.Body
 }
 
 /** Where it sits: on the first screen, one scroll or tap deeper, or in the "…" menu. */
@@ -86,6 +90,10 @@ data class SpecElement(
     val enabled: Boolean = true,
     /** Never shown: which of the six App colours it wears (appTintIndex, R14). */
     val tint: Int = 0,
+    /** Drawn quieter than its neighbours: an App stopped with its automation. A chosen
+     *  Choice is `selected`. */
+    val quiet: Boolean = false,
+    val selected: Boolean = false,
 ) {
     /** How its text is set: its weight comes from this (R15). */
     val type: TypeRole get() = typeOf(role)
@@ -111,6 +119,32 @@ fun appTintIndex(slug: String, allSlugs: Collection<String>): Int =
 
 /** Every App's slug in the lab, for appTintIndex. */
 fun appSlugs(units: List<LabUnit>): List<String> = units.filter { it.isApp }.map { it.slug.ifBlank { it.name } }
+
+// -- an App whose automation is paused (Design-brief.md, 2026-12-13) --------------------------
+
+/** How a pause reaches an App: open while its System is paused, stopped with it, paused on its own, or not at all. */
+enum class AppPause { None, SystemPaused, StoppedWith, Paused }
+
+fun appPause(a: LabUnit): AppPause = when {
+    a.pausedWith != null -> AppPause.StoppedWith
+    a.isPaused -> AppPause.Paused
+    a.system_paused != null -> AppPause.SystemPaused
+    else -> AppPause.None
+}
+
+/** The System's name as the App shows it. */
+fun appPauseSystem(a: LabUnit): String = a.pausedWith?.let { it.name.ifBlank { it.slug } } ?: a.system_paused?.let { it.name.ifBlank { it.slug } }.orEmpty()
+
+/** The System to resume for it: the one it was paused with, else the App itself. */
+fun appPauseResumeRef(a: LabUnit): String = a.pausedWith?.ref?.takeIf { it.isNotBlank() } ?: a.ref
+
+/** The tile's line (the Mac says the same): "Meme hunter is paused", "Paused with Meme hunter", "Paused", or "". */
+fun appPauseLine(a: LabUnit): String = when (appPause(a)) {
+    AppPause.SystemPaused -> "${appPauseSystem(a)} is paused"
+    AppPause.StoppedWith -> "Paused with ${appPauseSystem(a)}"
+    AppPause.Paused -> "Paused"
+    AppPause.None -> ""
+}
 
 // -- words about time -------------------------------------------------------------------------
 

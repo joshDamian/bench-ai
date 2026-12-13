@@ -9,9 +9,22 @@ import java.time.Instant
 // and work sessions, and the rules for where a session from Home starts. The Mac client has
 // the same rules (apps/macos LabModels.swift, HomeComposer.swift), word for word.
 
-/** A pause the person put on a System. */
+/** A pause the person put on a System. On an App paused together with its System, `with`
+ *  names that System. */
 @Serializable
-data class LabPause(val at: String = "", val by: String = "", val reason: String = "")
+data class LabPause(val at: String = "", val by: String = "", val reason: String = "", val with: LabPauseWith? = null)
+
+/** The System an App was paused with. */
+@Serializable
+data class LabPauseWith(val id: String = "", val slug: String = "", val name: String = "") {
+    val ref get() = id.ifBlank { slug }
+}
+
+/** On an App left open while its System is paused: that System, when and why it was paused. */
+@Serializable
+data class LabSystemPaused(val id: String = "", val slug: String = "", val name: String = "", val at: String = "", val reason: String = "") {
+    val ref get() = id.ifBlank { slug }
+}
 
 /** A question the gate holds for the person: an agent or an operator wants to act. */
 @Serializable

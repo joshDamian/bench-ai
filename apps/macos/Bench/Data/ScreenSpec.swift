@@ -115,6 +115,72 @@ struct ScreenSpec: Hashable {
     var primary: [SpecElement] { all(.primaryAction) }
 }
 
+// MARK: - An App whose automation is paused (Design-brief.md, 2026-12-13)
+
+/// How a pause reaches an App: open while its System is paused, stopped with it, paused on its
+/// own, or not at all. The phone has the same (AppPause).
+enum AppPause: CaseIterable { case none, systemPaused, stoppedWith, paused }
+
+func appPause(_ a: LabUnit) -> AppPause {
+    if a.pausedWith != nil { return .stoppedWith }
+    if a.isPaused { return .paused }
+    if a.systemPaused != nil { return .systemPaused }
+    return .none
+}
+
+/// The System's name as the App shows it.
+func appPauseSystem(_ a: LabUnit) -> String {
+    if let w = a.pausedWith { return w.name.isEmpty ? w.slug : w.name }
+    if let s = a.systemPaused { return s.name.isEmpty ? s.slug : s.name }
+    return ""
+}
+
+/// The tile's line (the phone says the same): "Meme hunter is paused", "Paused with Meme hunter", "Paused", or nil.
+func appPauseLine(_ a: LabUnit) -> String? {
+    switch appPause(a) {
+    case .systemPaused: "\(appPauseSystem(a)) is paused"
+    case .stoppedWith: "Paused with \(appPauseSystem(a))"
+    case .paused: "Paused"
+    case .none: nil
+    }
+}
+
+/// The App frame (Design-brief.md, "View: an App", "Its automation paused"): kept open, the App
+/// opens with a slim note; stopped with its automation (or paused on its own), the frame shows a
+/// calm paused state whose one action resumes it, never the down page.
+enum AppFrameSpec {
+    /// True when the frame opens the App: it is not paused itself.
+    static func opens(_ a: LabUnit?) -> Bool {
+        guard let a else { return true }
+        let p = appPause(a)
+        return p == .none || p == .systemPaused
+    }
+
+    static func of(_ a: LabUnit?) -> ScreenSpec {
+        var out: [SpecElement] = []
+        guard let a else { return ScreenSpec(screen: "app", elements: out) }
+        let system = appPauseSystem(a)
+        switch appPause(a) {
+        case .none: break
+        case .systemPaused:
+            out.append(SpecElement(id: "system-paused", role: .notice, text: "\(system) is paused", fact: "system-paused", tone: .muted, glyph: .paused))
+        case .stoppedWith:
+            let ref = a.pausedWith.map { $0.ref.isEmpty ? a.ref : $0.ref } ?? a.ref
+            out.append(SpecElement(id: "state", role: .stateLine, text: "Paused with \(system)", fact: "state-line", tone: .muted, glyph: .paused))
+            out.append(SpecElement(id: "why", role: .purpose, text: "It stopped when you paused \(system). It opens again when you resume it.", fact: "cause"))
+            out.append(SpecElement(id: "resume", role: .primaryAction, text: "Resume \(system)", target: "resume:\(ref)"))
+        case .paused:
+            out.append(SpecElement(id: "state", role: .stateLine, text: "\(a.name) is paused", fact: "state-line", tone: .muted, glyph: .paused))
+            let reason = trimDot(a.paused?.reason.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            out.append(reason.isEmpty
+                ? SpecElement(id: "why", role: .purpose, text: "It opens again when you resume it.", fact: "cause")
+                : SpecElement(id: "pause-card", role: .card, text: "“\(reason)”", fact: "pause-reason", tone: .muted))
+            out.append(SpecElement(id: "resume", role: .primaryAction, text: "Resume \(a.name)", target: "resume:\(a.ref)"))
+        }
+        return ScreenSpec(screen: "app", elements: out)
+    }
+}
+
 // MARK: - Home
 
 /// A conversation waiting for the person, for Home's Needs you.
@@ -244,9 +310,15 @@ enum HomeSpec {
             out.append(SpecElement(id: "apps:none", role: .meta, text: "No apps yet. An automation that has a page shows it here.", group: "apps"))
         }
         for a in apps {
-            let owner = live.first { $0.slug == a.owner || $0.id == a.owner || $0.key == a.owner }
-            out.append(SpecElement(id: "app:\(a.ref)", role: .tile, text: a.name, secondary: [appBelongs(a, owner: owner)],
-                                   fact: "app:\(a.ref)", target: "app:\(a.ref)", glyph: .app, group: "apps", slug: a.slug))
+            // No owner is no owner: an empty one must not match a Unit whose key is empty too.
+            let owner = a.owner.isEmpty ? nil : live.first { $0.slug == a.owner || $0.id == a.owner || $0.key == a.owner }
+            // An App whose automation is paused carries the pause mark and says so, in place of
+            // what it belongs to; one stopped with it is quieter (tone muted).
+            let pause = appPause(a)
+            out.append(SpecElement(id: "app:\(a.ref)", role: .tile, text: a.name, secondary: [appPauseLine(a) ?? appBelongs(a, owner: owner)],
+                                   fact: "app:\(a.ref)", target: "app:\(a.ref)",
+                                   tone: pause == .stoppedWith || pause == .paused ? .muted : .plain,
+                                   glyph: pause == .none ? .app : .paused, group: "apps", slug: a.slug))
         }
 
         // Automations: one grid, worst first.
@@ -602,12 +674,58 @@ enum SystemSpec {
         return ScreenSpec(screen: "system", elements: out)
     }
 
+    /// The Apps a pause can stop with this System: its `apps:` that are live, not archived and
+    /// not paused already. The phone reads them the same way (pausableApps).
+    static func pausableApps(_ u: LabUnit, units: [LabUnit]) -> [String] {
+        var seen = Set<String>()
+        return (u.links?.apps ?? []).filter(\.found).compactMap { l -> String? in
+            let a = units.first { x in x.isApp && ((l.id != nil && x.id == l.id) || (l.slug != nil && x.slug == l.slug)) }
+            guard let a else { return l.name.flatMap { $0.isEmpty ? nil : $0 } ?? l.slug }
+            return a.isArchived || a.isPaused ? nil : a.name
+        }.filter { seen.insert($0).inserted }
+    }
+
+    /// The pause sheet as data (Design-brief.md, "The pause sheet"): its title, what a pause
+    /// does, the reason field, and, when the System has Apps, the person's choice for them
+    /// ("Keep open" or "Stop it too") with what the chosen one does. The phone's sheet says the
+    /// same words (pauseSheetSpec).
+    static func pauseSheet(_ u: LabUnit, apps: [String], stop: Bool) -> ScreenSpec {
+        var out: [SpecElement] = []
+        out.append(SpecElement(id: "title", role: .name, text: "Pause \(u.name)", fact: "title"))
+        out.append(SpecElement(id: "effect", role: .purpose, text: pauseLine(u), fact: "effect"))
+        out.append(SpecElement(id: "reason", role: .composer, text: "Why, for its history (you can leave it empty)", fact: "reason"))
+        if !apps.isEmpty {
+            let one = apps.count == 1
+            out.append(SpecElement(id: "apps-label", role: .section, text: one ? "Its App" : "Its Apps", group: "apps"))
+            out.append(SpecElement(id: "apps-names", role: .meta, text: plainList(apps), fact: "apps-names", group: "apps"))
+            out.append(SpecElement(id: "apps:keep", role: .action, text: "Keep open", fact: "apps:keep", target: "apps:keep",
+                                   tone: stop ? .plain : .accent, group: "apps"))
+            out.append(SpecElement(id: "apps:stop", role: .action, text: one ? "Stop it too" : "Stop them too", fact: "apps:stop", target: "apps:stop",
+                                   tone: stop ? .accent : .plain, group: "apps"))
+            out.append(SpecElement(id: "apps-effect", role: .notice, text: pauseAppsEffect(apps, system: u.name, stop: stop), fact: "apps-effect",
+                                   tone: .muted, group: "apps"))
+        }
+        out.append(SpecElement(id: "pause", role: .primaryAction, text: "Pause", target: "action:pause"))
+        out.append(SpecElement(id: "cancel", role: .action, text: "Cancel", target: "action:cancel"))
+        return ScreenSpec(screen: "pause", elements: out)
+    }
+
+    /// "Meme dashboard stays open and says Meme hunter is paused." / "… stops too, and starts again when you resume Meme hunter."
+    static func pauseAppsEffect(_ apps: [String], system: String, stop: Bool) -> String {
+        let one = apps.count == 1
+        let names = plainList(apps)
+        return stop ? "\(names) \(one ? "stops" : "stop") too, and \(one ? "starts" : "start") again when you resume \(system)."
+                    : "\(names) \(one ? "stays open and says" : "stay open and say") \(system) is paused."
+    }
+
     /// What a pause does to it, in one line.
     static func pauseLine(_ u: LabUnit) -> String {
-        let outside = !u.parts.isEmpty && u.parts.allSatisfy(runsOutside)
+        // The phone says the same (pauseWords).
+        let outside = u.parts.filter(runsOutside).count
         if u.parts.isEmpty { return "Bench does not check it until you resume it." }
-        return outside ? "Bench does not check it while it is paused. Its jobs keep running outside Bench."
-                       : "Bench holds its jobs and does not check it until you resume it."
+        if outside == u.parts.count { return "Bench does not check it while it is paused. Its jobs keep running outside Bench." }
+        if outside == 0 { return "Bench holds its jobs and does not check it until you resume it." }
+        return "Bench holds the jobs it runs and does not check it until you resume it. The jobs that run outside Bench keep running."
     }
 
     /// The notes' title and an excerpt: the first clean prose paragraph from the start of the
