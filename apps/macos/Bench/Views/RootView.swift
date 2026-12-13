@@ -334,6 +334,12 @@ enum DebugLinks {
         case "states":
             // Made-up waiting, agent and one-off states (Data/LabPreviewStates.swift).
             LabPreviewStates.on = item("on") != "0"
+            if LabPreviewStates.on, let store = model.store {
+                store.projects = LabPreviewStates.projects()
+                store.tasks = LabPreviewStates.tasks()
+                store.providers = LabPreviewStates.providers()
+                store.defaults = Defaults(providerId: "claude", modelId: "claude:Claude Sonnet 5.5")
+            }
             if let lab = model.lab { Task { await lab.load() } }
         case "settings":
             model.settingsRequest += 1
@@ -367,6 +373,20 @@ enum DebugLinks {
             model.homeDropCount = Int(item("drop") ?? "") ?? 0
             model.debugModelMenu = item("menu") == "model"
             if item("start") == "1" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.homeStartRequest += 1 } }
+        case "wheel":
+            // A scroll wheel turn at a point of the window (points, top-left origin), sent to the
+            // view under it: shows what scrolls there (the model menu, not the page behind it).
+            let x = Double(item("x") ?? "") ?? 640, y = Double(item("y") ?? "") ?? 400
+            let dy = Int32(item("dy") ?? "") ?? -600
+            guard let win = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) ?? NSApp.mainWindow,
+                  let frame = win.contentView?.superview ?? win.contentView else { return }
+            let point = NSPoint(x: x, y: frame.bounds.height - y)
+            guard let target = frame.hitTest(point) else { return }
+            for _ in 0..<12 {
+                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy / 12, wheel2: 0, wheel3: 0),
+                      let e = NSEvent(cgEvent: cg) else { return }
+                target.scrollWheel(with: e)
+            }
         case "search":
             model.showQuickOpen = item("open") != "0"
         case "snapshot":

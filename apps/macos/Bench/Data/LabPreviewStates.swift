@@ -60,6 +60,8 @@ enum LabPreviewStates {
                             [check("stream-alive", stream, "broken", 60 * 24 * 13), check("scanning", "The scanner ran in the last 10 minutes", "kept", 60 * 16)],
                             [part("tick", "Scanner", "up", every: "2m"), part("stream", nil, "down")])
         hunter.links = LabLinks(apps: [link("meme-dashboard", "Meme dashboard")])
+        hunter.project = LabProjectRef(id: "meme-hunter", name: "meme-hunter")
+        app.project = LabProjectRef(id: "meme-hunter", name: "meme-hunter")
         let list = [
             hunter,
             system(waiter, "Hyperliquid trader", "Money", "Trades the Hyperliquid book under written limits and reconciles it every few minutes.", "kept",
@@ -73,6 +75,30 @@ enum LabPreviewStates {
             fx, stitch, portal, board, app, vault, kb,
         ]
         return list.map(overlay)
+    }
+
+    /// Made-up code, as Joshua's server has it: many projects, a few of them busy (the phone's
+    /// Preview.kt has the same). `meme-hunter` runs Meme hunter and Meme dashboard.
+    static func projects() -> [Project] {
+        ["amebo-archive", "azza-whatsapp-bot", "bench-ai", "josh-portfolio", "js-runner", "kron", "meme-hunter",
+         "moments", "novara-mobileapp", "postcard-gallery", "research", "throwaway"].map { Project(id: $0, name: $0) }
+    }
+
+    static func tasks() -> [BenchTask] {
+        [BenchTask(id: "t1", project_id: "meme-hunter", title: "Retry the launch stream", state: "active", check_status: "failed", updated_at: ago(25)),
+         BenchTask(id: "t2", project_id: "bench-ai", title: "Keep composer drafts", state: "active", check_status: "passed", updated_at: ago(12)),
+         BenchTask(id: "t3", project_id: "kron", title: "Weekly digest", state: "active", updated_at: ago(60 * 3)),
+         BenchTask(id: "t4", project_id: "moments", title: "Old idea", state: "merged", updated_at: ago(60 * 24 * 2))]
+    }
+
+    /// Many providers with many models, for the model menu's picture.
+    static func providers() -> [ProviderInfo] {
+        let models = ["Claude Fable 5.1", "Claude Haiku 4.5", "Claude Opus 4.8", "Claude Opus 5", "Claude Opus 5.5", "Claude Sonnet 4.6", "Claude Sonnet 5", "Claude Sonnet 5.5"]
+        func p(_ id: String, _ name: String) -> ProviderInfo {
+            ProviderInfo(id: id, name: name, enabled: true, ready: true, reason: nil,
+                         models: models.map { ModelInfo(id: "\(id):\($0)", name: $0, display_name: $0, enabled: true) })
+        }
+        return [p("anthropic", "Anthropic"), p("claude", "Anthropic (Claude login)"), p("sonia", "Claude Login (Sonia)"), p("bedrock", "Bedrock")]
     }
 
     /// The waiting automation's made-up state.
