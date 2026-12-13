@@ -1670,6 +1670,11 @@ func (s *Server) labRoutes() {
 	s.route("GET", "/api/v1/units/:id/runbook", func(c *ctxt) (any, error) {
 		return lab.UnitRunbook(c.params[0], q(c, "project"))
 	})
+	// A note in the Unit's runbook, under its Log, committed with the writer as author. It is
+	// not a manifest change, so it does not pass the gate.
+	s.route("POST", "/api/v1/units/:id/runbook/notes", func(c *ctxt) (any, error) {
+		return lab.RunbookNote(c.params[0], q(c, "project"), c.body.Str("text"), ctxtActor(c), "")
+	})
 	s.route("GET", "/api/v1/units/:id/budget", func(c *ctxt) (any, error) {
 		return lab.UnitBudget(c.params[0], q(c, "project"))
 	})

@@ -6,7 +6,10 @@ package bench
 // An approval.asked event is skipped: the gate already notifies it with the approval's own
 // tag, and two pushes for one question would be noise.
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // StartNotifications follows new events and pushes the ones that matter. It stops when the
 // registry stops.
@@ -52,6 +55,14 @@ func (r *Registry) notificationFor(ev *Obj) *Obj {
 		title = "Part stopped"
 	case "unit.takeover_failed":
 		title = "Takeover failed"
+	case "operator.unrecorded":
+		title = "Operator left no note"
+	case "operator.skipped":
+		// A refused wake is worth knowing about, but not every time: once a day per Unit.
+		if r.earlierToday(ev) {
+			return nil
+		}
+		title = "Operator did not wake"
 	default:
 		return nil
 	}
@@ -81,4 +92,12 @@ func (r *Registry) unitSlug(unitID string) string {
 		return ""
 	}
 	return rows[0].Str("slug")
+}
+
+// earlierToday says whether the same kind of event was recorded for the same Unit earlier
+// today, before this one.
+func (r *Registry) earlierToday(ev *Obj) bool {
+	row := r.svc.Store.one("SELECT id FROM events WHERE kind=? AND unit_id=? AND at>=? AND id<? LIMIT 1",
+		ev.Str("kind"), ev.Str("unit_id"), StartOfDay(time.Now()), int64(ev.Num("id")))
+	return row != nil
 }

@@ -474,6 +474,16 @@ async function scenario(srv, repo, root) {
   await step('lab: reindex after a change', () => api('POST', '/api/v1/index', {}));
   await step('lab: changed events', () => api('GET', '/api/v1/events?kind=unit.changed'));
   await step('lab: the new name', () => api('GET', '/api/v1/units/hyperliquid-trader'));
+  // Runbook notes: the Vault names no runbook, so the first note starts .bench/runbooks/vault.md
+  // and reading the runbook falls back to it. The person's notes are signed with the repository's
+  // git identity.
+  await step('lab: runbook before a note', () => api('GET', '/api/v1/units/vault/runbook'));
+  await step('lab: runbook note', () => api('POST', '/api/v1/units/vault/runbook/notes', { text: 'Checked the vault by hand; it answers.' }));
+  await step('lab: second runbook note', () => api('POST', '/api/v1/units/vault/runbook/notes', { text: 'Nothing else to do.' }));
+  await step('lab: runbook after notes', () => api('GET', '/api/v1/units/vault/runbook'));
+  await step('lab: empty runbook note', () => api('POST', '/api/v1/units/vault/runbook/notes', { text: ' ' }));
+  await step('lab: runbook note on an unknown unit', () => api('POST', '/api/v1/units/nope/runbook/notes', { text: 'x' }));
+  await step('lab: note events', () => api('GET', '/api/v1/events?kind=operator.noted'));
 
   return out;
 }
