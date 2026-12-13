@@ -5,6 +5,7 @@
 #
 # 1. ui-lint       R1 words, R2 raw fields, R11 raw values in the Lab screens (always)
 # 2. android specs the *Spec* unit tests of the Android client (set UI_SKIP_ANDROID=1 to skip)
+# 2b. android-dex no Bench method near the verifier's 256-register limit (builds the APK)
 # 3. mac specs     parses an xcodebuild log when UI_MAC_RESULT names one ("Executed N tests, with M failures")
 # 4. layout        ui-layout on every *.json layout and *.xml uiautomator dump in $UI_LAYOUT_DIR
 # A check with nothing to look at (no UI_MAC_RESULT, no UI_LAYOUT_DIR) is reported as skipped,
@@ -49,6 +50,16 @@ else
   else
     record android-specs blind "gradle could not run the spec tests (no *Spec* tests, or the build failed)"; tail -15 "$WORK/android.out" | sed -e 's/^/    /'
   fi
+fi
+
+# 2b. Android bytecode: a method at the register limit crashes on the device, not in unit tests.
+if [ -z "$UI_SKIP_ANDROID" ] && [ -x "$ROOT/apps/android/gradlew" ]; then
+  sh "$BENCH/android-dex.sh" >"$WORK/dex.out" 2>&1
+  case $? in
+    0) record android-dex passed "$(tail -1 "$WORK/dex.out")" ;;
+    1) record android-dex defect "a method is at the register limit"; show "$WORK/dex.out" 20 ;;
+    *) record android-dex blind "$(tail -1 "$WORK/dex.out")" ;;
+  esac
 fi
 
 # 3. macOS spec tests

@@ -144,44 +144,39 @@ fun SystemView(
     val c = Bench.colors
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var unit by remember(ref) { mutableStateOf(lab.find(ref)) }
-    var error by remember(ref) { mutableStateOf<String?>(null) }
-    var missing by remember(ref) { mutableStateOf(false) }
+    // The page's own state and its ways out, each in one object: as separate locals they
+    // took every register this function has, and Android's verifier rejected the class.
+    val ui = remember(ref) { SystemUi(lab.find(ref)) }
+    val nav = SystemNav(onBack, onApp, onOpen, onConversations, onHistory, onNotes, onCost, onCompose, onUnit)
     val data = remember(ref) { SystemData() }
-    var menu by remember { mutableStateOf(false) }
     val pins by lab.pins.collectAsState()
-    var pausing by remember { mutableStateOf(false) }
-    var archiving by remember { mutableStateOf(false) }
-    var file by remember { mutableStateOf(false) }
-    var sheet by remember { mutableStateOf<SpecElement?>(null) }
-    var busy by remember { mutableStateOf(false) }
 
     suspend fun read() {
-        try { unit = lab.unit(ref); error = null; missing = false }
-        catch (e: BenchError) { if (e.status == 404) missing = true; error = e.message }
-        catch (e: Exception) { error = e.message }
-        runCatching { store.api.unitSessions(ref).sessions }.onSuccess { data.conversations = withPreview(context, it, unit?.id) }
+        try { ui.unit = lab.unit(ref); ui.error = null; ui.missing = false }
+        catch (e: BenchError) { if (e.status == 404) ui.missing = true; ui.error = e.message }
+        catch (e: Exception) { ui.error = e.message }
+        runCatching { store.api.unitSessions(ref).sessions }.onSuccess { data.conversations = withPreview(context, it, ui.unit?.id) }
         // The History tile shows the latest event the state line does not already say.
         runCatching { store.api.labEvents(ref, 3).events }.onSuccess { evs ->
-            val paused = unit?.isPaused == true
+            val paused = ui.unit?.isPaused == true
             data.lastEvent = evs.firstOrNull { !(paused && it.kind == "unit.paused") } ?: evs.firstOrNull()
         }
         if (data.notesTitle == null) runCatching { store.api.unitRunbook(ref) }.onSuccess { r -> data.notesTitle = if (r.found) (ai.bench.app.data.lab.notesTitle(r.text) ?: ai.bench.app.data.lab.notesExcerpt(r.text, 56)) else "" }
         runCatching { store.api.unitBudget(ref) }.onSuccess { data.budget = it }
     }
     LaunchedEffect(ref) { while (true) { read(); delay(10_000) } }
-    LaunchedEffect(ref, askPause, unit != null) {
-        val u = unit
-        if (askPause && u != null) { if (u.isPaused) act(lab, ref, "resume", null, scope, { busy = it }) { unit = it } else pausing = true }
+    LaunchedEffect(ref, askPause, ui.unit != null) {
+        val u = ui.unit
+        if (askPause && u != null) { if (u.isPaused) act(lab, ref, "resume", null, scope, { ui.busy = it }) { ui.unit = it } else ui.pausing = true }
     }
 
-    val u = unit
+    val u = ui.unit
     Box(Modifier.fillMaxSize().background(c.bg)) {
         if (u == null) {
             Column(Modifier.fillMaxSize().statusBarsPadding().padding(Space.s20)) {
                 BackLink("Home", onClick = onBack)
                 Spacer(Modifier.height(Space.s20))
-                Text(if (missing) "This is not here any more." else error ?: "Reading…", fontSize = Type.md, color = c.muted)
+                Text(if (ui.missing) "This is not here any more." else ui.error ?: "Reading…", fontSize = Type.md, color = c.muted)
             }
             return@Box
         }
@@ -189,30 +184,7 @@ fun SystemView(
         val spec = systemSpec(SystemState(u, data.conversations, app, data.lastEvent, data.notesTitle, data.budget?.spent?.today?.cost, ServerClock.now(), appSlugs = ai.bench.app.data.lab.appSlugs(lab.units.value.orEmpty()), pinned = pins.any { it.kind == "unit" && it.id == u.ref }))
         val suggestions = systemSuggestions(u)
 
-        fun run(e: SpecElement) {
-            when (e.act) {
-                Act.AskAbout -> onCompose(ComposeTarget(unit = u), suggestions.first())
-                Act.AskUnit, Act.Compose, Act.NewConversation -> onCompose(ComposeTarget(unit = u), "")
-                Act.Reply -> onCompose(ComposeTarget(unit = u, replyTo = e.target), "")
-                Act.SetUp -> onCompose(ComposeTarget(unit = u), setUpText(u))
-                Act.Resume -> act(lab, ref, "resume", null, scope, { busy = it }) { unit = it }
-                Act.Restore -> act(lab, ref, "restore", null, scope, { busy = it }) { unit = it }
-                Act.Pause -> pausing = true
-                Act.Archive -> archiving = true
-                Act.ShowFile -> file = true
-                Act.OpenApp -> onApp(e.target)
-                Act.OpenUnit -> if (e.target.isNotBlank()) onUnit(e.target)
-                Act.OpenSession -> onOpen(e.target)
-                Act.OpenConversations -> onConversations()
-                Act.OpenHistory -> onHistory()
-                Act.OpenNotes -> onNotes()
-                Act.OpenCost -> onCost()
-                Act.OpenJob, Act.OpenCheck -> sheet = e
-                Act.Pin -> scope.launch { runCatching { lab.setPin("unit", u.ref, pins.none { it.kind == "unit" && it.id == u.ref }) }.onFailure { error = it.message } }
-                Act.Back -> onBack()
-                else -> {}
-            }
-        }
+        fun run(e: SpecElement) = systemAct(e, u, suggestions, nav, ui, lab, ref, scope, pins)
 
         Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
             // Back and the "…" menu.
@@ -220,10 +192,10 @@ fun SystemView(
                 BackLink(spec.first(Role.Back)!!.text, Modifier.testTag("system.back")) { onBack() }
                 Spacer(Modifier.weight(1f))
                 Box {
-                    RoundIconButton(Icons.Outlined.MoreHoriz, spec.first(Role.Menu)!!.text, Modifier.testTag("system.menu"), bg = c.surface3) { menu = true }
-                    DropdownMenu(menu, { menu = false }, containerColor = c.surface1) {
+                    RoundIconButton(Icons.Outlined.MoreHoriz, spec.first(Role.Menu)!!.text, Modifier.testTag("system.menu"), bg = c.surface3) { ui.menu = true }
+                    DropdownMenu(ui.menu, { ui.menu = false }, containerColor = c.surface1) {
                         spec.of(Role.MenuItem).forEach { m ->
-                            DropdownMenuItem({ Text(m.text, fontSize = Type.md, color = if (m.tone == Tone.Bad) c.bad else c.text) }, { menu = false; run(m) },
+                            DropdownMenuItem({ Text(m.text, fontSize = Type.md, color = if (m.tone == Tone.Bad) c.bad else c.text) }, { ui.menu = false; run(m) },
                                 modifier = Modifier.testTag("system.menu.${m.act.name.lowercase()}"))
                         }
                     }
@@ -264,7 +236,7 @@ fun SystemView(
                 val primary = spec.elements.firstOrNull { it.role == Role.Primary && it.group != "setup" }
                 val appBtn = spec.first(Role.AppButton)
                 if (primary != null || appBtn != null) Row(Modifier.padding(top = Space.s14), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    primary?.let { p -> PrimaryButton(if (busy) "…" else p.text, Modifier.testTag("system.primary"), enabled = !busy) { run(p) } }
+                    primary?.let { p -> PrimaryButton(if (ui.busy) "…" else p.text, Modifier.testTag("system.primary"), enabled = !ui.busy) { run(p) } }
                     appBtn?.let { a ->
                         TonalButton(a.text, Modifier.then(if (primary == null) Modifier.testTag("system.primary.app") else Modifier),
                             leading = { AppIcon(a.text, a.tint, Size.appIconSm, Bench.spec.radiusSm.dp, Type.xs) }) { run(a) }
@@ -323,24 +295,24 @@ fun SystemView(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = Space.lg, end = Space.lg, bottom = Space.lg).testTag("system.composer"),
             lead = if (u.isDraft) Icons.Outlined.AutoAwesome else Icons.Outlined.ChatBubbleOutline,
             trailing = {
-                if (pill.act == Act.Reply) RoundIconButton(Icons.Outlined.Add, "New conversation", size = Size.pillButton, bg = c.surface3) { onCompose(ComposeTarget(unit = u), "") }
+                if (pill.act == Act.Reply) RoundIconButton(Icons.Outlined.Add, "New conversation", size = Size.pillButton, bg = c.surface3) { nav.onCompose(ComposeTarget(unit = u), "") }
                 else Box(Modifier.size(Size.pillButton), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Mic, null, tint = c.text, modifier = Modifier.size(Size.icon)) }
             },
         ) { run(pill) }
 
-        sheet?.let { s -> PieceSheet(s, u, onAsk = { q -> sheet = null; onCompose(ComposeTarget(unit = u), q) }) { sheet = null } }
-        if (pausing) PauseSheet(u, pausableApps(u, lab.units.value.orEmpty()), onDismiss = { pausing = false }) { reason, apps ->
-            pausing = false; act(lab, ref, "pause", reason, scope, { busy = it }, apps) { unit = it }
+        ui.sheet?.let { s -> PieceSheet(s, u, onAsk = { q -> ui.sheet = null; nav.onCompose(ComposeTarget(unit = u), q) }) { ui.sheet = null } }
+        if (ui.pausing) PauseSheet(u, pausableApps(u, lab.units.value.orEmpty()), onDismiss = { ui.pausing = false }) { reason, apps ->
+            ui.pausing = false; act(lab, ref, "pause", reason, scope, { ui.busy = it }, apps) { ui.unit = it }
         }
-        if (archiving) AlertDialog(
-            onDismissRequest = { archiving = false },
+        if (ui.archiving) AlertDialog(
+            onDismissRequest = { ui.archiving = false },
             title = { Text("Archive ${u.name}?") },
             text = { Text(ARCHIVE_WORDS) },
-            confirmButton = { TextButton({ archiving = false; act(lab, ref, "archive", null, scope, { busy = it }) { unit = it } }) { Text("Archive", color = c.bad) } },
-            dismissButton = { TextButton({ archiving = false }) { Text("Cancel") } },
+            confirmButton = { TextButton({ ui.archiving = false; act(lab, ref, "archive", null, scope, { ui.busy = it }) { ui.unit = it } }) { Text("Archive", color = c.bad) } },
+            dismissButton = { TextButton({ ui.archiving = false }) { Text("Cancel") } },
         )
-        if (file) AlertDialog(
-            onDismissRequest = { file = false },
+        if (ui.file) AlertDialog(
+            onDismissRequest = { ui.file = false },
             title = { Text("Its file") },
             text = {
                 Column(Modifier.heightIn(max = Size.sheetMaxText * 2.6f).verticalScroll(rememberScrollState())) {
@@ -351,8 +323,57 @@ fun SystemView(
                     Text(u.manifest ?: u.declared?.toString().orEmpty(), fontSize = Type.sm, fontFamily = Mono, color = c.text)
                 }
             },
-            confirmButton = { TextButton({ file = false }) { Text("Done") } },
+            confirmButton = { TextButton({ ui.file = false }) { Text("Done") } },
         )
+    }
+}
+
+/** The System page's own state, in one object (see SystemView). */
+private class SystemUi(first: LabUnit?) {
+    var unit by mutableStateOf(first)
+    var error by mutableStateOf<String?>(null)
+    var missing by mutableStateOf(false)
+    var menu by mutableStateOf(false)
+    var pausing by mutableStateOf(false)
+    var archiving by mutableStateOf(false)
+    var file by mutableStateOf(false)
+    var sheet by mutableStateOf<SpecElement?>(null)
+    var busy by mutableStateOf(false)
+}
+
+/** Where the System page can send the person. */
+private class SystemNav(
+    val onBack: () -> Unit, val onApp: (String) -> Unit, val onOpen: (String) -> Unit, val onConversations: () -> Unit,
+    val onHistory: () -> Unit, val onNotes: () -> Unit, val onCost: () -> Unit,
+    val onCompose: (ComposeTarget, String) -> Unit, val onUnit: (String) -> Unit,
+)
+
+/** What a tap on one of the page's elements does. */
+private fun systemAct(
+    e: SpecElement, u: LabUnit, suggestions: List<String>, nav: SystemNav, ui: SystemUi,
+    lab: LabStore, ref: String, scope: kotlinx.coroutines.CoroutineScope, pins: List<ai.bench.app.data.Pin>,
+) {
+    when (e.act) {
+        Act.AskAbout -> nav.onCompose(ComposeTarget(unit = u), suggestions.first())
+        Act.AskUnit, Act.Compose, Act.NewConversation -> nav.onCompose(ComposeTarget(unit = u), "")
+        Act.Reply -> nav.onCompose(ComposeTarget(unit = u, replyTo = e.target), "")
+        Act.SetUp -> nav.onCompose(ComposeTarget(unit = u), setUpText(u))
+        Act.Resume -> act(lab, ref, "resume", null, scope, { ui.busy = it }) { ui.unit = it }
+        Act.Restore -> act(lab, ref, "restore", null, scope, { ui.busy = it }) { ui.unit = it }
+        Act.Pause -> ui.pausing = true
+        Act.Archive -> ui.archiving = true
+        Act.ShowFile -> ui.file = true
+        Act.OpenApp -> nav.onApp(e.target)
+        Act.OpenUnit -> if (e.target.isNotBlank()) nav.onUnit(e.target)
+        Act.OpenSession -> nav.onOpen(e.target)
+        Act.OpenConversations -> nav.onConversations()
+        Act.OpenHistory -> nav.onHistory()
+        Act.OpenNotes -> nav.onNotes()
+        Act.OpenCost -> nav.onCost()
+        Act.OpenJob, Act.OpenCheck -> ui.sheet = e
+        Act.Pin -> scope.launch { runCatching { lab.setPin("unit", u.ref, pins.none { it.kind == "unit" && it.id == u.ref }) }.onFailure { ui.error = it.message } }
+        Act.Back -> nav.onBack()
+        else -> {}
     }
 }
 
