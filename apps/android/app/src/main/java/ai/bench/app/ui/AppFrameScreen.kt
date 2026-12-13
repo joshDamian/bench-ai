@@ -107,15 +107,11 @@ fun AppFrameScreen(
         o?.let { AppGateway(store.api, unit?.ref ?: ref, it.unit?.slug ?: "", it.ticket) }
     }
     LaunchedEffect(gateway) { gateway?.start() }
+    // Each effect closes only its own gateway. The WebView is destroyed by its own view's
+    // onRelease below: reading `webView` here destroyed the new page when the gateway first
+    // arrived (the cleanup of the effect with no gateway ran after the new WebView was made).
     DisposableEffect(gateway) {
-        onDispose {
-            gateway?.close()
-            webView?.let { w ->
-                w.stopLoading()
-                w.destroy()
-            }
-            webView = null
-        }
+        onDispose { gateway?.close() }
     }
 
     Column(Modifier.fillMaxSize().background(c.bg)) {
@@ -129,7 +125,7 @@ fun AppFrameScreen(
             HealthDot(unit?.state, 8.dp)
             Text(
                 unit?.name ?: "App",
-                fontSize = Type.md, fontWeight = Weight.medium,
+                fontSize = Type.md, fontWeight = Weight.medium, color = c.text,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(start = Space.sm),
             )
@@ -187,6 +183,11 @@ fun AppFrameScreen(
                                 loadUrl(gateway.url(o?.let { startPath(it) } ?: "/"))
                             }
                         },
+                        onRelease = { w ->
+                            if (webView === w) webView = null
+                            w.stopLoading()
+                            w.destroy()
+                        },
                     )
                 }
             }
@@ -200,7 +201,7 @@ fun AppFrameScreen(
             )
             else if (opening || !loaded) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    Text(unit?.name ?: "App", fontSize = Type.lg, fontWeight = Weight.medium)
+                    Text(unit?.name ?: "App", fontSize = Type.lg, fontWeight = Weight.medium, color = c.text)
                     Text("Opening…", fontSize = Type.sm, color = c.muted)
                 }
             }
@@ -237,7 +238,7 @@ private fun DownState(
             Modifier.padding(Space.xl).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
-            Text("The $name is not answering", fontSize = Type.xl, fontWeight = Weight.medium)
+            Text("The $name is not answering", fontSize = Type.xl, fontWeight = Weight.medium, color = Bench.colors.text)
             Text(message, fontSize = Type.md, color = c.muted)
             if (w != null && w.state?.state != "kept") {
                 Text(
