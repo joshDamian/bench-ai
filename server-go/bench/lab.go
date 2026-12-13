@@ -475,6 +475,9 @@ type unitView struct {
 	Parts, Promises []*Obj
 	// Paused is set while the person has paused the System (lab_pause.go).
 	Paused *unitPause
+	// PausedWith is the System an App was paused together with; SystemPaused is a paused
+	// System that uses this App while the App was kept open.
+	PausedWith, SystemPaused *unitView
 	// WaitingOn is set while the Unit is degraded: the broken Units it uses (lab_deps.go).
 	WaitingOn []*unitView
 	attention int
@@ -531,7 +534,35 @@ func (r *Registry) views() []*unitView {
 		out = append(out, v)
 	}
 	applyDegraded(out)
+	applyAppPauses(out)
 	return out
+}
+
+// applyAppPauses ties each App to its System's pause: the System it was paused with, or, when
+// the person kept it open, the paused System that names it in `apps:`.
+func applyAppPauses(views []*unitView) {
+	byKey := map[string]*unitView{}
+	x := newUnitIndex(views)
+	for _, v := range views {
+		byKey[v.Key] = v
+	}
+	for _, v := range views {
+		if v.Paused != nil && v.Paused.With != "" {
+			v.PausedWith = byKey[v.Paused.With]
+		}
+	}
+	for _, sys := range views {
+		if sys.Paused == nil || sys.Kind == "app" {
+			continue
+		}
+		for _, a := range objStrings(sys.Declared, "apps") {
+			for _, app := range append(append([]*unitView{}, x.byID[a]...), x.bySlug[a]...) {
+				if app.Kind == "app" && app.Paused == nil && app.SystemPaused == nil {
+					app.SystemPaused = sys
+				}
+			}
+		}
+	}
 }
 
 type unitStateRow struct {
@@ -674,14 +705,27 @@ func (v *unitView) summary() *Obj {
 		"project", O("id", v.ProjectID, "name", v.ProjectName), "path", v.Path, "commit", v.Commit,
 		"git_hash", v.GitHash, "indexed_at", v.IndexedAt, "state", v.State, "valid", v.errors() == 0,
 		"attention", float64(v.attention), "problems", problemObjs(v.Problems), "counts", v.healthCounts(),
-		"paused", v.pausedObj(), "waiting_on", v.waitingOnObj(), "pulse", v.pulse())
+		"paused", v.pausedObj(), "system_paused", v.systemPausedObj(), "waiting_on", v.waitingOnObj(), "pulse", v.pulse())
 }
 
 func (v *unitView) pausedObj() any {
 	if v.Paused == nil {
 		return nil
 	}
-	return O("at", v.Paused.At, "by", v.Paused.By, "reason", v.Paused.Reason)
+	o := O("at", v.Paused.At, "by", v.Paused.By, "reason", v.Paused.Reason)
+	if w := v.PausedWith; w != nil {
+		o.Set("with", O("id", w.ID, "slug", w.Slug, "name", w.Name))
+	}
+	return o
+}
+
+// systemPausedObj names the paused System an open App belongs to, so the App can say so.
+func (v *unitView) systemPausedObj() any {
+	w := v.SystemPaused
+	if w == nil {
+		return nil
+	}
+	return O("id", w.ID, "slug", w.Slug, "name", w.Name, "at", w.Paused.At, "reason", w.Paused.Reason)
 }
 
 // unitIndex resolves references across the whole lab. A slug used in two projects is not

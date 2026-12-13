@@ -392,6 +392,21 @@ func (r *Registry) Takeover(ref, project, partName string, req TakeoverRequest, 
 		lp.root = strings.TrimSuffix(repo, "/")
 	}
 	lp.fingerprint = partFingerprint(lp)
+	if r.isPaused(v.Key) {
+		// A paused System stays paused: the part is Bench's now, but it is held stopped until
+		// the person resumes the System, which starts it with the rest.
+		r.upsertSupervised(lp, r.runnerName(), lp.spec(r.runnerName()).unitName())
+		r.markHold(lp, lp.spec(r.runnerName()).unitName(), true)
+		held := partState("down", "Held while "+u.Name+" is paused.", nil)
+		r.writePartStates([]partStateWrite{{key: v.Key, unitID: v.ID, unitName: v.Name, part: partName, state: held}})
+		r.recordPartEvent(lp, "unit.takeover", act, "Took over "+partName+" from cron. It stays stopped while "+u.Name+" is paused.",
+			O("commit", commit, "removed_cron", strs(oldCron), "backup", backup, "stopped", strs(stopped),
+				"unit_name", lp.spec(r.runnerName()).unitName(), "held_since", heldSince, "observed", observed, "path", v.Path,
+				"paused", true,
+				"undo", "Undo it with takeover_undo, or POST /api/v1/units/"+firstNonEmpty(v.Slug, v.ID)+"/parts/"+partName+"/takeover/undo."))
+		return O("unit", u.Name, "slug", u.Slug, "part", partName, "decision", "allow", "state", "down",
+			"detail", held.Str("detail"), "commit", commit, "removed_cron", strs(oldCron), "backup", backup), nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	state := r.runnerDo(ctx).Apply(ctx, lp.spec(r.runnerName()))
 	cancel()

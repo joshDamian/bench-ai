@@ -415,7 +415,7 @@ Each phase ships on its own and leaves the lab working.
 3. Promises in full and the App proxy. All check kinds with hysteresis, the per-App origins and tickets, and notifications from events.
 4. Clients. The new home and the Unit and App views on Mac and Android, after `Design-brief.md` is rewritten. A session linked to a Unit gets the Unit's runbook, recent events and promise states from the server when it starts (section 12), whoever starts it: a client, an agent or the API. Clients do not build this context themselves.
 5. Operators, types and workers. Operator agents that wake on events and write what they learn back into the runbook, the type library, and the native and launchd runners for workers and the Mac.
-6. Money Systems take-over. The Hyperliquid trader, the meme hunter and both FX nodes, each after its promises have held for 7 days under observation.
+6. Money Systems take-over. The Hyperliquid trader, the meme hunter and both FX nodes, each after its promises have held for 7 days under observation. (2026-12-13: Joshua chose to take all four over at once without the 7-day wait, with `force`, and to fix what breaks. Their Apps are taken over in the same step, so a pause can stop them.)
 
 ## 14a. Phase 5 design (2026-12-13)
 
@@ -465,6 +465,13 @@ Everything the design names that phases 1 to 5 left out, decided so it can be bu
 
 ### Manifest writes only through the gate
 - A session's `Write`, `Edit` or `MultiEdit` of a path that matches `.bench/units/*.yaml` or `.bench/types/*.yaml` is denied by the tool hook, with a message that points to `unit_apply`. A shell command that writes there is denied too, as far as a command line shows it.
+
+### Pausing a System (2026-12-13)
+A pause is the person's word for the whole System, so everything that belongs to it pauses with it.
+- Every `service` and `schedule` part is held stopped, agent parts start no new run, and promises are not checked. Resume starts them as the manifest declares them.
+- A part taken over while the System is paused is taken over (its cron line removed, its runner unit written) but held stopped, and Resume starts it with the rest. Bench never starts work in a paused System.
+- A part that is still `observed` keeps running where it runs: Bench does not own it. This is why the money Systems are taken over (phase 6): only a part Bench runs can be paused.
+- The person chooses, at each pause, what happens to the System's Apps (its `apps:`): `apps: keep` (the default) leaves them open and each one says its System is paused (`system_paused` on the App); `apps: stop` pauses each App with the System (`paused.with` names the System), and Resume of the System brings back exactly those Apps. `POST /api/v1/units/:id/pause` takes `{reason, apps}`.
 
 ### Undoing a takeover
 - `POST /api/v1/units/:id/parts/:p/takeover/undo` and the `takeover_undo` tool put the saved cron lines (or the old systemd unit) back, stop the part Bench started, and set the part back to `observed` in the manifest, in one step through the gate, with a `part.takeover_undone` event.

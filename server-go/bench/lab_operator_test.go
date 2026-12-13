@@ -226,7 +226,7 @@ func TestOperatorDoesNotWakeOutsideItsRules(t *testing.T) {
 		".bench/units/picky-one.yaml":    operatorOn(idOpD, "picky-one", "Picky one", "  wake: [part_crashed]\n"),
 		".bench/units/draft-one.yaml":    manifest(idOpE, "draft-one", "system", "draft", "Draft one") + "operator:\n  on: true\n",
 	})
-	if _, err := svc.Lab.Pause("paused-one", "testing", personActor()); err != nil {
+	if _, err := svc.Lab.Pause("paused-one", "testing", "", personActor()); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{idOpA, idOpB, idOpC, idOpD, idOpE} {

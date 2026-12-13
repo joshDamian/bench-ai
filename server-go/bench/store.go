@@ -174,6 +174,9 @@ func NewStore(root string) (*Store, error) {
 	if _, err := db.Exec(schema + labSchema + pauseSchema + operatorSchema + placementSchema + depsSchema + partRunSchema); err != nil {
 		return nil, err
 	}
+	// A pause can carry the System's Apps with it (lab_pause.go); older tables get the columns.
+	s.addColumn("unit_pauses", "apps", "TEXT")
+	s.addColumn("unit_pauses", "with_unit", "TEXT NOT NULL DEFAULT ''")
 	for _, col := range []string{"provider_model_id", "invocation_model_id", "display_name"} {
 		s.addColumn("models", col, "TEXT")
 	}

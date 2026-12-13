@@ -1644,7 +1644,7 @@ func (s *Server) labRoutes() {
 		if err := personOnly(c); err != nil {
 			return nil, err
 		}
-		return lab.Pause(c.params[0], c.body.Str("reason"), ctxtActor(c))
+		return lab.Pause(c.params[0], c.body.Str("reason"), c.body.Str("apps"), ctxtActor(c))
 	})
 	s.route("POST", "/api/v1/units/:id/resume", func(c *ctxt) (any, error) {
 		if err := personOnly(c); err != nil {
