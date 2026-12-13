@@ -36,7 +36,7 @@ The approved design lives in `Design-brief.md` (Home, a System, Conversations, t
 
 ## 2. What each screen must hold
 
-**R5. Every option, every state, the same essentials.** Home always offers: what needs you with its actions, every live automation by area, Not live yet, Apps, Code and knowledge, search, settings, and the composer. A missing essential in one state is a defect even when another state has it.
+**R5. Every option, every state, the same essentials.** Home always offers: what needs you with its actions, the busiest automations with "All automations · N" (every one, by area, a tap away), Not live yet (a line when there are any), Apps with "All Apps · N", Code and knowledge with "All code · N", search, settings, and the composer (Design-brief.md, "One rule for every section"). A missing essential in one state is a defect even when another state has it.
 
 *Check:* the exhaustive spec test asserts each screen's required elements in every state of its domain.
 
