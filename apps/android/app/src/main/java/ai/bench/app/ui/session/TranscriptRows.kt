@@ -85,7 +85,7 @@ fun TranscriptRow(row: Row, cwd: String, thinking: Map<String, String>, onOpenTh
 
 /** What a message's long-press menu and Quote can do; the session screen provides them. */
 class MessageActions(val quote: (String) -> Unit = {}, val retry: (String) -> Unit = {})
-val LocalMessageActions = androidx.compose.runtime.staticCompositionLocalOf { MessageActions() }
+val LocalMessageActions = androidx.compose.runtime.staticCompositionLocalOf { MessageActions() } // ui-lint: allow token-locals passes message actions down the tree, not a palette
 
 /** "> " before each line, then a blank line to write under. */
 fun quoted(text: String) = text.trim().lines().joinToString("\n") { "> $it" } + "\n\n"

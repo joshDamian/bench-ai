@@ -29,7 +29,20 @@ object Bench {
 
 /** The spacing scale (web/app.css --space-*). */
 object Space {
+    val hair = 1.dp
+    val xxs = 2.dp
     val xs = 4.dp
+    val s6 = 6.dp
+    val s10 = 10.dp
+    val s14 = 14.dp
+    val s18 = 18.dp
+    val s20 = 20.dp
+    val s22 = 22.dp
+    val section = 28.dp
+    /** Where a row's divider starts in a group: after its glyph. */
+    val rowInset = 46.dp
+    /** A Needs-you card's lines start under its headline, after the glyph. */
+    val needInset = 32.dp
     val sm = 8.dp
     val md = 12.dp
     val lg = 16.dp
@@ -46,6 +59,81 @@ object Type {
     val xl = 20.sp
     val xxl = 28.sp
 }
+
+/** The token weights (design-tokens.json font.weight): regular 400, medium 600, bold 650. */
+object Weight {
+    val regular = FontWeight.Normal
+    val medium = FontWeight(600)
+    /** The page title only, once per screen (UI-RULES R15). */
+    val bold = FontWeight(650)
+}
+
+/** Line heights for the token sizes, for text that wraps. */
+object Leading {
+    val xs = 15.sp
+    val sm = 17.sp
+    val md = 20.sp
+    val lg = 22.sp
+    val xl = 26.sp
+    val xxl = 34.sp
+}
+
+/** Fixed sizes of controls and marks: icons, glyphs, buttons, the composer pill. */
+object Size {
+    val hairline = 1.dp
+    val ring = 1.5.dp
+    val iconButton = 38.dp
+    val icon = 18.dp
+    val iconSm = 16.dp
+    val iconXs = 14.dp
+    val glyph = 18.dp
+    val glyphLg = 20.dp
+    val dot = 8.dp
+    val appIcon = 56.dp
+    val appIconLabel = 76.dp
+    val appIconSm = 22.dp
+    val row = 62.dp
+    val rowDense = 56.dp
+    val button = 36.dp
+    val buttonSm = 34.dp
+    val chip = 30.dp
+    val pill = 56.dp
+    val pillButton = 40.dp
+    val tool = 38.dp
+    val send = 38.dp
+    val modelChip = 34.dp
+    val stepNumber = 22.dp
+    val badge = 18.dp
+    val thumb = 64.dp
+    val fileCard = 64.dp
+    val fileIcon = 30.dp
+    val removeDot = 20.dp
+    val grab = 36.dp
+    val grabHeight = 5.dp
+    val fade = 96.dp
+    val pillGap = 92.dp
+    val sheetMaxText = 160.dp
+    val shadow = 14.dp
+    val shadowSoft = 8.dp
+}
+
+/** How strongly a theme colour is laid over a surface: a soft fill, a hairline, a shadow. */
+object Tint {
+    const val fill = 0.07f
+    const val soft = 0.12f
+    const val line = 0.3f
+    const val shadow = 0.22f
+    const val fade = 0.92f
+}
+
+/** The App icons' colours, the same six and in the same order as the Mac (Theme.swift). */
+val appTints: List<androidx.compose.ui.graphics.Color> = listOf(
+    androidx.compose.ui.graphics.Color(0xFF2F6BE0), androidx.compose.ui.graphics.Color(0xFF1F9D55), androidx.compose.ui.graphics.Color(0xFFB7791F),
+    androidx.compose.ui.graphics.Color(0xFF7C4DDB), androidx.compose.ui.graphics.Color(0xFF138A8A), androidx.compose.ui.graphics.Color(0xFF4A4F5A),
+)
+
+/** An App's colour by its rank (data/lab/Spec.kt, appTintIndex): the same on the Mac. */
+fun appTint(index: Int): androidx.compose.ui.graphics.Color = appTints[Math.floorMod(index, appTints.size)]
 
 val Mono = FontFamily.Monospace
 

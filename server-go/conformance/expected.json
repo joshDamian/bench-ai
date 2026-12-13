@@ -388,6 +388,188 @@
       ]
      },
      {
+      "id": "anthropic-claude-code-sonia",
+      "name": "Claude Login (Sonia)",
+      "kind": "claude-code",
+      "enabled": true,
+      "config": {
+       "billingMode": "subscription",
+       "claudeConfigDir": "~/.claude-sonia"
+      },
+      "ready": false,
+      "reason": "Not logged in: run CLAUDE_CONFIG_DIR=~/.claude-sonia claude, then /login.",
+      "models": [
+       {
+        "id": "anthropic-sonia:claude-fable-5-1",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-fable-5-1",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 10,
+        "output_cost_per_mtok": 50,
+        "cache_read_cost_per_mtok": 0.25,
+        "cache_write_cost_per_mtok": 20,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-09-27",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-fable-5-1",
+        "invocation_model_id": "claude-fable-5-1",
+        "display_name": "Claude Fable 5.1"
+       },
+       {
+        "id": "anthropic-sonia:claude-haiku-4-5-20251001",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-haiku-4-5-20251001",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 200000,
+        "input_cost_per_mtok": 1,
+        "output_cost_per_mtok": 5,
+        "cache_read_cost_per_mtok": 0.1,
+        "cache_write_cost_per_mtok": 2,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-10-05",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-haiku-4-5-20251001",
+        "invocation_model_id": "claude-haiku-4-5-20251001",
+        "display_name": "Claude Haiku 4.5"
+       },
+       {
+        "id": "anthropic-sonia:claude-opus-4-8",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-opus-4-8",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 5,
+        "output_cost_per_mtok": 25,
+        "cache_read_cost_per_mtok": 0.5,
+        "cache_write_cost_per_mtok": 10,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-08-24",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-opus-4-8",
+        "invocation_model_id": "claude-opus-4-8",
+        "display_name": "Claude Opus 4.8"
+       },
+       {
+        "id": "anthropic-sonia:claude-opus-5",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-opus-5",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 5,
+        "output_cost_per_mtok": 25,
+        "cache_read_cost_per_mtok": 0.5,
+        "cache_write_cost_per_mtok": 10,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-08-24",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-opus-5",
+        "invocation_model_id": "claude-opus-5",
+        "display_name": "Claude Opus 5"
+       },
+       {
+        "id": "anthropic-sonia:claude-opus-5-5",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-opus-5-5",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 4,
+        "output_cost_per_mtok": 20,
+        "cache_read_cost_per_mtok": 0.2,
+        "cache_write_cost_per_mtok": 8,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-09-27",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-opus-5-5",
+        "invocation_model_id": "claude-opus-5-5",
+        "display_name": "Claude Opus 5.5"
+       },
+       {
+        "id": "anthropic-sonia:claude-sonnet-4-6",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-sonnet-4-6",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 3,
+        "output_cost_per_mtok": 15,
+        "cache_read_cost_per_mtok": 0.3,
+        "cache_write_cost_per_mtok": 6,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-05-12",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-sonnet-4-6",
+        "invocation_model_id": "claude-sonnet-4-6",
+        "display_name": "Claude Sonnet 4.6"
+       },
+       {
+        "id": "anthropic-sonia:claude-sonnet-5",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-sonnet-5",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 2,
+        "output_cost_per_mtok": 10,
+        "cache_read_cost_per_mtok": 0.2,
+        "cache_write_cost_per_mtok": 4,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-08-10",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-sonnet-5",
+        "invocation_model_id": "claude-sonnet-5",
+        "display_name": "Claude Sonnet 5"
+       },
+       {
+        "id": "anthropic-sonia:claude-sonnet-5-5",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-sonnet-5-5",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 2,
+        "output_cost_per_mtok": 10,
+        "cache_read_cost_per_mtok": 0.2,
+        "cache_write_cost_per_mtok": 4,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-10-03",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-sonnet-5-5",
+        "invocation_model_id": "claude-sonnet-5-5",
+        "display_name": "Claude Sonnet 5.5"
+       }
+      ]
+     },
+     {
       "id": "deepseek-claude-code",
       "name": "DeepSeek",
       "kind": "deepseek",
@@ -1215,6 +1397,188 @@
       ]
      },
      {
+      "id": "anthropic-claude-code-sonia",
+      "name": "Claude Login (Sonia)",
+      "kind": "claude-code",
+      "enabled": true,
+      "config": {
+       "billingMode": "subscription",
+       "claudeConfigDir": "~/.claude-sonia"
+      },
+      "ready": false,
+      "reason": "Not logged in: run CLAUDE_CONFIG_DIR=~/.claude-sonia claude, then /login.",
+      "models": [
+       {
+        "id": "anthropic-sonia:claude-fable-5-1",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-fable-5-1",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 10,
+        "output_cost_per_mtok": 50,
+        "cache_read_cost_per_mtok": 0.25,
+        "cache_write_cost_per_mtok": 20,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-09-27",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-fable-5-1",
+        "invocation_model_id": "claude-fable-5-1",
+        "display_name": "Claude Fable 5.1"
+       },
+       {
+        "id": "anthropic-sonia:claude-haiku-4-5-20251001",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-haiku-4-5-20251001",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 200000,
+        "input_cost_per_mtok": 1,
+        "output_cost_per_mtok": 5,
+        "cache_read_cost_per_mtok": 0.1,
+        "cache_write_cost_per_mtok": 2,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-10-05",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-haiku-4-5-20251001",
+        "invocation_model_id": "claude-haiku-4-5-20251001",
+        "display_name": "Claude Haiku 4.5"
+       },
+       {
+        "id": "anthropic-sonia:claude-opus-4-8",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-opus-4-8",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 5,
+        "output_cost_per_mtok": 25,
+        "cache_read_cost_per_mtok": 0.5,
+        "cache_write_cost_per_mtok": 10,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-08-24",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-opus-4-8",
+        "invocation_model_id": "claude-opus-4-8",
+        "display_name": "Claude Opus 4.8"
+       },
+       {
+        "id": "anthropic-sonia:claude-opus-5",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-opus-5",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 5,
+        "output_cost_per_mtok": 25,
+        "cache_read_cost_per_mtok": 0.5,
+        "cache_write_cost_per_mtok": 10,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-08-24",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-opus-5",
+        "invocation_model_id": "claude-opus-5",
+        "display_name": "Claude Opus 5"
+       },
+       {
+        "id": "anthropic-sonia:claude-opus-5-5",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-opus-5-5",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 4,
+        "output_cost_per_mtok": 20,
+        "cache_read_cost_per_mtok": 0.2,
+        "cache_write_cost_per_mtok": 8,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-09-27",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-opus-5-5",
+        "invocation_model_id": "claude-opus-5-5",
+        "display_name": "Claude Opus 5.5"
+       },
+       {
+        "id": "anthropic-sonia:claude-sonnet-4-6",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-sonnet-4-6",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 3,
+        "output_cost_per_mtok": 15,
+        "cache_read_cost_per_mtok": 0.3,
+        "cache_write_cost_per_mtok": 6,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-05-12",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-sonnet-4-6",
+        "invocation_model_id": "claude-sonnet-4-6",
+        "display_name": "Claude Sonnet 4.6"
+       },
+       {
+        "id": "anthropic-sonia:claude-sonnet-5",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-sonnet-5",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 2,
+        "output_cost_per_mtok": 10,
+        "cache_read_cost_per_mtok": 0.2,
+        "cache_write_cost_per_mtok": 4,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-08-10",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-sonnet-5",
+        "invocation_model_id": "claude-sonnet-5",
+        "display_name": "Claude Sonnet 5"
+       },
+       {
+        "id": "anthropic-sonia:claude-sonnet-5-5",
+        "provider_id": "anthropic-claude-code-sonia",
+        "name": "claude-sonnet-5-5",
+        "capabilities": "[]",
+        "speed": null,
+        "cost": null,
+        "quality": null,
+        "context_length": 1000000,
+        "input_cost_per_mtok": 2,
+        "output_cost_per_mtok": 10,
+        "cache_read_cost_per_mtok": 0.2,
+        "cache_write_cost_per_mtok": 4,
+        "pricing_source": "Anthropic official pricing",
+        "pricing_updated_at": "2026-10-03",
+        "billing_mode": "subscription",
+        "enabled": true,
+        "provider_model_id": "claude-sonnet-5-5",
+        "invocation_model_id": "claude-sonnet-5-5",
+        "display_name": "Claude Sonnet 5.5"
+       }
+      ]
+     },
+     {
       "id": "deepseek-claude-code",
       "name": "DeepSeek",
       "kind": "deepseek",
@@ -2015,6 +2379,188 @@
       {
        "id": "anthropic:claude-sonnet-5-5",
        "provider_id": "anthropic-claude-code",
+       "name": "claude-sonnet-5-5",
+       "capabilities": "[]",
+       "speed": null,
+       "cost": null,
+       "quality": null,
+       "context_length": 1000000,
+       "input_cost_per_mtok": 2,
+       "output_cost_per_mtok": 10,
+       "cache_read_cost_per_mtok": 0.2,
+       "cache_write_cost_per_mtok": 4,
+       "pricing_source": "Anthropic official pricing",
+       "pricing_updated_at": "2026-10-03",
+       "billing_mode": "subscription",
+       "enabled": true,
+       "provider_model_id": "claude-sonnet-5-5",
+       "invocation_model_id": "claude-sonnet-5-5",
+       "display_name": "Claude Sonnet 5.5"
+      }
+     ]
+    },
+    {
+     "id": "anthropic-claude-code-sonia",
+     "name": "Claude Login (Sonia)",
+     "kind": "claude-code",
+     "enabled": true,
+     "config": {
+      "billingMode": "subscription",
+      "claudeConfigDir": "~/.claude-sonia"
+     },
+     "ready": false,
+     "reason": "Not logged in: run CLAUDE_CONFIG_DIR=~/.claude-sonia claude, then /login.",
+     "models": [
+      {
+       "id": "anthropic-sonia:claude-fable-5-1",
+       "provider_id": "anthropic-claude-code-sonia",
+       "name": "claude-fable-5-1",
+       "capabilities": "[]",
+       "speed": null,
+       "cost": null,
+       "quality": null,
+       "context_length": 1000000,
+       "input_cost_per_mtok": 10,
+       "output_cost_per_mtok": 50,
+       "cache_read_cost_per_mtok": 0.25,
+       "cache_write_cost_per_mtok": 20,
+       "pricing_source": "Anthropic official pricing",
+       "pricing_updated_at": "2026-09-27",
+       "billing_mode": "subscription",
+       "enabled": true,
+       "provider_model_id": "claude-fable-5-1",
+       "invocation_model_id": "claude-fable-5-1",
+       "display_name": "Claude Fable 5.1"
+      },
+      {
+       "id": "anthropic-sonia:claude-haiku-4-5-20251001",
+       "provider_id": "anthropic-claude-code-sonia",
+       "name": "claude-haiku-4-5-20251001",
+       "capabilities": "[]",
+       "speed": null,
+       "cost": null,
+       "quality": null,
+       "context_length": 200000,
+       "input_cost_per_mtok": 1,
+       "output_cost_per_mtok": 5,
+       "cache_read_cost_per_mtok": 0.1,
+       "cache_write_cost_per_mtok": 2,
+       "pricing_source": "Anthropic official pricing",
+       "pricing_updated_at": "2026-10-05",
+       "billing_mode": "subscription",
+       "enabled": true,
+       "provider_model_id": "claude-haiku-4-5-20251001",
+       "invocation_model_id": "claude-haiku-4-5-20251001",
+       "display_name": "Claude Haiku 4.5"
+      },
+      {
+       "id": "anthropic-sonia:claude-opus-4-8",
+       "provider_id": "anthropic-claude-code-sonia",
+       "name": "claude-opus-4-8",
+       "capabilities": "[]",
+       "speed": null,
+       "cost": null,
+       "quality": null,
+       "context_length": 1000000,
+       "input_cost_per_mtok": 5,
+       "output_cost_per_mtok": 25,
+       "cache_read_cost_per_mtok": 0.5,
+       "cache_write_cost_per_mtok": 10,
+       "pricing_source": "Anthropic official pricing",
+       "pricing_updated_at": "2026-08-24",
+       "billing_mode": "subscription",
+       "enabled": true,
+       "provider_model_id": "claude-opus-4-8",
+       "invocation_model_id": "claude-opus-4-8",
+       "display_name": "Claude Opus 4.8"
+      },
+      {
+       "id": "anthropic-sonia:claude-opus-5",
+       "provider_id": "anthropic-claude-code-sonia",
+       "name": "claude-opus-5",
+       "capabilities": "[]",
+       "speed": null,
+       "cost": null,
+       "quality": null,
+       "context_length": 1000000,
+       "input_cost_per_mtok": 5,
+       "output_cost_per_mtok": 25,
+       "cache_read_cost_per_mtok": 0.5,
+       "cache_write_cost_per_mtok": 10,
+       "pricing_source": "Anthropic official pricing",
+       "pricing_updated_at": "2026-08-24",
+       "billing_mode": "subscription",
+       "enabled": true,
+       "provider_model_id": "claude-opus-5",
+       "invocation_model_id": "claude-opus-5",
+       "display_name": "Claude Opus 5"
+      },
+      {
+       "id": "anthropic-sonia:claude-opus-5-5",
+       "provider_id": "anthropic-claude-code-sonia",
+       "name": "claude-opus-5-5",
+       "capabilities": "[]",
+       "speed": null,
+       "cost": null,
+       "quality": null,
+       "context_length": 1000000,
+       "input_cost_per_mtok": 4,
+       "output_cost_per_mtok": 20,
+       "cache_read_cost_per_mtok": 0.2,
+       "cache_write_cost_per_mtok": 8,
+       "pricing_source": "Anthropic official pricing",
+       "pricing_updated_at": "2026-09-27",
+       "billing_mode": "subscription",
+       "enabled": true,
+       "provider_model_id": "claude-opus-5-5",
+       "invocation_model_id": "claude-opus-5-5",
+       "display_name": "Claude Opus 5.5"
+      },
+      {
+       "id": "anthropic-sonia:claude-sonnet-4-6",
+       "provider_id": "anthropic-claude-code-sonia",
+       "name": "claude-sonnet-4-6",
+       "capabilities": "[]",
+       "speed": null,
+       "cost": null,
+       "quality": null,
+       "context_length": 1000000,
+       "input_cost_per_mtok": 3,
+       "output_cost_per_mtok": 15,
+       "cache_read_cost_per_mtok": 0.3,
+       "cache_write_cost_per_mtok": 6,
+       "pricing_source": "Anthropic official pricing",
+       "pricing_updated_at": "2026-05-12",
+       "billing_mode": "subscription",
+       "enabled": true,
+       "provider_model_id": "claude-sonnet-4-6",
+       "invocation_model_id": "claude-sonnet-4-6",
+       "display_name": "Claude Sonnet 4.6"
+      },
+      {
+       "id": "anthropic-sonia:claude-sonnet-5",
+       "provider_id": "anthropic-claude-code-sonia",
+       "name": "claude-sonnet-5",
+       "capabilities": "[]",
+       "speed": null,
+       "cost": null,
+       "quality": null,
+       "context_length": 1000000,
+       "input_cost_per_mtok": 2,
+       "output_cost_per_mtok": 10,
+       "cache_read_cost_per_mtok": 0.2,
+       "cache_write_cost_per_mtok": 4,
+       "pricing_source": "Anthropic official pricing",
+       "pricing_updated_at": "2026-08-10",
+       "billing_mode": "subscription",
+       "enabled": true,
+       "provider_model_id": "claude-sonnet-5",
+       "invocation_model_id": "claude-sonnet-5",
+       "display_name": "Claude Sonnet 5"
+      },
+      {
+       "id": "anthropic-sonia:claude-sonnet-5-5",
+       "provider_id": "anthropic-claude-code-sonia",
        "name": "claude-sonnet-5-5",
        "capabilities": "[]",
        "speed": null,
@@ -3126,6 +3672,8 @@
     "seen_at": null,
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -3174,6 +3722,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -3360,6 +3910,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -3407,6 +3959,8 @@
     "seen_at": "<seen_at>",
     "pinned": true,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -3454,6 +4008,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -3911,6 +4467,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -3966,6 +4524,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -4013,6 +4573,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -4073,6 +4635,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -4133,6 +4697,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -4180,6 +4746,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -4259,6 +4827,8 @@
     "seen_at": null,
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -4301,6 +4871,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -4575,6 +5147,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -4748,6 +5322,8 @@
       "seen_at": null,
       "pinned": false,
       "schedule_id": null,
+      "unit_id": null,
+      "unit_context": null,
       "budget": null,
       "capped": false,
       "next_steps": null
@@ -5238,6 +5814,8 @@
       "seen_at": null,
       "pinned": false,
       "schedule_id": null,
+      "unit_id": null,
+      "unit_context": null,
       "budget": null,
       "capped": false,
       "next_steps": null
@@ -5334,6 +5912,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -5465,6 +6045,8 @@
     "seen_at": null,
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -5513,6 +6095,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -5544,6 +6128,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -5581,6 +6167,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -5618,6 +6206,8 @@
      "seen_at": "<seen_at>",
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -5668,6 +6258,8 @@
     "seen_at": null,
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -5735,6 +6327,8 @@
     "seen_at": null,
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -5782,7 +6376,7 @@
       "content": [
        {
         "type": "text",
-        "text": "Nothing is waiting on the person.\nNo other session is working.\n\nProjects (2):\n- Fresh One (<id2>:8): 0 active tasks, 0 open sessions\n- repo (<id1>:8): 1 active task, 2 open sessions\n\nDefaults for new sessions: Anthropic (Claude login), its default model, default mode.\nEnabled but cannot run: Anthropic (Claude login 2) (Not logged in: run CLAUDE_CONFIG_DIR=~/.claude-2 claude, then /login.)"
+        "text": "Nothing is waiting on the person.\nNo other session is working.\n\nProjects (2):\n- Fresh One (<id2>:8): 0 active tasks, 0 open sessions\n- repo (<id1>:8): 1 active task, 2 open sessions\n\nDefaults for new sessions: Anthropic (Claude login), its default model, default mode.\nEnabled but cannot run: Anthropic (Claude login 2) (Not logged in: run CLAUDE_CONFIG_DIR=~/.claude-2 claude, then /login.); Claude Login (Sonia) (Not logged in: run CLAUDE_CONFIG_DIR=~/.claude-sonia claude, then /login.)"
        }
       ],
       "parent": null,
@@ -6240,6 +6834,8 @@
     "seen_at": null,
     "pinned": false,
     "schedule_id": "<id14>",
+    "unit_id": null,
+    "unit_context": null,
     "budget": 2,
     "capped": false,
     "next_steps": null
@@ -6288,6 +6884,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": "<id14>",
+     "unit_id": null,
+     "unit_context": null,
      "budget": 2,
      "capped": false,
      "next_steps": null
@@ -6489,6 +7087,8 @@
     "seen_at": null,
     "pinned": false,
     "schedule_id": "<id17>",
+    "unit_id": null,
+    "unit_context": null,
     "budget": 2,
     "capped": false,
     "next_steps": null
@@ -7115,6 +7715,8 @@
      "seen_at": null,
      "pinned": false,
      "schedule_id": null,
+     "unit_id": null,
+     "unit_context": null,
      "budget": null,
      "capped": false,
      "next_steps": null
@@ -7454,6 +8056,8 @@
     "seen_at": "<seen_at>",
     "pinned": false,
     "schedule_id": null,
+    "unit_id": null,
+    "unit_context": null,
     "budget": null,
     "capped": false,
     "next_steps": null
@@ -7616,7 +8220,9 @@
        "broken": 0,
        "recovering": 0,
        "unknown": 0
-      }
+      },
+      "paused": null,
+      "pulse": null
      },
      {
       "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
@@ -7651,7 +8257,9 @@
        "broken": 0,
        "recovering": 0,
        "unknown": 0
-      }
+      },
+      "paused": null,
+      "pulse": null
      }
     ],
     "count": 2,
@@ -7714,6 +8322,10 @@
      "supervise_every_seconds": 15,
      "supervise_error": "",
      "supervising": false
+    },
+    "spend": {
+     "today": 0.01,
+     "sessions": 7
     }
    },
    "headers": {
@@ -7763,7 +8375,9 @@
        "broken": 0,
        "recovering": 0,
        "unknown": 0
-      }
+      },
+      "paused": null,
+      "pulse": null
      },
      {
       "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
@@ -7798,7 +8412,9 @@
        "broken": 0,
        "recovering": 0,
        "unknown": 0
-      }
+      },
+      "paused": null,
+      "pulse": null
      }
     ],
     "count": 2,
@@ -7861,6 +8477,10 @@
      "supervise_every_seconds": 15,
      "supervise_error": "",
      "supervising": false
+    },
+    "spend": {
+     "today": 0.01,
+     "sessions": 7
     }
    },
    "headers": {
@@ -7910,7 +8530,9 @@
        "broken": 0,
        "recovering": 0,
        "unknown": 0
-      }
+      },
+      "paused": null,
+      "pulse": null
      }
     ],
     "count": 1,
@@ -7973,6 +8595,10 @@
      "supervise_every_seconds": 15,
      "supervise_error": "",
      "supervising": false
+    },
+    "spend": {
+     "today": 0.01,
+     "sessions": 7
     }
    },
    "headers": {
@@ -8021,6 +8647,8 @@
      "recovering": 0,
      "unknown": 0
     },
+    "paused": null,
+    "pulse": null,
     "declared": {
      "schema": "bench/unit@1",
      "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
@@ -8127,6 +8755,8 @@
      "recovering": 0,
      "unknown": 0
     },
+    "paused": null,
+    "pulse": null,
     "declared": {
      "schema": "bench/unit@1",
      "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",
@@ -8490,6 +9120,10 @@
          ],
          "description": "What kind of part it is."
         },
+        "title": {
+         "type": "string",
+         "description": "A short name for people, such as \"Launch stream\". The part's key is used when it has none."
+        },
         "says": {
          "type": "string",
          "description": "One line on what the part does."
@@ -8811,6 +9445,22 @@
       "type": "string",
       "description": "A path inside the repository."
      },
+     "budget": {
+      "type": "object",
+      "properties": {
+       "money_per_day": {
+        "type": "number",
+        "description": "Dollars a day, across its sessions."
+       },
+       "tokens_per_day": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Model tokens a day, across its sessions."
+       }
+      },
+      "additionalProperties": true,
+      "description": "What the unit may spend; its work sessions are counted against it."
+     },
      "operator": {
       "type": "object",
       "properties": {
@@ -9099,6 +9749,8 @@
      "recovering": 0,
      "unknown": 0
     },
+    "paused": null,
+    "pulse": null,
     "declared": {
      "schema": "bench/unit@1",
      "id": "01JQZ8V0M3X9K7C4T2R6B8N1DA",

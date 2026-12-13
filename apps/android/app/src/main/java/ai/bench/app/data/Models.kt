@@ -84,12 +84,18 @@ data class Session(
     val pinned: Boolean = false,
     /** The schedule that started it, if one did. */
     val schedule_id: String? = null,
+    /** The System or App it worked on: it is listed under that Unit's Work sessions. */
+    val unit_id: String? = null,
     /** The most one query of an unattended run may spend, in USD. */
     val budget: Double? = null,
     /** It stopped at its budget and waits for the person. */
     val capped: Boolean = false,
     /** The "Then: …" steps its last reply offered. */
     val next_steps: List<String>? = null,
+    /** What the server gave a session on a Unit when it started. */
+    val unit_context: UnitContextSummary? = null,
+    /** The agent's last words (GET /api/v1/units/:id/sessions only). */
+    val last_said: String? = null,
 ) {
     /** Changed since the person last looked: a reply, a finish, an error. */
     val unseen get() = seen_at == null || updated_at > seen_at
@@ -306,6 +312,10 @@ data class SessionEvent(
     val data: JsonElement? = null,
     val created_at: String = "",
 )
+
+/** "Started from its notes, 3 checks and 20 events". */
+@Serializable
+data class UnitContextSummary(val notes: Boolean = false, val checks: Int = 0, val events: Int = 0)
 
 @Serializable
 data class Approval(

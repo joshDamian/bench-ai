@@ -7,14 +7,16 @@ import SwiftUI
 extension AppModel {
     /// Keeps the tabs in step with the selection: the tab you're in now shows it.
     func follow(_ old: String?, _ new: String?) {
-        guard let new else { return }
-        if tabs.contains(new) { return }
-        if let old, let i = tabs.firstIndex(of: old) { tabs[i] = new } else { tabs.append(new) }
+        // One page at a time: the saved list holds only what is shown, for windows that
+        // read it as "where you left off".
+        if let new { tabs = [new] }
     }
 
-    /// The project a tab's item belongs to, if any.
+    /// The project a tab's item belongs to, if any. Lab pages are one place of their own, so
+    /// stepping from the Lab home into a Unit or an App stays in one tab.
     func projectOf(_ id: String?) -> String? {
         guard let id, let store else { return nil }
+        if id == Place.lab.rawValue || id.hasPrefix("unit:") || id.hasPrefix("app:") { return "lab" }
         if id.hasPrefix("project:") { return String(id.dropFirst(8)) }
         if id.hasPrefix("files:") { return String(id.dropFirst(6)) }
         // Notes of no project count as one place, so stepping through them shares a tab.
@@ -33,30 +35,20 @@ extension AppModel {
     /// tab already shows, it takes that tab's place, so stepping through a project's sessions
     /// stays in one tab; from another project it gets a tab of its own; one already open in a
     /// tab is switched to.
-    func go(_ id: String) {
-        if tabs.contains(id) || !tabInUse { selection = id; return }
-        let here = projectOf(selection), there = projectOf(id)
-        if here != nil && here == there { selection = id } else { openTab(id) }
-    }
+    /// In the lab shell every move is a step on one path: Back returns. There are no tabs to
+    /// choose between (Design-brief.md, "The lab shell").
+    func go(_ id: String) { selection = id }
 
-    /// New work - a task, a session in the checkout - never replaces what the tab shows.
-    func openNew(_ id: String) {
-        if tabInUse && selection != id { openTab(id) } else { selection = id }
-    }
+    func openNew(_ id: String) { selection = id }
 
-    func openTab(_ id: String? = nil) {
-        let target = id ?? Place.all.rawValue
-        if tabs.contains(target) { selection = target; return }
-        let at = (selection.flatMap { tabs.firstIndex(of: $0) } ?? tabs.count - 1) + 1
-        tabs.insert(target, at: min(max(at, 0), tabs.count))
-        selection = target
-    }
+    func goLab(_ id: String) { selection = id }
 
+    func openTab(_ id: String? = nil) { selection = id ?? Place.lab.rawValue }
+
+    /// What a closed page kept - its transcript, its terminal connections - is let go.
     func closeTab(_ id: String? = nil) {
-        guard let id = id ?? selection, let i = tabs.firstIndex(of: id) else { return }
-        if tabs.count <= 1 { NSApp.keyWindow?.performClose(nil); return }
-        tabs.remove(at: i)
-        if selection == id { selection = tabs[min(i, tabs.count - 1)] }
+        guard let id = id ?? selection else { return }
+        if selection == id { goBack() }
         if split == id { split = nil }
         // What was kept for the tab - its transcript, its terminal connections - goes with it.
         if id.hasPrefix("task:"), let store {
@@ -67,9 +59,9 @@ extension AppModel {
         RemoteShell.release(matching: id.replacingOccurrences(of: #"^(task|project|files):"#, with: "", options: .regularExpression))
     }
 
-    /// ⌃↑ / ⌃↓: the rail's next or previous entry, Inbox first and Ask Bench last.
+    /// ⌃↑ / ⌃↓: the rail's next or previous entry, the Lab first, Inbox after it and Ask Bench last.
     func stepRail(_ step: Int) {
-        let order = ["inbox", "notes"] + (store?.projects.map(\.id) ?? []) + ["ask"]
+        let order = ["lab", "inbox", "notes"] + (store?.projects.map(\.id) ?? []) + ["ask"]
         let i = order.firstIndex(of: rail) ?? 0
         rail = order[max(0, min(order.count - 1, i + step))]
     }
@@ -184,6 +176,12 @@ private struct TabChip: View {
     /// The tab's title, where it is, and its state mark.
     private func describe() -> (String, String, Mark) {
         if let p = Place(rawValue: id) { return (p.title, "", .idle) }
+        if id.hasPrefix("unit:") || id.hasPrefix("app:") {
+            let isApp = id.hasPrefix("app:")
+            let ref = String(id.dropFirst(isApp ? 4 : 5))
+            let u = model.lab?.find(ref)
+            return (u?.name ?? (isApp ? "App" : "Unit"), isApp ? "App" : "Lab", labMarkFor(u?.state))
+        }
         if id.hasPrefix("research:") { return (question(store.session(String(id.dropFirst(9)))?.title ?? "Research"), "Research", .idle) }
         if id.hasPrefix("files:") { return ("Files", store.project(String(id.dropFirst(6)))?.name ?? "", .idle) }
         if let n = NoteRef(tab: id) {

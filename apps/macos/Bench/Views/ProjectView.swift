@@ -16,21 +16,53 @@ struct ProjectView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmRemove = false
+    @State private var section: ProjectSection = .tasks
 
     private var project: Project? { store.project(projectId) }
+
+    /// What this code becomes: the Systems and Apps whose manifests live here, with their
+    /// health, each a way to its page (Design-brief.md, "View: a Project").
+    @ViewBuilder private var ships: some View {
+        if let lab = app.lab, !lab.ships(project: projectId).isEmpty {
+            WrapLayout {
+                Text("Ships").font(.system(size: TypeScale.xs, weight: .semibold)).foregroundStyle(theme.colors.muted)
+                    .frame(height: 26)
+                    .padding(.trailing, 4)
+                ForEach(lab.ships(project: projectId)) { u in
+                    Button { app.go(u.isApp ? "app:\(u.ref)" : "unit:\(u.ref)") } label: {
+                        HStack(spacing: 6) {
+                            HealthDot(state: u.state, size: 7).frame(width: 8)
+                            Text(u.name).font(.system(size: TypeScale.sm))
+                            Text(u.isDraft ? "Not live yet" : kindLabel(u.kind)).font(.system(size: TypeScale.xs)).foregroundStyle(theme.colors.muted)
+                        }
+                        .padding(.horizontal, 10).frame(height: 26)
+                        .background(theme.colors.fill(0.05), in: Capsule())
+                        .overlay(Capsule().strokeBorder(theme.colors.fill(0.1)))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
     private func newest(_ a: BenchTask, _ b: BenchTask) -> Bool { (a.updated_at ?? "") > (b.updated_at ?? "") }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            if app.showTerminal {
-                VSplitView {
-                    content.frame(minHeight: 260)
-                    RemoteTerminalView(store: store, query: "project=\(BenchAPI.enc(projectId))", place: project?.path ?? "Checkout", onClose: { app.showTerminal = false })
-                        .frame(minHeight: 140, idealHeight: 250)
+        // The same shape as a System: a section list, then the section (Design-brief.md,
+        // "View: a Project").
+        HStack(spacing: 0) {
+            sectionList
+            Rectangle().fill(theme.colors.fill(0.07)).frame(width: 1)
+            VStack(spacing: 0) {
+                if app.showTerminal {
+                    VSplitView {
+                        page.frame(minHeight: 260)
+                        RemoteTerminalView(store: store, query: "project=\(BenchAPI.enc(projectId))", place: project?.path ?? "Checkout", onClose: { app.showTerminal = false })
+                            .frame(minHeight: 140, idealHeight: 250)
+                    }
+                } else {
+                    page
                 }
-            } else {
-                content
             }
         }
         .background(theme.colors.bg)
@@ -77,6 +109,7 @@ struct ProjectView: View {
         flight.sort { ($0.rank, $1.updated) < ($1.rank, $0.updated) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                pageHead
                 gitStrip
                 StartTask(store: store, projectId: projectId, git: git)
                 VStack(alignment: .leading, spacing: 8) {
@@ -217,6 +250,184 @@ struct ProjectView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: the lab shell's shape
+
+    private var sectionList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text((project?.name ?? "Project").uppercased())
+                .font(.system(size: TypeScale.xs, weight: .semibold))
+                .foregroundStyle(theme.colors.muted)
+                .lineLimit(1)
+                .padding(.horizontal, 10).padding(.bottom, 6)
+            ForEach(ProjectSection.allCases) { s in
+                navRow(s.label, icon: s.icon, on: section == s, badge: badge(s)) {
+                    if s == .files { app.go("files:\(projectId)") } else { section = s }
+                }
+            }
+            Rectangle().fill(theme.colors.fill(0.07)).frame(height: 1).padding(.vertical, Space.md).padding(.horizontal, 10)
+            navRow("Home", icon: "house", on: false, badge: nil) { app.goHome() }
+            navRow("All Projects", icon: "square.stack", on: false, badge: nil) { app.go("projects") }
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 22)
+        .frame(width: 210)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(theme.colors.surfaceRail.opacity(0.5))
+    }
+
+    private func badge(_ s: ProjectSection) -> String? {
+        switch s {
+        case .tasks:
+            let n = store.tasks.filter { $0.project_id == projectId && $0.state == "active" }.count
+            return n > 0 ? "\(n)" : nil
+        case .sessions:
+            let n = checkoutSessions.count
+            return n > 0 ? "\(n)" : nil
+        case .notes:
+            let n = app.notes.list(projectId).notes.count
+            return n > 0 ? "\(n)" : nil
+        case .files: return nil
+        }
+    }
+
+    private func navRow(_ title: String, icon: String, on: Bool, badge: String?, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon).font(.system(size: 12)).frame(width: 16)
+                    .foregroundStyle(on ? theme.colors.accent : theme.colors.muted)
+                Text(title).font(.system(size: TypeScale.sm, weight: on ? .semibold : .regular)).lineLimit(1)
+                Spacer(minLength: 4)
+                if let badge { Text(badge).font(.system(size: TypeScale.xs)).foregroundStyle(theme.colors.muted) }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .foregroundStyle(on ? theme.colors.text : theme.colors.muted)
+            .background(on ? theme.colors.fill(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+    }
+
+    @ViewBuilder private var page: some View {
+        switch section {
+        case .tasks, .files: content
+        case .sessions: sectionPage { sessionsSection }
+        case .notes: sectionPage { notesSection }
+        }
+    }
+
+    private func sectionPage<C: View>(@ViewBuilder _ inner: () -> C) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                pageHead
+                inner()
+            }
+            .frame(maxWidth: 980, alignment: .leading)
+            .padding(.horizontal, 36).padding(.top, 26).padding(.bottom, Space.xl)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// The name, where it lives in one grey line, what it ships, and the page's actions.
+    private var pageHead: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: Space.lg) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: Space.sm) {
+                        let pulse = project.map { ProjectPulse.of($0, store: store) }
+                        HealthDot(state: pulse?.state ?? "none", size: 11).opacity(pulse?.state == nil ? 0.5 : 1)
+                        Text(project?.name ?? "Project").role(.display).lineLimit(1)
+                        LabTag(text: "Project")
+                    }
+                    if let p = project { Text(ProjectPulse.of(p, store: store).line).font(.system(size: TypeScale.md)).foregroundStyle(theme.colors.muted) }
+                }
+                Spacer(minLength: Space.md)
+                HStack(spacing: Space.sm) {
+                    HeaderToggle(icon: "terminal", help: "Terminal (⇧⌘T)", on: Binding(get: { app.showTerminal }, set: { app.showTerminal = $0 }))
+                    Menu {
+                        Button("Fetch") { act("Fetching…") { try await store.api.projectAction(projectId, "fetch") } }
+                        Button("Rename…") { newName = project?.name ?? ""; renaming = true }
+                        Divider()
+                        Button("Remove from Bench…") { confirmRemove = true }
+                    } label: { Image(systemName: "ellipsis").font(.system(size: 13)).foregroundStyle(theme.colors.muted).frame(width: 30, height: 30) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("More")
+                    Button("New task") { section = .tasks; app.focusTaskBox += 1 }
+                        .buttonStyle(PrimaryButton(height: 32))
+                }
+            }
+            ships
+        }
+    }
+
+    private var checkoutSessions: [Session] {
+        store.sessions.filter { $0.project_id == projectId && $0.task_id == nil && $0.archived_at == nil }
+            .sorted { ($0.updated_at ?? "") > ($1.updated_at ?? "") }
+    }
+
+    @ViewBuilder private var sessionsSection: some View {
+        let list = checkoutSessions
+        VStack(alignment: .leading, spacing: Space.md) {
+            SectionLabel(title: "Sessions", count: list.isEmpty ? nil : list.count, trailing: "In the checkout, outside any task")
+            if list.isEmpty {
+                Text("No sessions in the checkout. Tasks keep their own sessions; a System's work sessions are on its page.")
+                    .font(.system(size: TypeScale.sm)).foregroundStyle(theme.colors.muted)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, s in
+                        if i > 0 { Rectangle().fill(theme.colors.fill(0.06)).frame(height: 1) }
+                        Button { app.go(s.id) } label: {
+                            HStack(spacing: Space.md) {
+                                MarkView(mark: Mark.of(s, store: store)).frame(width: 12)
+                                Text(s.title).font(.system(size: TypeScale.sm, weight: .medium)).lineLimit(1)
+                                Spacer(minLength: Space.md)
+                                if let u = s.unit_id.flatMap({ app.lab?.find($0) }) {
+                                    Text(u.name).font(.system(size: TypeScale.xs)).foregroundStyle(theme.colors.muted)
+                                }
+                                Text(ago(s.updated_at)).font(.system(size: TypeScale.xs)).foregroundStyle(theme.colors.muted)
+                                    .frame(width: 70, alignment: .trailing)
+                            }
+                            .padding(.horizontal, Space.lg).frame(height: 46).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .hoverFill(radius: 0)
+                    }
+                }
+                .labCard(padding: 0)
+            }
+        }
+    }
+
+    @ViewBuilder private var notesSection: some View {
+        let list = app.notes.list(projectId)
+        VStack(alignment: .leading, spacing: Space.md) {
+            HStack {
+                SectionLabel(title: "Notes", count: list.notes.isEmpty ? nil : list.notes.count)
+                Button("New note") { app.newNote(project: projectId, title: "New note") }
+                    .buttonStyle(TonalButton(height: 26))
+            }
+            if list.instructions {
+                Button { app.go(NoteRef.instructions(project: projectId).tab) } label: {
+                    NoteRow(icon: "doc.text", title: "CLAUDE.md", sub: "What every agent in this project reads first")
+                }
+                .buttonStyle(.plain)
+            }
+            if list.notes.isEmpty {
+                Text("No notes yet. A note is a Markdown file in the project's notes folder; agents read and write them too.")
+                    .font(.system(size: TypeScale.sm)).foregroundStyle(theme.colors.muted)
+            }
+            ForEach(list.notes) { n in
+                Button { app.go(NoteRef.note(project: projectId, name: n.name).tab) } label: {
+                    NoteRow(icon: "note.text", title: n.title, sub: NoteRow.sub(n))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .task(id: projectId) { await app.notes.load(store.api, project: projectId) }
     }
 
     private var header: some View {
@@ -535,6 +746,27 @@ private struct StartTask: View {
                 store.apply(s)
                 app.openNew(s.id)
             } catch { self.error = error.shown }
+        }
+    }
+}
+
+enum ProjectSection: String, CaseIterable, Identifiable {
+    case tasks, sessions, notes, files
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .tasks: "Tasks"
+        case .sessions: "Sessions"
+        case .notes: "Notes"
+        case .files: "Files"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .tasks: "arrow.triangle.branch"
+        case .sessions: "bubble.left"
+        case .notes: "note.text"
+        case .files: "folder"
         }
     }
 }

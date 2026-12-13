@@ -128,6 +128,8 @@ struct PrimaryButton: ButtonStyle {
     var height: CGFloat = 30
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .font(.system(size: TypeScale.sm, weight: .semibold))
             .foregroundStyle(theme.colors.onAccent)
             .padding(.horizontal, 14)
@@ -146,6 +148,8 @@ struct TonalButton: ButtonStyle {
     var height: CGFloat = 30
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .font(.system(size: TypeScale.sm))
             .foregroundStyle(danger ? theme.colors.bad : theme.colors.text)
             .padding(.horizontal, 14)

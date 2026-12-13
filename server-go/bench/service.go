@@ -1134,6 +1134,29 @@ func (s *Service) SessionLimit(id string, o *Obj) (*Obj, error) {
 func (s *Service) CreateSession(o *Obj) (*Obj, error) {
 	var p, t *Obj
 	var err error
+	var unitID any
+	var unitCtx string
+	var unitCtxSummary *Obj
+	if ref := strings.TrimSpace(o.Str("unitId")); ref != "" {
+		if s.Lab == nil {
+			return nil, fail("The lab is not running", 503)
+		}
+		u, err := s.Lab.Unit(ref, "")
+		if err != nil {
+			return nil, err
+		}
+		unitID = unitSessionID(u)
+		// What the Unit knows goes with the first message (docs/SYSTEMS.md section 12), so a
+		// conversation never depends on an earlier one. Clients add nothing of their own.
+		unitCtx, unitCtxSummary = s.Lab.UnitContext(u)
+		// A work session on a Unit runs in the repository the Unit lives in, unless the
+		// caller named a project or task of its own.
+		if o.Str("projectId") == "" && o.Str("taskId") == "" {
+			if pid := u.ObjAt("project").Str("id"); pid != "" && s.Store.GetProject(pid) != nil {
+				o.Set("projectId", pid)
+			}
+		}
+	}
 	if pid := o.Str("projectId"); pid != "" {
 		if p, err = s.Project(pid); err != nil {
 			return nil, err
@@ -1155,14 +1178,29 @@ func (s *Service) CreateSession(o *Obj) (*Obj, error) {
 	}
 	d := s.Defaults()
 	providerID := o.Str("providerId")
+	chosen := providerID != ""
 	if providerID == "" {
 		providerID = d.Str("providerId")
 	}
 	provider := s.Store.GetProvider(providerID)
+	// The default not being ready is not a dead end: a session that did not name a provider
+	// starts on the next one that is, and says so (Design-brief.md, "View: Home"). One the
+	// caller chose is never swapped.
+	var startedOn string
+	if !chosen {
+		if next, why := s.nextReadyProvider(provider); next != nil && next != provider {
+			startedOn = fmt.Sprintf("Started on %s: the default, %s, is not ready (%s).", next.Str("name"), provider.Str("name"), why)
+			provider = next
+			providerID = next.Str("id")
+		}
+	}
 	if provider == nil {
 		return nil, fail("No provider " + providerID)
 	}
 	if ready, reason := ProviderReady(provider); !ready {
+		if !chosen {
+			return nil, fail(fmt.Sprintf("No provider is ready. %s: %s. Set one up in Settings, Providers.", provider.Str("name"), strings.TrimRight(str(reason), ".")), 409)
+		}
 		return nil, fail(fmt.Sprintf("%s: %s", provider.Str("name"), str(reason)))
 	}
 	var modelID any
@@ -1222,10 +1260,17 @@ func (s *Service) CreateSession(o *Obj) (*Obj, error) {
 		pid = p.Str("id")
 	}
 	ss := s.Store.AddSession(O("project_id", pid, "task_id", tid, "title", title, "cwd", cwd, "provider_id", providerID, "model_id", modelID, "permission_mode", mode,
-		"effort", nilIfEmpty(str(effort)), "started_by_session", nilIfEmpty(o.Str("startedBy")), "purpose", nilIfEmpty(o.Str("purpose"))))
+		"effort", nilIfEmpty(str(effort)), "started_by_session", nilIfEmpty(o.Str("startedBy")), "purpose", nilIfEmpty(o.Str("purpose")), "unit_id", unitID))
+	if unitCtxSummary != nil {
+		ss = s.Store.UpdateSession(ss.Str("id"), O("unit_context", unitCtxSummary))
+	}
 	s.Runtime.Emit("session", ss)
+	if startedOn != "" {
+		s.Runtime.Record(ss.Str("id"), "notice", O("text", startedOn))
+		ss.Set("started_on", startedOn)
+	}
 	if strings.TrimSpace(o.Str("prompt")) != "" {
-		so := SendOpts{}
+		so := SendOpts{Context: joinContext(unitCtx, o.Str("context"))}
 		if imgs := arr(o.Get("images")); len(imgs) > 0 {
 			so.Images = imgs
 		}
@@ -1520,6 +1565,26 @@ func (s *Service) EventThinking(id string, eventID int) (*Obj, error) {
 }
 
 // --- providers ------------------------------------------------------------------------
+
+// nextReadyProvider is the provider a session starts on when it names none: the default
+// when it is ready, else the first enabled provider that is, in the order Settings lists
+// them. The reason is why the default was passed over.
+func (s *Service) nextReadyProvider(def *Obj) (*Obj, string) {
+	why := "it is gone"
+	if def != nil {
+		ready, reason := ProviderReady(def)
+		if ready {
+			return def, ""
+		}
+		why = str(reason)
+	}
+	for _, p := range s.Store.ListProviders() {
+		if ok, _ := ProviderReady(p); ok {
+			return p, why
+		}
+	}
+	return def, why
+}
 
 func (s *Service) Providers() []*Obj {
 	out := []*Obj{}

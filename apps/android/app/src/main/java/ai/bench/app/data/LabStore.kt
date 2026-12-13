@@ -1,0 +1,92 @@
+package ai.bench.app.data
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+
+/**
+ * The Lab's snapshot, shared by Home, search and the System page: the Units, the
+ * gate's questions, the machines and what the lab spent today. A failed refresh never clears
+ * the last good answer; it only says why (Design-brief.md, "View: Home", error).
+ */
+class LabStore(val api: BenchApi) {
+    private val _units = MutableStateFlow<List<LabUnit>?>(null)
+    val units: StateFlow<List<LabUnit>?> = _units
+
+    private val _index = MutableStateFlow<LabIndex?>(null)
+    val index: StateFlow<LabIndex?> = _index
+
+    private val _approvals = MutableStateFlow<List<LabApproval>>(emptyList())
+    /** The gate's questions for the person, oldest first. */
+    val approvals: StateFlow<List<LabApproval>> = _approvals
+
+    private val _workers = MutableStateFlow<List<LabWorker>>(emptyList())
+    val workers: StateFlow<List<LabWorker>> = _workers
+
+    private val _spend = MutableStateFlow(LabSpend())
+    val spend: StateFlow<LabSpend> = _spend
+
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+
+    private val mutex = Mutex()
+
+    /** Reads the Lab, the gate's questions and the machines. A failure keeps what was there. */
+    suspend fun load(quiet: Boolean = false) {
+        if (!mutex.tryLock()) return
+        try {
+            if (!quiet) _loading.value = true
+            runCatching { api.labUnits() }
+                .onSuccess { r ->
+                    _units.value = r.units
+                    _index.value = r.index
+                    _spend.value = r.spend ?: LabSpend()
+                    _error.value = null
+                }
+                .onFailure { e -> _error.value = (e as? BenchError)?.message ?: e.message ?: "Can't read the lab" }
+            runCatching { api.labApprovals() }.onSuccess { list -> _approvals.value = list.sortedBy { it.id } }
+            runCatching { api.labWorkers() }.onSuccess { _workers.value = it }
+        } finally {
+            _loading.value = false
+            mutex.unlock()
+        }
+    }
+
+    /** One Unit, with its current parts and promises. */
+    suspend fun unit(ref: String): LabUnit = api.labUnit(ref)
+
+    fun find(ref: String?): LabUnit? = ref?.takeIf { it.isNotBlank() }?.let { r ->
+        _units.value?.firstOrNull { it.ref == r || it.id == r || it.slug == r || it.key == r }
+    }
+
+    /** Pause, resume, archive or restore, then read the lab again so every screen agrees. */
+    suspend fun lifecycle(ref: String, action: String, reason: String? = null): LabUnit {
+        val u = api.lifecycle(ref, action, reason)
+        _units.value = _units.value?.map { if (it.ref == u.ref) u.copy(manifest = null) else it }
+        load(quiet = true)
+        return u
+    }
+
+    /** Answers one of the gate's questions and takes it off the list at once. */
+    suspend fun answer(a: LabApproval, allow: Boolean, always: Boolean = false) {
+        api.answerLabApproval(a.id, allow, always)
+        _approvals.value = _approvals.value.filterNot { it.id == a.id }
+        load(quiet = true)
+    }
+}
+
+// What each screen draws from the snapshot, in one place.
+
+val List<LabUnit>.live get() = filter { it.stage != "archived" }
+/** Home's list of Systems: live Systems and Drafts, not paused, worst first. */
+val List<LabUnit>.tiles get() = live.filter { !it.isPaused && (it.kind == "system" || (it.isDraft && it.kind != "app")) }
+    .sortedWith(compareBy<LabUnit>({ it.attention }, { it.isDraft }, { it.area.lowercase() }, { it.name.lowercase() }))
+val List<LabUnit>.pausedUnits get() = live.filter { it.isPaused }.sortedByDescending { it.paused?.at }
+val List<LabUnit>.archivedUnits get() = filter { it.isArchived }.sortedBy { it.name.lowercase() }
+/** The Apps Home launches: standalone ones, not the dashboards a System owns. */
+val List<LabUnit>.launchers get() = live.filter { it.kind == "app" && it.owner.isBlank() && !it.isDraft }
+fun List<LabUnit>.ships(projectId: String) = live.filter { it.project?.id == projectId }
+    .sortedWith(compareBy({ if (it.kind == "system") 0 else 1 }, { it.name }))

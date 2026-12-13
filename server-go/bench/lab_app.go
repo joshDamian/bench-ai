@@ -369,6 +369,107 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
 	proxy.ServeHTTP(w, r)
 }
 
+// serveNativeApp carries a native client's App frame. The phone's web view asks for
+// bench-app://<slug>/<path>; the client sends that path here with the App ticket in a header,
+// because a phone over Tailscale cannot resolve <slug>.apps.<host>. The App still runs on its
+// own origin: the ticket names one App, and the Bench token, the Bench ticket and the Bench
+// cookie are all removed before the request reaches it.
+func (s *Server) serveNativeApp(w http.ResponseWriter, r *http.Request, ref, rest string) {
+	if rest == "" {
+		rest = "/"
+	}
+	view, err := s.Svc.Lab.Unit(ref, "")
+	if err != nil {
+		code := 404
+		if fe, ok := err.(*HTTPError); ok {
+			code = fe.Status
+		}
+		writeJSON(w, r, O("error", err.Error()), code)
+		return
+	}
+	if view.Str("stage") == "archived" {
+		writeJSON(w, r, O("error", "The App is archived"), 404)
+		return
+	}
+	declared := view.ObjAt("declared")
+	if declared == nil {
+		writeJSON(w, r, O("error", "The App has no readable manifest"), 409)
+		return
+	}
+	u := unitFrom(declared, view.Str("slug"))
+	if u.Open == nil || u.Open.Mode != "embed" {
+		writeJSON(w, r, O("error", "The App does not open in the Bench client"), 409)
+		return
+	}
+	token := r.Header.Get("X-Bench-App-Ticket")
+	if token == "" {
+		if c, err := r.Cookie(appCookieName); err == nil {
+			token = c.Value
+		}
+	}
+	if _, ok := s.Svc.Lab.appTicketFor(token, u.Slug); !ok {
+		writeJSON(w, r, O("error", "A valid App ticket is needed. Open the App from Bench."), 401)
+		return
+	}
+	addr, err := s.Svc.Lab.appAddress(r.Context(), u)
+	if err != nil {
+		code := 409
+		if fe, ok := err.(*HTTPError); ok {
+			code = fe.Status
+		}
+		writeJSON(w, r, O("error", err.Error()), code)
+		return
+	}
+
+	proxy := &httputil.ReverseProxy{
+		Director: func(req *http.Request) {
+			req.URL.Scheme = "http"
+			req.URL.Host = addr
+			req.URL.Path = rest
+			req.URL.RawPath = ""
+			req.Host = addr
+			req.Header.Del("Authorization")
+			req.Header.Del("X-Bench-App-Ticket")
+			if ck := req.Header.Get("Cookie"); ck != "" {
+				if kept := withoutCookie(ck, appCookieName); kept != "" {
+					req.Header.Set("Cookie", kept)
+				} else {
+					req.Header.Del("Cookie")
+				}
+			}
+			req.Header.Set("X-Forwarded-Host", r.Host)
+			if r.TLS != nil {
+				req.Header.Set("X-Forwarded-Proto", "https")
+			} else {
+				req.Header.Set("X-Forwarded-Proto", "http")
+			}
+			req.Header.Set("X-Forwarded-For", r.RemoteAddr)
+		},
+		Transport:     appTransport,
+		FlushInterval: -1,
+		ModifyResponse: func(res *http.Response) error {
+			res.Header.Del("X-Frame-Options")
+			if csp := res.Header.Values("Content-Security-Policy"); len(csp) > 0 {
+				res.Header.Del("Content-Security-Policy")
+				for _, v := range csp {
+					if kept := withoutCSPDirective(v, "frame-ancestors"); kept != "" {
+						res.Header.Add("Content-Security-Policy", kept)
+					}
+				}
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
+			msg := "The App on " + addr + " did not answer"
+			if strings.Contains(err.Error(), "connection refused") {
+				msg = "Nothing is listening on " + addr
+			}
+			writeJSON(w, req, O("error", msg, "code", "down"), 502)
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
 // withoutCookie removes one cookie from a Cookie header and leaves the rest as they were.
 func withoutCookie(header, name string) string {
 	parts := strings.Split(header, ";")

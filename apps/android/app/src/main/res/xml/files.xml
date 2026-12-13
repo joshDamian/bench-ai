@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="artifacts" path="artifacts/" />
+    <!-- A photo the composer's Camera takes before it is attached. -->
+    <cache-path name="camera" path="camera/" />
 </paths>

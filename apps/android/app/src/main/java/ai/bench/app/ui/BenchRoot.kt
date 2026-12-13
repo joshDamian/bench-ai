@@ -1,5 +1,6 @@
 package ai.bench.app.ui
 
+import ai.bench.app.ui.theme.Type
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +18,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -31,7 +34,10 @@ import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -47,6 +53,7 @@ import androidx.navigation.navArgument
 import ai.bench.app.BenchApp
 import ai.bench.app.MainActivity
 import ai.bench.app.data.BenchStore
+import ai.bench.app.data.LabStore
 import ai.bench.app.ui.session.SessionScreen
 import ai.bench.app.ui.session.SessionViewModel
 import ai.bench.app.ui.theme.Bench
@@ -61,7 +68,8 @@ fun BenchRoot(openSession: MutableStateFlow<String?>) {
     val store by app.store.collectAsState()
 
     BenchTheme(theme ?: "system") {
-        Box(Modifier.fillMaxSize().background(Bench.colors.bg)) {
+        // Test tags read as resource ids, so `uiautomator dump` gives the layout check its bounds.
+        Box(Modifier.fillMaxSize().background(Bench.colors.bg).tagsAsIds()) {
             if (!loaded || theme == null) return@Box
             val s = store
             val adding by app.settings.adding.collectAsState()
@@ -98,7 +106,9 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
 
     val back by nav.currentBackStackEntryAsState()
     val route = back?.destination?.route
-    val tabs = listOf("home", "research", "projects", "settings")
+    // The lab shell (Design-brief.md, "The lab shell"): no bottom bar. Home's header holds
+    // Search and Settings; everything else is reached from Home or from Search.
+    val tabs = listOf("lab")
     var newSession by remember { mutableStateOf(false) }
     var addProject by remember { mutableStateOf(false) }
     var newMenu by remember { mutableStateOf(false) }
@@ -109,7 +119,21 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
     // Tablets and unfolded foldables: Home stays docked on the left, what you open shows beside it.
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
     val open: (String) -> Unit = {
-        nav.navigate("session/$it") { if (wide) popUpTo("home"); launchSingleTop = true }
+        nav.navigate("session/$it") { if (wide) popUpTo("lab"); launchSingleTop = true }
+    }
+    val lab = remember(store.api) { LabStore(store.api) }
+    // The composer sheet, raised from Home's pill, a System's pill, or a command.
+    var compose by remember { mutableStateOf<Pair<ai.bench.app.ui.lab.ComposeTarget, String>?>(null) }
+    val onCompose: (ai.bench.app.ui.lab.ComposeTarget, String) -> Unit = { t, text -> compose = t to text }
+    val home: @Composable () -> Unit = {
+        ai.bench.app.ui.lab.HomeView(store, lab,
+            onUnit = { nav.navigate("unit/$it") },
+            onApp = { nav.navigate("app/$it") },
+            onOpen = open,
+            onProject = { nav.navigate("project/$it") },
+            onSearch = { nav.navigate("search") { launchSingleTop = true } },
+            onSettings = { nav.navigate("settings") { launchSingleTop = true } },
+            onCompose = onCompose)
     }
     // Material 3 Expressive motion: screens move on springs, so they settle rather than stop.
     val move = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.85f, stiffness = 380f)
@@ -120,22 +144,68 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
     androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
     if (wide) {
         Box(Modifier.width(380.dp).fillMaxHeight()) {
-            HomeScreen(store, onOpen = open, onNew = { newMenu = true }, onSearch = { nav.navigate("sessions") }, onSchedules = { nav.navigate("schedules") }, onSchedule = { nav.navigate("schedule/$it") }, onAbout = { nav.navigate("about") }, onActivity = { nav.navigate("activity") }, selected = (back?.arguments?.getString("id")).takeIf { route == "session/{id}" })
+            home()
         }
         androidx.compose.material3.VerticalDivider(color = Bench.colors.line)
     }
     Column(Modifier.weight(1f).fillMaxHeight()) {
         NavHost(
             nav,
-            startDestination = "home",
+            startDestination = "lab",
             modifier = Modifier.weight(1f),
             enterTransition = { if (initialState.destination.route in tabs && targetState.destination.route in tabs) fadeIn(fade) else slideInHorizontally(move) { it / 3 } + fadeIn(fade) },
             exitTransition = { fadeOut(fade) + androidx.compose.animation.scaleOut(targetScale = 0.96f) },
             popEnterTransition = { fadeIn(fade) + androidx.compose.animation.scaleIn(initialScale = 0.96f) },
             popExitTransition = { slideOutHorizontally(move) { it / 3 } + fadeOut(fade) },
         ) {
+            composable("lab") {
+                if (wide) EmptyDetail() else androidx.compose.runtime.CompositionLocalProvider(LocalNavScope provides this) { home() }
+            }
+            composable("unit/{id}?pause={pause}", arguments = listOf(navArgument("id") { type = NavType.StringType },
+                navArgument("pause") { type = NavType.BoolType; defaultValue = false })) { e ->
+                val id = e.arguments?.getString("id") ?: return@composable
+                ai.bench.app.ui.lab.SystemView(store, lab, id, askPause = e.arguments?.getBoolean("pause") == true,
+                    onBack = { nav.popBackStack() },
+                    onApp = { nav.navigate("app/$it") },
+                    onOpen = open,
+                    onConversations = { nav.navigate("unit/$id/conversations") },
+                    onHistory = { nav.navigate("unit/$id/history") },
+                    onNotes = { nav.navigate("unit/$id/notes") },
+                    onCost = { nav.navigate("unit/$id/cost") },
+                    onCompose = onCompose)
+            }
+            composable("unit/{id}/conversations", arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                val id = e.arguments?.getString("id") ?: return@composable
+                ai.bench.app.ui.lab.ConversationsView(store, lab, id, onBack = { nav.popBackStack() }, onOpen = open, onCompose = onCompose)
+            }
+            composable("unit/{id}/history", arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                ai.bench.app.ui.lab.HistoryView(store, lab, e.arguments?.getString("id") ?: return@composable, onBack = { nav.popBackStack() })
+            }
+            composable("unit/{id}/notes", arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                ai.bench.app.ui.lab.NotesView(store, lab, e.arguments?.getString("id") ?: return@composable, onBack = { nav.popBackStack() })
+            }
+            composable("unit/{id}/cost", arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                ai.bench.app.ui.lab.CostView(store, lab, e.arguments?.getString("id") ?: return@composable, onBack = { nav.popBackStack() }, onUnit = { nav.navigate("unit/$it") })
+            }
+            composable("app/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                val id = e.arguments?.getString("id") ?: return@composable
+                AppFrameScreen(store, lab, id, onBack = { nav.popBackStack() })
+            }
+            // The Inbox is gone: anything that still asks for it lands on Home, whose Needs you holds it.
+            composable("inbox") {
+                LaunchedEffect(Unit) { nav.navigate("lab") { popUpTo("lab") { inclusive = true }; launchSingleTop = true } }
+            }
+            composable("search?q={q}", arguments = listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" })) { e ->
+                SearchScreen(store, lab, initial = e.arguments?.getString("q").orEmpty(), onBack = { nav.popBackStack() },
+                    onUnit = { nav.navigate("unit/$it") },
+                    onApp = { nav.navigate("app/$it") },
+                    onProject = { nav.navigate("project/$it") },
+                    onOpen = open,
+                    onPlace = { nav.navigate(it) })
+            }
+            composable("archived") { ArchivedScreen(lab, onBack = { nav.popBackStack() }, onUnit = { nav.navigate("unit/$it") }) }
             composable("home") {
-                if (wide) EmptyDetail() else androidx.compose.runtime.CompositionLocalProvider(LocalNavScope provides this) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalNavScope provides this) {
                     HomeScreen(store, onOpen = open, onNew = { newMenu = true }, onSearch = { nav.navigate("sessions") }, onSchedules = { nav.navigate("schedules") }, onSchedule = { nav.navigate("schedule/$it") }, onAbout = { nav.navigate("about") }, onActivity = { nav.navigate("activity") })
                 }
             }
@@ -145,7 +215,7 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
             composable("sessions") { SessionsScreen(store, onOpen = open, onBack = { nav.popBackStack() }) }
             composable("projects") { ProjectsScreen(store, onOpen = { nav.navigate("project/$it") }, onAdd = { addProject = true }, onAsk = { nav.navigate("ask") }) }
             composable("ask") { SessionsScreen(store, onOpen = open, onBack = { nav.popBackStack() }, askOnly = true) }
-            composable("settings") { SettingsScreen(store, onOpen = { nav.navigate(it) }) }
+            composable("settings") { SettingsScreen(store, onOpen = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
             composable("about") { AboutScreen(store, onBack = { nav.popBackStack() }, onOpen = open, onRules = { nav.navigate("rules") }) }
             composable("rules") { RulesScreen(store, onBack = { nav.popBackStack() }) }
             composable("reach") { CanReachScreen(store, onBack = { nav.popBackStack() }, onBrowser = { nav.navigate("browser") }, onDevice = { nav.navigate("device/$it") }, onPhone = { nav.navigate("phone") }) }
@@ -197,7 +267,8 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
             composable("project/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 val id = entry.arguments?.getString("id") ?: return@composable
                 ProjectScreen(store, id, onBack = { nav.popBackStack() }, onOpen = open, onTask = { nav.navigate("task/$it") },
-                    onTerminal = { nav.navigate("shell/project/$id") }, onSubagents = { nav.navigate("subagents/project:$id") })
+                    onTerminal = { nav.navigate("shell/project/$id") }, onSubagents = { nav.navigate("subagents/project:$id") },
+                    lab = lab, onUnit = { nav.navigate("unit/$it") })
             }
             composable("shell/{kind}/{id}", arguments = listOf(navArgument("kind") { type = NavType.StringType }, navArgument("id") { type = NavType.StringType })) { e ->
                 val kind = e.arguments?.getString("kind") ?: return@composable
@@ -213,18 +284,20 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
                 TerminalScreen(store.api, "$kind=${java.net.URLEncoder.encode(id, "UTF-8")}", title, place, onBack = { nav.popBackStack() })
             }
         }
-        if (route in tabs) BenchNav(route ?: "home") { t ->
-            nav.navigate(t) {
-                popUpTo("home") { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
-        }
     }
     }
     }
     }
 
+    compose?.let { (target, text) ->
+        ai.bench.app.ui.lab.ComposerSheet(store, lab, target, text,
+            onDismiss = { compose = null },
+            onOpen = open,
+            onApp = { nav.navigate("app/$it") },
+            onPause = { nav.navigate("unit/$it?pause=true") },
+            onSearch = { q -> nav.navigate("search?q=" + java.net.URLEncoder.encode(q, "UTF-8")) },
+            onSettings = { nav.navigate("settings") { launchSingleTop = true } })
+    }
     val recipes by store.recipes.collectAsState()
     var recipe by remember { mutableStateOf<ai.bench.app.data.Recipe?>(null) }
     if (newMenu) NewMenu(onDismiss = { newMenu = false }, recipes = recipes, onRecipe = { newMenu = false; recipe = it }) { pick ->
@@ -253,10 +326,13 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
     if (addProject) AddProjectSheet(store, onDismiss = { addProject = false }, onAdded = { addProject = false; nav.navigate("project/$it") })
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private fun Modifier.tagsAsIds(): Modifier = this.then(Modifier.semantics { testTagsAsResourceId = true })
+
 /** Shared-element plumbing: set inside the layout and each screen's transition. */
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
-val LocalShared = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.animation.SharedTransitionScope?> { null }
-val LocalNavScope = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.animation.AnimatedVisibilityScope?> { null }
+val LocalShared = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.animation.SharedTransitionScope?> { null } // ui-lint: allow token-locals the shared-transition scope, not a palette
+val LocalNavScope = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.animation.AnimatedVisibilityScope?> { null } // ui-lint: allow token-locals the navigation animation scope, not a palette
 
 /** A session's title travels from its row into the session's header and back. */
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
@@ -272,33 +348,7 @@ fun Modifier.sharedTitle(key: String?): Modifier {
 @Composable
 private fun EmptyDetail() {
     Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        Text("Pick a session on the left, or start a new one.", color = Bench.colors.muted, fontSize = 15.sp)
-    }
-}
-
-/** The navigation bar every tab shares, as its board draws it. */
-@Composable
-fun BenchNav(active: String, onPick: (String) -> Unit) {
-    val c = Bench.colors
-    NavigationBar(containerColor = c.bg, tonalElevation = 0.dp) {
-        listOf(
-            Triple("home", "Home", Icons.Outlined.Home),
-            Triple("research", "Research", Icons.AutoMirrored.Outlined.ManageSearch),
-            Triple("projects", "Projects", Icons.Outlined.Folder),
-            Triple("settings", "Settings", Icons.Outlined.Settings),
-        ).forEach { (id, label, icon) ->
-            NavigationBarItem(
-                selected = active == id,
-                onClick = { onPick(id) },
-                icon = { Icon(icon, null) },
-                label = { Text(label, fontSize = 12.sp, fontWeight = if (active == id) FontWeight.SemiBold else FontWeight.Medium) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = c.accent, selectedTextColor = c.text,
-                    indicatorColor = c.accent.copy(alpha = 0.15f),
-                    unselectedIconColor = c.muted, unselectedTextColor = c.muted,
-                ),
-            )
-        }
+        Text("Open an automation or an app on the left.", color = Bench.colors.muted, fontSize = ai.bench.app.ui.theme.Type.md)
     }
 }
 

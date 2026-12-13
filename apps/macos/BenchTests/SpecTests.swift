@@ -1,0 +1,598 @@
+import XCTest
+@testable import Bench
+
+// The screen specs, walked over their whole state domain (docs/UI-RULES.md §5). Every state
+// is held to R1 (no Bench term), R2 (no raw field), R3 (each fact once, no line repeating its
+// title), R5 (the required elements), R6 (exactly one primary action, with the right words)
+// and R7 (conversations kept and closed, never lost).
+
+private let now = LabDate.parse("2026-12-13T10:00:00Z")!
+private func ago(_ minutes: Double) -> String { LabDate.iso(now.addingTimeInterval(-minutes * 60)) }
+
+enum Fixture {
+    /// What the server really says about a provider that is not signed in: never for the screen.
+    static let rawReason = "Not logged in: run CLAUDE_CONFIG_DIR=~/.claude claude, then /login"
+    /// Raw server text the coordinator's review found, checked in every state of every walk.
+    static let leaks = ["CLAUDE_CONFIG_DIR", "/login", "run ", "=", "~/"]
+
+    static func leaked(_ spec: ScreenSpec) -> [String] {
+        spec.elements.flatMap { e in e.words.flatMap { w in leaks.filter { w.contains($0) }.map { "\(spec.screen) \(e.id): '\($0)' in \"\(w)\"" } } }
+    }
+    enum Health: CaseIterable { case ok, failing, unknown }
+    enum Conversation: CaseIterable { case none, running, waiting, done, closed }
+    enum Provider: CaseIterable { case ready, fallback, none }
+
+    static func unit(_ name: String, slug: String, health: Health, live: Bool = true, paused: Bool = false, area: String = "Money") -> LabUnit {
+        var u = LabUnit()
+        u.id = slug; u.slug = slug; u.key = slug; u.name = name; u.kind = "system"; u.area = area
+        u.stage = live ? "live" : "draft"
+        u.purpose = "Scans new token launches, grades callers and trades small under written rules."
+        u.project = nil
+        u.root = "trading"
+        var scan = LabPart(name: "scanner", kind: "observed", says: "", every: "2m")
+        scan.state = LabPartState(status: "up")
+        var trade = LabPart(name: "trade", kind: "observed", says: "", cron: "*/5 * * * *", spends: "money")
+        trade.state = LabPartState(status: "up")
+        var stream = LabPart(name: "stream", kind: "observed", says: "")
+        stream.title = "Launch stream"
+        stream.state = LabPartState(status: health == .failing ? "down" : "up")
+        u.parts = [scan, trade, stream]
+        let st: String
+        switch health {
+        case .ok: st = "kept"
+        case .failing: st = "broken"
+        case .unknown: st = "unknown"
+        }
+        u.promises = [
+            LabPromise(name: "stream-alive", says: "The launch stream wrote to its log in the last 15 minutes", severity: "high",
+                       state: LabPromiseState(state: st, since: ago(60 * 15))),
+            LabPromise(name: "scanning", says: "The scanner ran in the last 10 minutes", severity: "high",
+                       state: LabPromiseState(state: health == .unknown ? "unknown" : "kept", since: ago(60 * 16))),
+        ]
+        u.state = st
+        switch health {
+        case .ok: u.pulse = LabPulse(state: "ok", text: "Scanner ran", at: ago(3))
+        case .failing: u.pulse = LabPulse(state: "failing", text: "Nothing new", at: ago(60 * 24 * 13), promise: u.promises[0].says)
+        case .unknown: u.pulse = nil
+        }
+        if !live { u.pulse = nil }
+        if paused {
+            u.paused = LabPause(at: ago(30), by: "person", reason: "Rebuilding the stream on the new RPC.")
+            u.state = "paused"
+            u.pulse = nil
+        }
+        u.declared = .object(["policy": .object(["restart": .string("ask"), "manifest_change": .string("ask")])])
+        return u
+    }
+
+    static func others() -> [LabUnit] {
+        var app = LabUnit()
+        app.id = "board"; app.slug = "board"; app.name = "Trader board"; app.kind = "app"; app.owner = "book"; app.state = "kept"
+        var vault = LabUnit()
+        vault.id = "vault"; vault.slug = "vault"; vault.name = "Vault"; vault.kind = "app"; vault.state = "kept"
+        var kb = LabUnit()
+        kb.id = "kb"; kb.slug = "kb"; kb.name = "Trading knowledge base"; kb.kind = "resource"; kb.purpose = "What is known about markets."
+        var draft = unit("Gap scanner", slug: "gap", health: .unknown, live: false, area: "Work")
+        draft.parts = []; draft.promises = []
+        return [unit("Book keeper", slug: "book", health: .ok), app, vault, kb, draft]
+    }
+
+    static func providers(_ p: Provider) -> ([ProviderInfo], Defaults) {
+        let models = [ModelInfo(id: "opus", name: "opus", display_name: "Opus 5.5", enabled: true)]
+        switch p {
+        case .ready:
+            return ([ProviderInfo(id: "claude", name: "Claude", enabled: true, ready: true, reason: nil, models: models)], Defaults(providerId: "claude", modelId: "opus"))
+        case .fallback:
+            return ([ProviderInfo(id: "claude", name: "Claude", enabled: true, ready: false, reason: Fixture.rawReason, models: models),
+                     ProviderInfo(id: "deepseek", name: "DeepSeek", enabled: true, ready: true, reason: nil, models: [])], Defaults(providerId: "claude"))
+        case .none:
+            return ([ProviderInfo(id: "claude", name: "Claude", enabled: true, ready: false, reason: Fixture.rawReason, models: models)], Defaults(providerId: "claude"))
+        }
+    }
+
+    static func choice(_ p: Provider) -> StartChoice {
+        let (ps, d) = providers(p)
+        return startChoice(providers: ps, defaults: d, picked: nil)
+    }
+
+    static func session(_ id: String, _ c: Conversation, unit: String, context: Bool = true) -> Session? {
+        guard c != .none else { return nil }
+        var r: [String: Any] = ["id": id, "project_id": NSNull(), "title": "Why is the launch stream silent?", "unit_id": unit,
+                                "created_at": ago(40), "updated_at": ago(30), "model_id": "opus",
+                                "last_said": "I can make the stream retry on that error and start it again. May I?"]
+        switch c {
+        case .running: r["status"] = "running"
+        case .waiting: r["status"] = "waiting"
+        case .done: r["status"] = "idle"; r["title"] = "How did it do this week?"
+        case .closed: r["status"] = "idle"; r["archived_at"] = ago(20); r["title"] = "Change the max position to $20"
+        case .none: break
+        }
+        if context { r["unit_context"] = ["notes": true, "checks": 3, "events": 20] }
+        return try? JSONDecoder().decode(Session.self, from: JSONSerialization.data(withJSONObject: r))
+    }
+
+    static func approval(_ session: String) -> Approval {
+        try! JSONDecoder().decode(Approval.self, from: JSONSerialization.data(withJSONObject: [
+            "id": "a1", "session_id": session, "tool": "Bash", "title": "Book keeper asks to change the Launch stream job",
+            "reason": "Retry when the socket closes, then start the stream."]))
+    }
+}
+
+final class HomeSpecTests: XCTestCase {
+    func testEveryHomeStateHoldsTheRules() {
+        var states = 0
+        for health in Fixture.Health.allCases {
+            for live in [true, false] {
+                for paused in [false, true] {
+                    for full in [false, true] {
+                        for gate in [false, true] {
+                            for ask in [false, true] {
+                                for provider in Fixture.Provider.allCases {
+                                    for projects in [false, true] {
+                                        for loaded in [true, false] {
+                                            states += 1
+                                            check(health: health, live: live, paused: paused, full: full, gate: gate, ask: ask,
+                                                  provider: provider, projects: projects, loaded: loaded)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(states, 3 * 2 * 2 * 2 * 2 * 2 * 3 * 2 * 2)
+    }
+
+    private func check(health: Fixture.Health, live: Bool, paused: Bool, full: Bool, gate: Bool, ask: Bool,
+                       provider: Fixture.Provider, projects: Bool, loaded: Bool) {
+        let label = "\(health) live=\(live) paused=\(paused) full=\(full) gate=\(gate) ask=\(ask) \(provider) projects=\(projects) loaded=\(loaded)"
+        let subject = Fixture.unit("Meme hunter", slug: "meme", health: health, live: live, paused: paused)
+        let units = [subject] + (full ? Fixture.others() : [])
+        var gates: [LabApproval] = []
+        if gate {
+            var a = LabApproval()
+            a.id = 7; a.unitId = subject.id; a.unitName = subject.name; a.action = "restart"; a.part = "stream"; a.actorKind = "agent"; a.at = ago(5)
+            gates = [a]
+        }
+        let asks = ask ? [HomeAsk(id: "s1", title: "Why is the launch stream silent?", unitName: subject.name, unitRef: subject.ref, at: ago(4))] : []
+        let ps = projects ? [HomeProject(id: "p1", name: "Research code", line: "Nothing in flight")] : []
+        let spec = HomeSpec.of(HomeInput(units: units, gate: gates, asks: asks, projects: ps, choice: Fixture.choice(provider), loaded: loaded, now: now))
+
+        // R1, R2 (with the server's raw forms), R3.
+        let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
+        XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
+        // R15: one page title, bold; every state, sentence and value regular.
+        XCTAssertEqual(spec.elements.filter { $0.type == .title }.map(\.id).count, 1, "\(label): one page title")
+
+        // R5: every essential, in every state.
+        for id in ["date", "greeting", "search", "settings", "composer", "section:apps", "section:automations", "section:notlive", "section:code"] {
+            XCTAssertNotNil(spec.element(id), "\(label): no \(id)")
+        }
+        XCTAssertEqual(spec.element("greeting")?.ui, "home.header")
+        XCTAssertEqual(spec.all(.suggestion).count, 3, "\(label): three suggestions")
+        let failing = live && !paused && health == .failing
+        if failing {
+            XCTAssertNotNil(spec.element("need:meme"), "\(label): the problem needs you")
+            XCTAssertEqual(spec.element("need:meme")?.text, "Launch stream is silent")
+            XCTAssertEqual(spec.element("need:meme")?.secondary.first, "Meme hunter · since \(whenWords(ago(60 * 24 * 13), now: now))",
+                           "since the pulse's time, not the check's first failure")
+            // What was seen, then the cause; never the check's own sentence.
+            XCTAssertEqual(spec.element("need:meme")?.secondary.dropFirst().first, "Nothing new for 13 days.")
+            XCTAssertFalse(spec.element("need:meme")!.secondary.contains { $0.hasPrefix("Its check") || $0.contains("wrote to its log") })
+            XCTAssertEqual(spec.items("needs:need:meme").first?.text, "Ask Meme hunter")
+            XCTAssertEqual(spec.items("needs:need:meme").last?.text, "Details")
+            XCTAssertEqual(spec.all(.suggestion).first?.text, "Why is Meme hunter's launch stream silent?")
+            XCTAssertEqual(spec.element("auto:meme")?.badge, "Nothing new for 13 days")
+            XCTAssertEqual(spec.element("auto:meme")?.tone, .bad)
+        } else {
+            XCTAssertNil(spec.element("need:meme"), "\(label): nothing about it needs you")
+        }
+        XCTAssertEqual(spec.element("section:needs") != nil, failing || gate || ask, "\(label): Needs you only when something does")
+        XCTAssertEqual(spec.all(.needs).count, (failing ? 1 : 0) + (gate ? 1 : 0) + (ask ? 1 : 0), "\(label): one card per problem")
+        for n in spec.all(.needs) { XCTAssertEqual(n.ui, "home.needs"); XCTAssertFalse(spec.items("needs:\(n.id)").isEmpty, "\(label): \(n.id) has its actions") }
+        // Every automation by area; not live ones apart; apps; code and knowledge.
+        XCTAssertEqual(spec.element(live ? "auto:meme" : "draft:meme") != nil, true, "\(label): the automation is listed")
+        XCTAssertNil(spec.element(live ? "draft:meme" : "auto:meme"))
+        if full {
+            for id in ["auto:book", "app:board", "app:vault", "draft:gap", "knowledge:kb"] { XCTAssertNotNil(spec.element(id), "\(label): \(id)") }
+            XCTAssertEqual(spec.element("app:board")?.secondary, ["Book keeper"], "an App says what it belongs to")
+            XCTAssertEqual(spec.element("auto:book")?.badge, "Scanner ran 3m ago")
+        }
+        if projects { XCTAssertNotNil(spec.element("project:p1")) }
+        // Worst first.
+        let autos = spec.items("automations").filter { $0.role == .row }
+        if full && failing { XCTAssertEqual(autos.first?.id, "auto:meme", "\(label): worst first") }
+        if live && paused { XCTAssertEqual(spec.element("auto:meme")?.glyph, .paused) }
+
+        // R6: one primary action, Start; Start is off when nothing can run.
+        XCTAssertEqual(spec.primary.map(\.text), ["Start"], label)
+        switch provider {
+        case .ready: XCTAssertNil(spec.element("model-line"))
+        case .fallback: XCTAssertEqual(spec.element("model-line")?.text, "Claude is not signed in on this server, so this runs on DeepSeek.")
+        case .none:
+            XCTAssertEqual(spec.element("model-line")?.tone, .bad)
+            XCTAssertEqual(spec.element("start")?.tone, .muted)
+        }
+        XCTAssertEqual(spec.element("loading") != nil, !loaded)
+    }
+
+    func testAnEmptyLabSaysSoAndFillsTheComposer() {
+        let spec = HomeSpec.of(HomeInput(units: [], choice: Fixture.choice(.ready), now: now))
+        XCTAssertEqual(spec.element("composer")?.secondary, ["Find what already runs on this machine and add it"])
+        XCTAssertEqual(spec.all(.suggestion).first?.text, "Find what already runs on this machine and add it")
+        XCTAssertTrue(SpecRules.defects(spec).isEmpty, SpecRules.defects(spec).joined(separator: "; "))
+        XCTAssertNotNil(spec.element("automations:none"))
+    }
+}
+
+final class SystemSpecTests: XCTestCase {
+    func testEverySystemStateHoldsTheRules() {
+        var states = 0
+        for health in Fixture.Health.allCases {
+            for live in [true, false] {
+                for paused in [false, true] {
+                    for convo in Fixture.Conversation.allCases {
+                        for full in [false, true] {
+                            for provider in Fixture.Provider.allCases {
+                                states += 1
+                                check(health: health, live: live, paused: paused, convo: convo, full: full, provider: provider)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(states, 3 * 2 * 2 * 5 * 2 * 3)
+    }
+
+    private func check(health: Fixture.Health, live: Bool, paused: Bool, convo: Fixture.Conversation, full: Bool, provider: Fixture.Provider) {
+        let label = "\(health) live=\(live) paused=\(paused) \(convo) full=\(full) \(provider)"
+        let u = Fixture.unit("Meme hunter", slug: "meme", health: health, live: live, paused: paused)
+        var sessions = [Fixture.session("c1", convo, unit: u.id)].compactMap { $0 }
+        if full {
+            sessions += [Fixture.session("c2", .done, unit: u.id), Fixture.session("c3", .closed, unit: u.id)].compactMap { $0 }
+        }
+        let events = full ? [
+            LabEvent(id: 1, at: ago(30), unitId: u.id, kind: "unit.resumed", actorKind: "person"),
+            LabEvent(id: 2, at: ago(40), unitId: u.id, kind: "unit.paused", actorKind: "person", data: .object(["reason": .string("Rebuilding the stream on the new RPC.")])),
+            LabEvent(id: 3, at: ago(60 * 20), unitId: u.id, kind: "promise.broken", actorKind: "bench"),
+        ] : []
+        var notes: LabRunbook?
+        if full {
+            notes = try? JSONDecoder().decode(LabRunbook.self, from: Data(##"{"found": true, "text": "# Meme scanner report\n- Most launches failed a rule.\n- Signals doubled a fifth of the time.\n- Most rejects lacked a safety check.", "modified_at": "2026-12-13T09:00:00Z"}"##.utf8))
+        }
+        var app = LabUnit()
+        app.id = "dash"; app.slug = "dash"; app.name = "Meme board"; app.kind = "app"
+        let input = SystemInput(unit: u, events: events, sessions: sessions, notes: notes, budget: nil, app: full ? app : nil,
+                                uses: full ? [SystemUse(ref: "vault", name: "Vault", line: "Wallets", app: true)] : [],
+                                projectName: full ? "Research code" : nil, choice: Fixture.choice(provider), now: now)
+        let spec = SystemSpec.of(input)
+        let h = autoHealth(u)
+
+        // R1, R2 (with the server's raw forms), R3.
+        let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
+        XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
+        // R15: one page title, bold; every state, sentence and value regular.
+        XCTAssertEqual(spec.elements.filter { $0.type == .title }.map(\.id).count, 1, "\(label): one page title")
+
+        // One way to ask: the composer set to it, and no Ask button beside it.
+        XCTAssertEqual(spec.all(.composer).count, 1, label)
+        XCTAssertTrue(spec.elements.filter { ($0.role == .primaryAction || $0.role == .action) && $0.text.hasPrefix("Ask ") }.isEmpty, "\(label): an Ask button beside the composer")
+        XCTAssertEqual(spec.elements.filter { $0.ui == "system.primary" }.count, 1, "\(label): one system.primary")
+        if h == .notLive && convo == .none && !full {
+            XCTAssertEqual(spec.element("conversations:none")?.text, "None yet.", "nothing runs to ask yet")
+        }
+
+        // R5.
+        for id in ["back", "state", "name", "purpose", "menu", "composer", "section:history", "section:conversations", "section:notes", "section:cost", "section:about", "menu:file"] {
+            XCTAssertNotNil(spec.element(id), "\(label): no \(id)")
+        }
+        XCTAssertEqual(spec.element("state")?.ui, "system.state")
+        XCTAssertEqual(spec.element("composer")?.ui, "system.composer")
+        XCTAssertEqual(spec.all(.suggestion).count, 3)
+        XCTAssertNotNil(spec.element(u.isPaused ? "menu:resume" : "menu:pause"))
+        XCTAssertNotNil(spec.element("menu:archive"))
+        if h == .notLive {
+            XCTAssertEqual(spec.element("state")?.text, "Not live yet")
+            XCTAssertNotNil(spec.element("steps"), "\(label): the steps to go live")
+            XCTAssertEqual(spec.items("steps").filter { $0.role == .step }.map(\.text), ["Something to run", "A check that it works", "Your approval"])
+            XCTAssertTrue(spec.element("composer")!.text.hasPrefix("Tell Bench how Meme hunter should work"))
+        } else {
+            XCTAssertNotNil(spec.element("section:checks"), "\(label): Checks")
+            XCTAssertEqual(spec.element("section:checks")?.ui, "system.health")
+            XCTAssertNotNil(spec.element("section:jobs"))
+            XCTAssertEqual(spec.element("job:stream")?.text, "Launch stream", "a job uses its title")
+            XCTAssertEqual(spec.element("job:scanner")?.text, "Scanner", "else its key, capitalised")
+            XCTAssertEqual(spec.element("job:scanner")?.secondary.first, "Every 2 minutes")
+            XCTAssertEqual(spec.element("job:trade")?.badge, "Spends money")
+            XCTAssertEqual(spec.element("section:jobs")?.secondary, ["Run outside Bench. Bench watches them and tells you when one stops."])
+        }
+        if h == .paused {
+            XCTAssertEqual(spec.element("pause-card")?.text, "\u{201C}Rebuilding the stream on the new RPC.\u{201D}", "the reason, quoted")
+            for c in spec.items("checks") where c.role == .row { XCTAssertEqual(c.trailing, "Not checked while paused", label) }
+        }
+        if h == .failing {
+            XCTAssertEqual(spec.element("state")?.text, "Launch stream silent since \(whenWords(ago(60 * 24 * 13), now: now))", "since when it went silent, not when Bench first saw it")
+            XCTAssertEqual(spec.element("cause")?.text, "Its launch stream job has stopped. The job runs outside Bench, so Bench cannot restart it.")
+            XCTAssertEqual(spec.element("check:stream-alive")?.secondary, ["Nothing new for 13 days"], "the evidence, on the check")
+            XCTAssertEqual(spec.all(.suggestion).first?.text, "Why is the launch stream silent?")
+        } else {
+            XCTAssertNil(spec.element("cause"))
+        }
+
+        // R6: one primary action with the right words.
+        let open = convo == .running || convo == .waiting
+        let primary = spec.primary
+        XCTAssertEqual(primary.count, 1, "\(label): \(primary.map(\.text))")
+        if h == .paused { XCTAssertEqual(primary.first?.text, "Resume", label) }
+        else if open { XCTAssertEqual(primary.first?.text, "Open", label) }
+        else if h == .notLive { XCTAssertEqual(primary.first?.text, "Set it up", label) }
+        else { XCTAssertEqual(primary.first?.text, "Start", "\(label): the composer is the action") }
+        for e in spec.elements { XCTAssertFalse(["Fix with Bench", "Ask the operator"].contains(e.text)) }
+
+        // R7: an open conversation leads, with its last words; done and closed are kept.
+        let strip = spec.first(.strip)
+        if open {
+            XCTAssertNotNil(strip, label)
+            XCTAssertEqual(strip?.ui, "system.conversation")
+            XCTAssertEqual(strip?.trailing, convo == .waiting ? "Waiting for you" : "Working")
+            XCTAssertEqual(strip?.secondary.first?.hasPrefix("\u{201C}I can make"), true)
+            let si = spec.elements.firstIndex { $0.role == .strip }!, ci = spec.elements.firstIndex { $0.id == "composer" }!
+            XCTAssertLessThan(si, ci, "the open conversation comes before the composer")
+            if h != .notLive { XCTAssertEqual(spec.element("composer")?.text, "Start another conversation with Meme hunter") }
+        } else {
+            XCTAssertNil(strip, label)
+        }
+        if convo == .done { XCTAssertNotNil(spec.element("conv:c1"), "\(label): a done conversation is listed") }
+        let closed = (convo == .closed ? 1 : 0) + (full ? 1 : 0)
+        XCTAssertEqual(spec.element("conversations:closed")?.text, closed == 0 ? nil : "\(closed) closed", label)
+    }
+}
+
+final class ConversationsSpecTests: XCTestCase {
+    enum State: CaseIterable { case running, waiting, asking, done, failed, closed }
+
+    func testEveryConversationsStateHoldsTheRules() {
+        var states = 0
+        for st in State.allCases {
+            for others in [false, true] {
+                for query in ["", "launch", "nothing like it"] {
+                    for context in [true, false] {
+                        states += 1
+                        check(st, others: others, query: query, context: context)
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(states, State.allCases.count * 2 * 3 * 2)
+        // An empty list.
+        let empty = ConversationsSpec.of(ConversationsInput(unitName: "Meme hunter", sessions: [], now: now))
+        XCTAssertTrue(empty.primary.isEmpty)
+        XCTAssertNotNil(empty.element("list:none"))
+        XCTAssertTrue(SpecRules.defects(empty).isEmpty)
+    }
+
+    private func check(_ st: State, others: Bool, query: String, context: Bool) {
+        let label = "\(st) others=\(others) query='\(query)' context=\(context)"
+        let c: Fixture.Conversation
+        switch st {
+        case .running, .failed: c = .running
+        case .waiting, .asking: c = .waiting
+        case .done: c = .done
+        case .closed: c = .closed
+        }
+        var s = Fixture.session("c1", c, unit: "u", context: context)!
+        if st == .failed { s.status = "error" }
+        if st == .asking { s.status = "running" }
+        s.title = "Why is the launch stream silent?"
+        var sessions = [s]
+        if others { sessions += [Fixture.session("c2", .done, unit: "u")!, Fixture.session("c3", .closed, unit: "u")!] }
+        let approvals = st == .asking ? [Fixture.approval("c1")] : []
+        let spec = ConversationsSpec.of(ConversationsInput(unitName: "Meme hunter", sessions: sessions, approvals: approvals,
+                                                           selected: "c1", query: query, modelLabel: "Opus 5.5", now: now))
+        let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
+        XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
+        // R15: one page title, bold; every state, sentence and value regular.
+        XCTAssertEqual(spec.elements.filter { $0.type == .title }.count, spec.element("pane:title") == nil ? 0 : 1, "\(label): one page title")
+        XCTAssertNotNil(spec.element("search"))
+        XCTAssertEqual(spec.element("list")?.ui, "conversations.list")
+        XCTAssertEqual(spec.element("pane")?.ui, "conversations.pane")
+
+        let shown = query == "nothing like it" ? false : true
+        guard shown else {
+            XCTAssertNotNil(spec.element("list:none"), label)
+            XCTAssertTrue(spec.primary.isEmpty)
+            return
+        }
+        // The groups, in order, and every conversation kept.
+        let groups = spec.all(.section).map(\.text)
+        XCTAssertEqual(groups, ["Open", "Done", "Closed"].filter { groups.contains($0) }, label)
+        if query.isEmpty || query == "launch" { XCTAssertNotNil(spec.element("row:c1")) }
+        if others && query.isEmpty {
+            XCTAssertNotNil(spec.element("row:c3"), "\(label): a closed conversation stays listed")
+            XCTAssertEqual(spec.element("row:c3")?.tone, .muted, "quieter")
+            XCTAssertEqual(spec.element("row:c3:act")?.text, "Reopen")
+            XCTAssertEqual(spec.element("row:c2:act")?.text, "Close")
+        }
+        // R6.
+        let primary = spec.primary.map(\.text)
+        switch st {
+        case .closed: XCTAssertEqual(primary, ["Reopen"], label)
+        case .asking: XCTAssertEqual(primary, ["Allow"], label)
+        default: XCTAssertEqual(primary, ["Close conversation"], label)
+        }
+        // R7: a closed one is read-only; an open one has the reply box; what it started from.
+        XCTAssertEqual(spec.element("pane:closed") != nil, st == .closed, label)
+        XCTAssertEqual(spec.element("pane:reply") != nil, st != .closed, label)
+        XCTAssertEqual(spec.element("pane:context")?.text, context ? "Started from its notes, 3 checks and the last 20 events" : nil, label)
+        if st == .asking {
+            XCTAssertEqual(spec.items("approval:a1").map(\.text), ["Allow", "Always allow fixes like this", "Deny"])
+        }
+        let expected: String
+        switch st {
+        case .running: expected = "Working"
+        case .waiting, .asking: expected = "Waiting for you"
+        case .done: expected = "Answered"
+        case .failed: expected = "Stopped with an error"
+        case .closed: expected = "Closed"
+        }
+        XCTAssertEqual(spec.element("pane:state")?.text.hasPrefix(expected), true, label)
+    }
+}
+
+final class GalleryWordsTests: XCTestCase {
+    /// R15, by fact: the page title is the only bold element; the state line, a check, a cause,
+    /// a figure and an About value are regular; names, section labels and buttons are medium.
+    func testTypeRolesByFact() {
+        let u = Fixture.unit("Meme hunter", slug: "meme-hunter", health: .failing)
+        let spec = SystemSpec.of(SystemInput(unit: u, choice: Fixture.choice(.ready), now: now))
+        XCTAssertEqual(spec.element("name")?.type.weight, .title)
+        XCTAssertEqual(spec.element("state")?.type.weight, .regular)
+        XCTAssertEqual(spec.element("cause")?.type.weight, .regular)
+        XCTAssertEqual(spec.element("cost:today")?.type.weight, .regular)
+        XCTAssertEqual(spec.element("about:area")?.type.weight, .regular)
+        for c in spec.items("checks") { XCTAssertEqual(c.type.weight, .regular, c.id) }
+        for j in spec.items("jobs") where j.role == .row { XCTAssertEqual(j.type, .name, j.id) }
+        XCTAssertEqual(spec.element("section:checks")?.type, .label)
+        XCTAssertEqual(spec.element("start")?.type, .action)
+        XCTAssertEqual(spec.elements.filter { $0.type.weight == .title }.map(\.id), ["name"])
+        XCTAssertEqual(SpecType.allCases.filter { $0.weight == .title }, [.title])
+    }
+
+    /// R14: an App's tint is appTints[rank % 6], its rank the slug's place in the alphabetical
+    /// list of every App's slug; the phone's test has the same slugs and the same indexes.
+    func testAppTintIndexes() {
+        XCTAssertEqual(appTints.count, 6)
+        let real = ["vault", "trader-dashboard", "hyperfx-portal", "meme-dashboard"]
+        XCTAssertEqual(appTintIndex("hyperfx-portal", among: real), 0)
+        XCTAssertEqual(appTintIndex("meme-dashboard", among: real), 1)
+        XCTAssertEqual(appTintIndex("trader-dashboard", among: real), 2)
+        XCTAssertEqual(appTintIndex("vault", among: real), 3)
+        // Any six Apps wear six different colours.
+        let six = ["zeta", "alpha", "mid-app", "b", "quote-desk", "a-1"]
+        XCTAssertEqual(Set(six.map { appTintIndex($0, among: six) }).count, 6)
+        // The seventh wraps round to the first colour.
+        let seven = six + ["zz-last"]
+        XCTAssertEqual(appTintIndex("zz-last", among: seven), 0)
+    }
+
+    func testPulseWords() {
+        XCTAssertEqual(pulseWords(LabPulse(state: "ok", text: "Book reconciled", at: ago(3)), now: now), "Book reconciled 3m ago")
+        XCTAssertEqual(pulseWords(LabPulse(state: "failing", text: "Nothing new", at: ago(60 * 24 * 13)), now: now), "Nothing new for 13 days")
+        XCTAssertEqual(pulseWords(LabPulse(state: "failing", text: "Not running", since: ago(60 * 15)), now: now), "Not running since \(whenWords(ago(60 * 15), now: now))")
+        XCTAssertEqual(pulseWords(LabPulse(state: "failing", text: "Failing"), now: now), "Failing")
+        XCTAssertNil(pulseWords(nil, now: now))
+    }
+
+    func testCadence() {
+        XCTAssertEqual(everyWords("2m"), "Every 2 minutes")
+        XCTAssertEqual(everyWords("1h"), "Every hour")
+        XCTAssertEqual(cronWords("41 */3 * * *"), "Every 3 hours")
+        XCTAssertEqual(cronWords("7 6 * * *"), "Daily at 06:07")
+        XCTAssertEqual(cronWords("40 6 * * 1"), "Mondays at 06:40")
+        XCTAssertEqual(cronWords("5,20,35,50 * * * *"), "Every 15 minutes")
+        XCTAssertEqual(jobCadence(LabPart(name: "watch", kind: "observed", says: "")), "Always on")
+    }
+
+    func testSubjects() {
+        XCTAssertEqual(checkSubject("The launch stream wrote to its log in the last 15 minutes"), "launch stream")
+        XCTAssertEqual(checkSubject("The caller watcher is running"), "caller watcher")
+        XCTAssertEqual(checkSubject("Quotes were priced in the last 30 minutes"), "quotes")
+    }
+
+    func testSinceFallsBackToTheChecksTime() {
+        var u = Fixture.unit("Meme hunter", slug: "meme", health: .failing)
+        XCTAssertEqual(problemOf(u, now: now)?.since, ago(60 * 24 * 13), "the pulse's at")
+        u.pulse = LabPulse(state: "failing", text: "Not running", promise: u.promises[0].says)
+        XCTAssertEqual(problemOf(u, now: now)?.since, ago(60 * 15), "no at: the check's since")
+    }
+
+    func testContextWords() {
+        XCTAssertEqual(unitContextWords(UnitContext(notes: true, checks: 3, events: 20)), "Started from its notes, 3 checks and the last 20 events")
+        XCTAssertEqual(unitContextWords(UnitContext(notes: false, checks: 1, events: 0)), "Started from 1 check")
+        XCTAssertNil(unitContextWords(UnitContext(notes: false, checks: 0, events: 0)))
+        XCTAssertNil(unitContextWords(nil))
+    }
+
+    func testReadsThePulseAndAJobTitle() throws {
+        let u = try JSONDecoder().decode(LabUnit.self, from: Data(#"""
+        {"id": "u", "slug": "m", "name": "Meme hunter", "pulse": {"state": "failing", "text": "Nothing new", "at": "2026-11-30T02:14:00Z", "promise": "The launch stream wrote"},
+         "parts": [{"name": "stream", "kind": "observed", "title": "Launch stream"}]}
+        """#.utf8))
+        XCTAssertEqual(u.pulse?.text, "Nothing new")
+        XCTAssertEqual(u.pulse?.promise, "The launch stream wrote")
+        XCTAssertEqual(u.parts.first.map(jobTitle), "Launch stream")
+        let s = try JSONDecoder().decode(Session.self, from: Data(#"{"id": "s", "project_id": null, "title": "t", "status": "idle", "last_said": "Done.", "unit_context": {"notes": true, "checks": 2, "events": 5}}"#.utf8))
+        XCTAssertEqual(s.last_said, "Done.")
+        XCTAssertEqual(s.unit_context?.checks, 2)
+    }
+}
+
+#if DEBUG
+final class FakeConversationTests: XCTestCase {
+    /// The debug pictures' made-up conversations read as real ones would.
+    func testTheFakeConversationsRead() {
+        XCTAssertEqual(FakeConversations.sessions(unitId: "u").count, 4)
+        XCTAssertEqual(FakeConversations.approvals.count, 1)
+        XCTAssertEqual(FakeConversations.events("fake-wait").count, 4)
+        XCTAssertFalse(Transcript.blocks(Transcript.rows(FakeConversations.events("fake-done"))).isEmpty)
+    }
+}
+#endif
+
+final class ReviewFixesTests: XCTestCase {
+    /// The model menu and the start lines say why a provider cannot run in plain words.
+    func testProviderReasonsNeverReachTheScreen() {
+        let raw = [Fixture.rawReason, "Not logged in: run claude, then /login", "No API key: set ANTHROPIC_API_KEY=…", "spawn ENOENT"]
+        for r in raw {
+            let p = ProviderInfo(id: "a", name: "Claude", enabled: true, ready: false, reason: r, models: [])
+            let words = providerState(p)
+            XCTAssertTrue(["Not signed in", "No key yet", "Not ready"].contains(words), words)
+            let groups = modelMenu(providers: [p, ProviderInfo(id: "off", name: "Off", enabled: false, ready: nil, reason: r, models: [])], defaults: Defaults(providerId: "a"))
+            XCTAssertEqual(groups.count, 1, "a switched-off provider is not in the menu")
+            let ds = ProviderInfo(id: "d", name: "DeepSeek", enabled: true, ready: true, reason: nil, models: [])
+            let lines = [startChoice(providers: [p], defaults: Defaults(providerId: "a"), picked: nil).blocked,
+                         startChoice(providers: [p, ds], defaults: Defaults(providerId: "a"), picked: nil).note,
+                         startChoice(providers: [p, ds], defaults: Defaults(providerId: "d"), picked: (provider: "a", model: nil)).blocked]
+            for text in (lines.compactMap { $0 } + groups.compactMap(\.why) + groups.map(\.title)) {
+                for leak in Fixture.leaks + SpecRules.runtimeForms { XCTAssertFalse(text.contains(leak), "'\(leak)' in \(text)") }
+            }
+        }
+        XCTAssertEqual(providerState(ProviderInfo(id: "x", name: "X", enabled: false, ready: nil, reason: nil, models: [])), "Turned off")
+    }
+
+    /// The notes excerpt is whole sentences from the start of a paragraph, or nothing.
+    func testTheNotesExcerptFromTheRealFiles() {
+        for (name, text) in [("meme", RunbookFixtures.memeHunter), ("delphi", RunbookFixtures.delphiAgent)] {
+            let (title, excerpt) = SystemSpec.noteGist(text)
+            XCTAssertNotNil(title, name)
+            guard let e = excerpt else { continue }
+            XCTAssertLessThanOrEqual(e.count, 220, name)
+            XCTAssertTrue(e.first!.isUppercase, "\(name) starts mid-sentence: \(e)")
+            XCTAssertTrue(".!?".contains(e.last!), "\(name) is cut mid-sentence: \(e)")
+            XCTAssertFalse(e.hasPrefix("("), name)
+            let flat = text.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "**", with: "")
+            XCTAssertTrue(flat.contains(e), "\(name): not the document's own words: \(e)")
+            XCTAssertTrue(SystemSpec.clean(e), "\(name): \(e)")
+        }
+        XCTAssertEqual(SystemSpec.noteGist(RunbookFixtures.memeHunter).0, "Meme scanner report")
+        XCTAssertEqual(SystemSpec.noteGist(RunbookFixtures.delphiAgent).0, "Delphi Agent Arena — agent setup")
+        // A plain one is taken whole, two sentences at most, cut at a sentence end.
+        let (_, e) = SystemSpec.noteGist("# Notes\n\nThe stream restarts itself. It writes every few minutes.\nIt stopped once in November. More text here.")
+        XCTAssertEqual(e, "The stream restarts itself. It writes every few minutes.")
+    }
+
+    /// The runtime forms in the app match the repo's list, when the repo's list is beside the tests.
+    func testTheRuntimeFormsAreInSync() throws {
+        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let candidates = [here.appendingPathComponent("../../.bench/ui-terms.json"), here.appendingPathComponent("../../../.bench/ui-terms.json")]
+        guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            throw XCTSkip("ui-terms.json is not beside this checkout")
+        }
+        let obj = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        let forms = (obj?["r2_runtime"] as? [String: Any])?["forms"] as? [String] ?? []
+        XCTAssertEqual(Set(forms), Set(SpecRules.runtimeForms), "SpecRules.runtimeForms is out of date with .bench/ui-terms.json")
+    }
+}

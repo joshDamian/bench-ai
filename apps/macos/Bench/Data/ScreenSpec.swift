@@ -1,0 +1,891 @@
+import Foundation
+
+// The screen specs (docs/UI-RULES.md §5): Home, a System and Conversations, each a pure
+// function from what is known to an ordered list of elements. A view draws its spec; it does
+// not decide content on its own. The exhaustive tests walk every state of each screen's
+// domain and hold the spec to R1, R2, R3, R5, R6 and R7.
+
+enum SpecRole: String, Hashable {
+    case date, header, search, settings, composer, suggestion, section, needs, primaryAction, action,
+         tile, row, card, stateLine, name, purpose, menuItem, strip, notice, list, pane, meta, figure, step, back, menu
+}
+
+enum SpecPlace: String, Hashable {
+    case firstScreen = "first-screen", deeper, menu
+}
+
+enum SpecTone: String, Hashable { case plain, bad, good, muted, accent, warn }
+
+enum SpecGlyph: String, Hashable {
+    case ok, failing, unknown, notLive, paused, waiting, running, done, closed, app, code, knowledge, person, bench, agent
+}
+
+struct SpecElement: Hashable, Identifiable {
+    /// Unique within its spec: "need:meme-hunter", "check:scanning".
+    var id: String
+    /// The layout check's id (`.uiCheck`), for the essentials: "home.needs".
+    var ui: String?
+    var role: SpecRole
+    var text: String
+    /// Lines under the text.
+    var secondary: [String] = []
+    /// The one fact it carries (R3): "problem:meme-hunter", "pulse:meme-hunter", "state-line".
+    var fact: String?
+    var place: SpecPlace = .firstScreen
+    /// Where a click goes: "unit:<ref>", "app:<ref>", "ask:<ref>", "session:<id>", "action:<name>".
+    var target: String?
+    var tone: SpecTone = .plain
+    var glyph: SpecGlyph?
+    /// A quiet word on the right: an area, a status, a time.
+    var trailing: String?
+    /// The section it belongs to: "needs", "apps", "automations", "checks".
+    var group: String?
+    /// A badge beside the title: "Spends money".
+    var badge: String?
+    /// An App's slug, for its tint.
+    var slug: String?
+
+    /// Every word the element puts on screen.
+    var words: [String] { [text] + secondary + [trailing, badge].compactMap { $0 } }
+
+    /// How its text is set (docs/UI-RULES.md R15). Its secondary lines, trailing word and
+    /// badge are always `.sentence`, `.meta` or `.value`: regular.
+    var type: SpecType {
+        switch role {
+        case .header, .name: .title
+        case .section: .label
+        case .needs, .tile, .strip, .step: .name
+        case .primaryAction, .action, .menuItem, .back, .menu, .settings: .action
+        case .stateLine: .state
+        case .purpose, .notice, .composer, .suggestion: .sentence
+        case .figure: .value
+        case .date, .search, .meta, .list, .pane: .meta
+        case .row:
+            // A check is a sentence, a history line is what happened, About is a value;
+            // everything else in a list is a thing with a name.
+            switch group {
+            case "checks", "history": .sentence
+            case "about": .value
+            default: .name
+            }
+        case .card:
+            // The pause reason and the cause are sentences; notes and approvals have a name.
+            id == "pause-card" || id == "cause" ? .sentence : .name
+        }
+    }
+}
+
+/// A text element's type role: the weight follows from it. Bold is the page title only.
+enum SpecType: String, Hashable, CaseIterable {
+    /// The page title: 2xl, bold, the theme's title face. Once per screen.
+    case title
+    /// An item's name: a card, a row, an App, a list title.
+    case name
+    /// A small muted section label: "Needs you", "Checks".
+    case label
+    /// A button's label.
+    case action
+    /// Running text: a purpose, a cause, a check, a suggestion.
+    case sentence
+    /// A state: shown by colour and icon, never weight.
+    case state
+    /// A value: a figure, a time, an About fact.
+    case value
+    /// Quiet small text: a date, an empty list's line.
+    case meta
+
+    var weight: TypeWeight {
+        switch self {
+        case .title: .title
+        case .name, .label, .action: .medium
+        case .sentence, .state, .value, .meta: .regular
+        }
+    }
+}
+
+struct ScreenSpec: Hashable {
+    var screen: String
+    var elements: [SpecElement]
+
+    func items(_ group: String) -> [SpecElement] { elements.filter { $0.group == group } }
+    func first(_ role: SpecRole) -> SpecElement? { elements.first { $0.role == role } }
+    func all(_ role: SpecRole) -> [SpecElement] { elements.filter { $0.role == role } }
+    func element(_ id: String) -> SpecElement? { elements.first { $0.id == id } }
+    var primary: [SpecElement] { all(.primaryAction) }
+}
+
+// MARK: - Home
+
+/// A conversation waiting for the person, for Home's Needs you.
+struct HomeAsk: Hashable {
+    var id: String
+    var title: String
+    /// The automation it is about, or nil for one started from Home.
+    var unitName: String?
+    var unitRef: String?
+    var at: String?
+}
+
+/// A codebase for Code and knowledge.
+struct HomeProject: Hashable {
+    var id: String
+    var name: String
+    var line: String
+}
+
+struct HomeInput {
+    var units: [LabUnit]
+    var gate: [LabApproval] = []
+    var asks: [HomeAsk] = []
+    var projects: [HomeProject] = []
+    var choice: StartChoice
+    var loaded = true
+    var failed: String?
+    var now: Date
+}
+
+/// What the composer can be set to.
+enum ComposerTarget: Hashable {
+    /// Home: a conversation with Bench about anything.
+    case home
+    /// A System: a conversation with it.
+    case unit(ref: String, name: String, health: AutoHealth)
+    /// Code: a task in a project, on its own branch.
+    case code(projectId: String, name: String)
+}
+
+enum HomeSpec {
+    static func of(_ s: HomeInput) -> ScreenSpec {
+        var out: [SpecElement] = []
+        let live = s.units.filter { !$0.isArchived }
+        let automations = live.filter { $0.kind == "system" && !$0.isDraft }
+        let notLive = live.filter { $0.isDraft && $0.kind != "app" }
+        let apps = live.filter { $0.isApp && !$0.isDraft }
+        let knowledge = live.filter { $0.kind == "resource" }
+        let empty = s.loaded && live.isEmpty
+
+        out.append(SpecElement(id: "date", role: .date, text: homeDate(s.now), fact: "date"))
+        out.append(SpecElement(id: "greeting", ui: "home.header", role: .header, text: greetingWords(s.now), fact: "greeting"))
+        out.append(SpecElement(id: "search", ui: "home.search", role: .search, text: "Search", target: "action:search", trailing: "⌘K"))
+        out.append(SpecElement(id: "settings", ui: "home.settings", role: .settings, text: "Settings", target: "action:settings"))
+        out.append(SpecElement(id: "composer", ui: "home.composer", role: .composer, text: "Tell Bench what you need",
+                               secondary: empty ? ["Find what already runs on this machine and add it"] : [], fact: "composer"))
+        out.append(SpecElement(id: "start", role: .primaryAction, text: "Start", target: "action:start", tone: s.choice.blocked == nil ? .plain : .muted, trailing: "⌘↵"))
+        if let line = s.choice.blocked ?? s.choice.note {
+            // Not at rest: the chip says it; the line shows once the person writes or presses Start.
+            out.append(SpecElement(id: "model-line", role: .notice, text: line, fact: "model-line", place: .deeper, tone: s.choice.blocked == nil ? .muted : .bad))
+        }
+
+        // Three suggestions from the lab's state: the problem first when there is one.
+        let problems = automations.compactMap { u in problemOf(u, now: s.now).map { (u, $0) } }
+        var ideas: [(String, String)] = []
+        if empty {
+            ideas = [("Find what already runs on this machine and add it", "fill"), ("What can Bench run for me?", "fill")]
+        } else {
+            if let (u, p) = problems.first { ideas.append((p.homeQuestion, "ask:\(u.ref)")) }
+            if let well = automations.first(where: { autoHealth($0) == .ok }) {
+                ideas.append(("How did \(well.name) do this week?", "ask:\(well.ref)"))
+            }
+            if problems.isEmpty { ideas.append(("What happened today?", "fill")) }
+            ideas.append(("Find what already runs on this machine and add it", "fill"))
+        }
+        ideas = Array(ideas.prefix(2)) + [("Set up something new", "fill:new")]
+        for (i, idea) in ideas.prefix(3).enumerated() {
+            out.append(SpecElement(id: "suggestion:\(i)", role: .suggestion, text: idea.0, target: idea.1))
+        }
+
+        if let failed = s.failed {
+            out.append(SpecElement(id: "failed", role: .notice, text: "Bench could not read the latest. What you see may be out of date.",
+                                   secondary: [failed], fact: "failed", tone: .bad))
+        }
+        if !s.loaded {
+            out.append(SpecElement(id: "loading", role: .notice, text: "Reading what runs…", fact: "loading", tone: .muted))
+        }
+
+        // Needs you: one card per problem (one System, one card), then questions, then waits.
+        var needs: [SpecElement] = []
+        for (u, p) in problems {
+            var lines: [String] = []
+            // What was seen, not the check's own sentence (that belongs on the System page).
+            if let seen = pulseWords(u.pulse, now: s.now) { lines.append(seen + ".") }
+            if let cause = p.cause { lines.append(cause) }
+            let since = whenWords(p.since, now: s.now)
+            needs.append(SpecElement(id: "need:\(u.ref)", ui: "home.needs", role: .needs, text: p.headline,
+                                     secondary: [since.isEmpty ? u.name : "\(u.name) · since \(since)"] + lines,
+                                     fact: "problem:\(u.ref)", target: "unit:\(u.ref)", tone: .bad, glyph: .failing, group: "needs"))
+            needs.append(SpecElement(id: "need:\(u.ref):ask", role: .action, text: "Ask \(u.name)", target: "ask:\(u.ref)", tone: .accent, group: "needs:need:\(u.ref)"))
+            needs.append(SpecElement(id: "need:\(u.ref):details", role: .action, text: "Details", target: "unit:\(u.ref)", group: "needs:need:\(u.ref)"))
+        }
+        for a in s.gate {
+            let unit = live.first { $0.id == a.unitId || $0.ref == a.unitId }
+            let name = unit?.name ?? a.unitName
+            needs.append(SpecElement(id: "gate:\(a.id)", ui: "home.needs", role: .needs, text: gateHeadline(a, unitName: name),
+                                     secondary: [[name, shortWhen(a.at, now: s.now)].filter { !$0.isEmpty }.joined(separator: " · ")]
+                                        + (a.reason.isEmpty ? [] : [a.reason]),
+                                     fact: "gate:\(a.id)", target: unit.map { "unit:\($0.ref)" }, tone: .warn, glyph: .waiting, group: "needs"))
+            needs.append(SpecElement(id: "gate:\(a.id):allow", role: .action, text: "Allow", target: "allow:\(a.id)", tone: .accent, group: "needs:gate:\(a.id)"))
+            needs.append(SpecElement(id: "gate:\(a.id):deny", role: .action, text: "Deny", target: "deny:\(a.id)", group: "needs:gate:\(a.id)"))
+        }
+        for a in s.asks {
+            needs.append(SpecElement(id: "wait:\(a.id)", ui: "home.needs", role: .needs, text: a.title,
+                                     secondary: [[a.unitName ?? "From Home", "Waiting for you", shortWhen(a.at, now: s.now)].filter { !$0.isEmpty }.joined(separator: " · ")],
+                                     fact: "conversation:\(a.id)", target: "session:\(a.id)", tone: .accent, glyph: .waiting, group: "needs"))
+            needs.append(SpecElement(id: "wait:\(a.id):open", role: .action, text: "Open", target: "session:\(a.id)", tone: .accent, group: "needs:wait:\(a.id)"))
+        }
+        if needs.contains(where: { $0.role == .needs }) {
+            out.append(SpecElement(id: "section:needs", role: .section, text: "Needs you"))
+            out += needs
+        }
+
+        // Apps.
+        out.append(SpecElement(id: "section:apps", ui: "home.apps", role: .section, text: "Apps"))
+        if apps.isEmpty {
+            out.append(SpecElement(id: "apps:none", role: .meta, text: "No apps yet. An automation that has a page shows it here.", group: "apps"))
+        }
+        for a in apps {
+            let owner = live.first { $0.slug == a.owner || $0.id == a.owner || $0.key == a.owner }
+            out.append(SpecElement(id: "app:\(a.ref)", role: .tile, text: a.name, secondary: [appBelongs(a, owner: owner)],
+                                   fact: "app:\(a.ref)", target: "app:\(a.ref)", glyph: .app, group: "apps", slug: a.slug))
+        }
+
+        // Automations: one grid, worst first.
+        out.append(SpecElement(id: "section:automations", ui: "home.automations", role: .section, text: "Automations"))
+        let order: [AutoHealth: Int] = [.failing: 0, .unknown: 1, .paused: 2, .ok: 3]
+        let sorted = automations.sorted {
+            let a = order[autoHealth($0)] ?? 4, b = order[autoHealth($1)] ?? 4
+            return a != b ? a < b : $0.name.localizedCompare($1.name) == .orderedAscending
+        }
+        if sorted.isEmpty {
+            out.append(SpecElement(id: "automations:none", role: .meta,
+                                   text: empty ? "Nothing runs here yet. Tell Bench what you want, or ask it to find what already runs."
+                                               : "Nothing is live yet.", group: "automations"))
+        }
+        for u in sorted {
+            let h = autoHealth(u)
+            let pulse: String
+            switch h {
+            case .paused: pulse = u.paused?.reason.isEmpty == false ? "Paused: \(trimDot(u.paused!.reason))" : "Paused"
+            default: pulse = pulseWords(u.pulse, now: s.now) ?? (h == .failing ? "Failing" : "Not checked yet")
+            }
+            out.append(SpecElement(id: "auto:\(u.ref)", role: .row, text: u.name,
+                                   secondary: u.purpose.isEmpty ? [] : [u.purpose],
+                                   fact: "pulse:\(u.ref)", target: "unit:\(u.ref)",
+                                   tone: h == .failing ? .bad : h == .paused ? .muted : .plain,
+                                   glyph: glyph(h), trailing: u.area.isEmpty ? nil : u.area, group: "automations", badge: pulse))
+        }
+
+        // Not live yet.
+        out.append(SpecElement(id: "section:notlive", role: .section, text: "Not live yet", place: .deeper))
+        if notLive.isEmpty {
+            out.append(SpecElement(id: "notlive:none", role: .meta, text: "Nothing waiting to go live.", place: .deeper, group: "notlive"))
+        }
+        for u in notLive.sorted(by: { $0.name.localizedCompare($1.name) == .orderedAscending }) {
+            out.append(SpecElement(id: "draft:\(u.ref)", role: .row, text: u.name, secondary: u.purpose.isEmpty ? [] : [u.purpose],
+                                   fact: "notlive:\(u.ref)", place: .deeper, target: "unit:\(u.ref)", tone: .muted, glyph: .notLive,
+                                   trailing: u.area.isEmpty ? nil : u.area, group: "notlive",
+                                   badge: draftLine(u)))
+        }
+
+        // Code and knowledge.
+        out.append(SpecElement(id: "section:code", role: .section, text: "Code and knowledge", place: .deeper))
+        if s.projects.isEmpty && knowledge.isEmpty {
+            out.append(SpecElement(id: "code:none", role: .meta, text: "No code or knowledge yet.", place: .deeper, group: "code"))
+        }
+        for p in s.projects {
+            out.append(SpecElement(id: "project:\(p.id)", role: .row, text: p.name, secondary: ["The code your automations and apps come from."],
+                                   fact: "code:\(p.id)", place: .deeper, target: "project:\(p.id)", glyph: .code, group: "code", badge: p.line))
+        }
+        for k in knowledge {
+            let users = live.filter { u in u.links?.uses.contains { $0.found && ($0.id == k.id || $0.slug == k.slug) } == true }.count
+            out.append(SpecElement(id: "knowledge:\(k.ref)", role: .row, text: k.name, secondary: k.purpose.isEmpty ? [] : [k.purpose],
+                                   fact: "knowledge:\(k.ref)", place: .deeper, target: "unit:\(k.ref)", glyph: .knowledge, group: "code",
+                                   badge: users == 0 ? "Not used yet" : users == 1 ? "Used by 1 of your automations" : "Used by \(users) of your automations"))
+        }
+        return ScreenSpec(screen: "home", elements: out)
+    }
+
+    static func glyph(_ h: AutoHealth) -> SpecGlyph {
+        switch h {
+        case .failing: .failing
+        case .ok: .ok
+        case .unknown: .unknown
+        case .paused: .paused
+        case .notLive: .notLive
+        }
+    }
+
+    /// A Not-live-yet card's footer: its pulse when it has one, else what it lacks.
+    static func draftLine(_ u: LabUnit) -> String {
+        if u.parts.isEmpty { return "Nothing runs yet" }
+        if u.promises.isEmpty { return "No check yet" }
+        return "Waiting for your approval"
+    }
+
+    static func gateHeadline(_ a: LabApproval, unitName: String) -> String {
+        let action = a.action.replacingOccurrences(of: "_", with: " ")
+        let who = unitName.isEmpty ? "Bench" : unitName
+        let what = a.part.isEmpty ? "" : " a job"
+        return "\(who) asks to \(action)\(what)"
+    }
+}
+
+func lowerFirst(_ s: String) -> String { s.isEmpty ? s : s.prefix(1).lowercased() + s.dropFirst() }
+func trimDot(_ s: String) -> String {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    return t.hasSuffix(".") ? String(t.dropLast()) : t
+}
+
+// MARK: - A System
+
+/// Something a System uses, for "It uses".
+struct SystemUse: Hashable {
+    var ref: String
+    var slug: String? = nil
+    var name: String
+    var line: String
+    var app: Bool
+}
+
+struct SystemInput {
+    var unit: LabUnit
+    var events: [LabEvent] = []
+    var sessions: [Session] = []
+    var approvals: [Approval] = []
+    var notes: LabRunbook?
+    var budget: LabBudget?
+    /// The App it owns, for "Open <App>".
+    var app: LabUnit?
+    var uses: [SystemUse] = []
+    var projectName: String?
+    var choice: StartChoice
+    var now: Date
+}
+
+enum SystemSpec {
+    static func of(_ s: SystemInput) -> ScreenSpec {
+        let u = s.unit
+        let h = autoHealth(u)
+        let problem = problemOf(u, now: s.now)
+        let states = s.sessions.map { ($0, conversationState($0, approvals: s.approvals)) }
+        let open = states.filter { $0.1.isOpen }.sorted { ($0.0.updated_at ?? "") > ($1.0.updated_at ?? "") }.first
+        var out: [SpecElement] = []
+
+        out.append(SpecElement(id: "back", ui: "system.back", role: .back, text: "Back", target: "action:back"))
+
+        // The header: the state line, the name, the purpose; Open <App>, the primary, "…".
+        let state: (String, SpecTone, SpecGlyph)
+        switch h {
+        case .failing: state = (problem?.stateLine ?? "Failing", .bad, .failing)
+        case .paused:
+            let when = whenWords(u.paused?.at, now: s.now)
+            state = (when.isEmpty ? "Paused" : "Paused since \(when)", .muted, .paused)
+        case .notLive: state = ("Not live yet", .muted, .notLive)
+        case .ok: state = (u.promises.isEmpty ? "Running" : "All checks passing", .good, .ok)
+        case .unknown: state = (u.promises.isEmpty ? "No checks yet" : "Not checked yet", .muted, .unknown)
+        }
+        out.append(SpecElement(id: "state", ui: "system.state", role: .stateLine, text: state.0, fact: "state-line", tone: state.1, glyph: state.2))
+        out.append(SpecElement(id: "name", role: .name, text: u.name, fact: "name"))
+        if !u.purpose.isEmpty { out.append(SpecElement(id: "purpose", role: .purpose, text: u.purpose, fact: "purpose")) }
+        if let app = s.app {
+            out.append(SpecElement(id: "open-app", role: .action, text: "Open \(app.name)", target: "app:\(app.ref)", glyph: .app, slug: app.slug))
+        }
+        if h == .paused {
+            out.append(SpecElement(id: "primary", ui: "system.primary", role: .primaryAction, text: "Resume", target: "action:resume"))
+        } else if open == nil {
+            if h == .notLive {
+                out.append(SpecElement(id: "primary", ui: "system.primary", role: .primaryAction, text: "Set it up", target: "action:setup"))
+            }
+            // A live System: the composer set to it is the action; its Start is the primary.
+        }
+        let startIsPrimary = h != .paused && open == nil && h != .notLive
+        out.append(SpecElement(id: "menu", ui: "system.menu", role: .menu, text: "More", target: "action:menu"))
+        if u.isArchived {
+            out.append(SpecElement(id: "menu:restore", role: .menuItem, text: "Restore", place: .menu, target: "action:restore"))
+        } else {
+            out.append(u.isPaused
+                ? SpecElement(id: "menu:resume", role: .menuItem, text: "Resume", place: .menu, target: "action:resume")
+                : SpecElement(id: "menu:pause", role: .menuItem, text: "Pause…", place: .menu, target: "action:pause"))
+        }
+        out.append(SpecElement(id: "menu:file", role: .menuItem, text: "Show its file", place: .menu, target: "action:file"))
+        if !u.isArchived {
+            out.append(SpecElement(id: "menu:archive", role: .menuItem, text: "Archive…", place: .menu, target: "action:archive", tone: .bad))
+        }
+
+        // The open conversation, first.
+        if let (c, st) = open {
+            out.append(SpecElement(id: "conversation:\(c.id)", ui: "system.conversation", role: .strip, text: conversationTitle(c),
+                                   secondary: lastWords(c).map { [$0] } ?? [], fact: "conversation:\(c.id)", target: "session:\(c.id)",
+                                   tone: .accent, glyph: st == .waiting ? .waiting : .running, trailing: st.label))
+            out.append(SpecElement(id: "conversation-open", ui: h == .paused ? nil : "system.primary", role: h == .paused ? .action : .primaryAction, text: "Open",
+                                   target: "session:\(c.id)", group: "conversation"))
+        }
+
+        // The composer, set to it, and three suggestions.
+        let placeholder: String
+        if h == .notLive { placeholder = "Tell Bench how \(u.name) should work" }
+        else if open != nil { placeholder = "Start another conversation with \(u.name)" }
+        else { placeholder = "Ask \(u.name)…" }
+        out.append(SpecElement(id: "composer", ui: "system.composer", role: .composer, text: placeholder, fact: "composer"))
+        out.append(SpecElement(id: "start", ui: startIsPrimary ? "system.primary" : nil, role: startIsPrimary ? .primaryAction : .action,
+                               text: "Start", target: "action:start", trailing: "⌘↵"))
+        if let line = s.choice.blocked ?? s.choice.note {
+            // Not at rest: the chip says it; the line shows once the person writes or presses Start.
+            out.append(SpecElement(id: "model-line", role: .notice, text: line, fact: "model-line", place: .deeper, tone: s.choice.blocked == nil ? .muted : .bad))
+        }
+        var ideas: [String]
+        switch h {
+        case .failing: ideas = [problem?.question ?? "What is wrong, and what should we do?", "How did it do this week?", "Change a rule"]
+        case .paused: ideas = ["What should happen before it resumes?", "How did it do this week?", "Change a rule"]
+        case .notLive: ideas = ["Set it up from its notes", "What would it need to run?", "Archive the idea"]
+        default: ideas = ["How did it do this week?", "What happened today?", "Change a rule"]
+        }
+        for (i, t) in ideas.enumerated() { out.append(SpecElement(id: "suggestion:\(i)", role: .suggestion, text: t, target: "fill")) }
+
+        // Main column.
+        if h == .paused {
+            let reason = trimDot(u.paused?.reason ?? "")
+            out.append(SpecElement(id: "pause-card", role: .card,
+                                   text: reason.isEmpty ? "You paused it without a reason." : "\u{201C}\(reason).\u{201D}",
+                                   secondary: [pauseLine(u)], fact: "pause-reason", group: "main"))
+        } else if h == .failing, let cause = problem?.cause {
+            out.append(SpecElement(id: "cause", role: .card, text: cause, fact: "cause", tone: .bad, group: "main"))
+        }
+        if h == .notLive {
+            out.append(SpecElement(id: "steps", role: .section, text: "To go live, it needs", group: "main"))
+            let steps = [("Something to run", "A job: a script, a schedule or an agent run", !u.parts.isEmpty),
+                         ("A check that it works", "So Bench can tell you when it stops", !u.promises.isEmpty),
+                         ("Your approval", "Bench asks before anything goes live", false)]
+            for (i, st) in steps.enumerated() {
+                out.append(SpecElement(id: "step:\(i)", role: .step, text: st.0, secondary: [st.1], fact: "step:\(i)",
+                                       tone: st.2 ? .good : .plain, glyph: st.2 ? .ok : nil, trailing: "\(i + 1)", group: "steps"))
+            }
+            out.append(SpecElement(id: "steps-note", role: .meta,
+                                   text: "\u{201C}Set it up\u{201D} opens a conversation with Bench. Bench writes the job and the check from what you tell it, then asks you before anything goes live.",
+                                   fact: "steps-note", group: "steps"))
+        }
+
+        if !(h == .notLive && u.promises.isEmpty) {
+            out.append(SpecElement(id: "section:checks", ui: "system.health", role: .section, text: "Checks", place: .firstScreen, group: "main"))
+            if u.promises.isEmpty {
+                out.append(SpecElement(id: "checks:none", role: .meta, text: "No checks yet. Ask \(u.name) to add one, so Bench can tell you when it stops.", group: "checks"))
+            }
+            let paused = u.isPaused
+            for p in u.promises.sorted(by: { (checkFailing($0) ? 0 : 1) < (checkFailing($1) ? 0 : 1) }) {
+                let failing = checkFailing(p) && !paused
+                var sub: [String] = []
+                var trailing: String? = checkStatus(p, paused: paused, now: s.now)
+                if failing {
+                    // The evidence lives here, once; the state line already says since when.
+                    if let words = pulseWords(u.pulse, now: s.now), u.pulse?.promise == nil || u.pulse?.promise == p.says { sub = [words] }
+                    trailing = sub.isEmpty ? trailing : nil
+                }
+                out.append(SpecElement(id: "check:\(p.name)", role: .row, text: p.says.isEmpty ? "A check" : p.says, secondary: sub,
+                                       fact: "check:\(p.name)", place: .deeper, tone: failing ? .bad : .plain,
+                                       glyph: paused ? .paused : failing ? .failing : p.state?.state == "kept" ? .ok : .unknown,
+                                       trailing: trailing, group: "checks"))
+            }
+        }
+
+        if !u.parts.isEmpty || h != .notLive {
+            let observed = !u.parts.isEmpty && u.parts.allSatisfy(runsOutside)
+            out.append(SpecElement(id: "section:jobs", role: .section, text: "Jobs",
+                                   secondary: observed ? ["Run outside Bench. Bench watches them and tells you when one stops."] : [],
+                                   place: .deeper, group: "main"))
+            if u.parts.isEmpty {
+                out.append(SpecElement(id: "jobs:none", role: .meta, text: "No jobs yet.", place: .deeper, group: "jobs"))
+            }
+            for p in u.parts {
+                let st = jobState(p)
+                out.append(SpecElement(id: "job:\(p.name)", role: .row, text: jobTitle(p),
+                                       secondary: [jobCadence(p) + (runsOutside(p) && !observed ? ". Runs outside Bench" : "")],
+                                       fact: "job:\(p.name)", place: .deeper, tone: st == "Stopped" ? .bad : .plain,
+                                       glyph: st == "Running" ? .ok : st == "Stopped" ? .failing : .unknown,
+                                       trailing: st, group: "jobs", badge: p.spends == nil ? nil : "Spends money"))
+            }
+        }
+
+        out.append(SpecElement(id: "section:history", role: .section, text: "History", place: .deeper, group: "main"))
+        if s.events.isEmpty {
+            out.append(SpecElement(id: "history:none", role: .meta, text: "Nothing has happened yet.", place: .deeper, group: "history"))
+        }
+        var lastDay = ""
+        for e in s.events.prefix(12) {
+            let day = dayLabel(e.at, now: s.now)
+            if day != lastDay {
+                lastDay = day
+                out.append(SpecElement(id: "day:\(e.id)", role: .meta, text: day, place: .deeper, group: "history"))
+            }
+            let who: SpecGlyph = e.actorKind == "person" ? .person : e.actorKind == "agent" ? .agent : .bench
+            out.append(SpecElement(id: "event:\(e.id)", role: .row, text: eventWords(e, unit: u), secondary: eventDetail(e).map { [$0] } ?? [],
+                                   fact: "event:\(e.id)", place: .deeper,
+                                   target: e.actorKind == "agent" && !e.actorId.isEmpty ? "session:\(e.actorId)" : nil,
+                                   tone: e.kind.hasSuffix("broken") || e.kind.hasSuffix("stopped") ? .bad : .plain,
+                                   glyph: who, trailing: clock(e.at), group: "history"))
+        }
+
+        // Side column.
+        out.append(SpecElement(id: "section:conversations", role: .section, text: "Conversations", place: .deeper, target: "conversations", group: "side"))
+        let listed = states.filter { $0.1 != .closed && $0.0.id != open?.0.id }.sorted { ($0.0.updated_at ?? "") > ($1.0.updated_at ?? "") }
+        let closed = states.filter { $0.1 == .closed }.count
+        if listed.isEmpty && closed == 0 && open == nil {
+            out.append(SpecElement(id: "conversations:none", role: .meta, text: h == .notLive ? "None yet." : "None yet. What you ask \(u.name) is saved here.", place: .deeper, group: "conversations"))
+        }
+        for (c, st) in listed.prefix(4) {
+            out.append(SpecElement(id: "conv:\(c.id)", role: .row, text: conversationTitle(c),
+                                   secondary: [[st.label, shortWhen(c.updated_at, now: s.now)].filter { !$0.isEmpty }.joined(separator: " · ")],
+                                   fact: "conversation:\(c.id)", place: .deeper, target: "session:\(c.id)",
+                                   glyph: st == .waiting ? .waiting : st == .running ? .running : .done, group: "conversations"))
+        }
+        if closed > 0 {
+            out.append(SpecElement(id: "conversations:closed", role: .meta, text: closed == 1 ? "1 closed" : "\(closed) closed",
+                                   fact: "closed-count", place: .deeper, target: "conversations", tone: .muted, group: "conversations"))
+        }
+
+        out.append(SpecElement(id: "section:notes", role: .section, text: "Notes", place: .deeper, target: "action:notes", group: "side"))
+        if let n = s.notes, n.found, !n.text.isEmpty {
+            let (title, excerpt) = noteGist(n.text)
+            out.append(SpecElement(id: "notes", role: .card, text: title ?? "Its notes", secondary: excerpt.map { [$0] } ?? [], fact: "notes", place: .deeper, trailing: LabDate.parse(n.modifiedAt).map { _ in "Written \(whenWords(n.modifiedAt, now: s.now))" }, group: "notes"))
+        } else {
+            out.append(SpecElement(id: "notes:none", role: .meta, text: "No notes yet. \(u.name) writes them the first time it fixes something.", place: .deeper, group: "notes"))
+        }
+
+        out.append(SpecElement(id: "section:cost", role: .section, text: "Cost", place: .deeper, group: "side"))
+        let b = s.budget ?? LabBudget()
+        out.append(SpecElement(id: "cost:today", role: .figure, text: money(b.today.cost), secondary: ["Today"], fact: "cost-today", place: .deeper, group: "cost"))
+        out.append(SpecElement(id: "cost:week", role: .figure, text: money(b.week.cost), secondary: ["This week"], fact: "cost-week", place: .deeper, group: "cost"))
+        out.append(SpecElement(id: "cost:limit", role: .figure, text: b.moneyPerDay.map { money($0) + " a day" } ?? "None", secondary: ["Limit"], fact: "cost-limit", place: .deeper, group: "cost"))
+
+        if !s.uses.isEmpty {
+            out.append(SpecElement(id: "section:uses", role: .section, text: "It uses", place: .deeper, group: "side"))
+            for x in s.uses {
+                out.append(SpecElement(id: "uses:\(x.ref)", role: .row, text: x.name, secondary: x.line.isEmpty ? [] : [x.line], fact: "uses:\(x.ref)",
+                                       place: .deeper, target: x.app ? "app:\(x.ref)" : "unit:\(x.ref)", glyph: x.app ? .app : .knowledge, group: "uses", slug: x.slug))
+            }
+        }
+
+        out.append(SpecElement(id: "section:about", role: .section, text: "About", place: .deeper, group: "side"))
+        var about: [(String, String, String)] = []
+        if !u.area.isEmpty { about.append(("area", "Area", u.area)) }
+        if let p = s.projectName, !p.isEmpty { about.append(("code", "Code", u.root.isEmpty ? p : "\(p), in the \(u.root) folder")) }
+        if h == .notLive, !u.createdAt.isEmpty { about.append(("created", "Created", whenWords(u.createdAt, now: s.now))) }
+        if h != .notLive {
+            about.append(("restarts", "Restarts", policyWords(u, "restart")))
+            about.append(("changes", "Changes", policyWords(u, "manifest_change")))
+        }
+        for a in about {
+            out.append(SpecElement(id: "about:\(a.0)", role: .row, text: a.2, fact: "about-\(a.0)", place: .deeper, trailing: a.1, group: "about"))
+        }
+        if !u.isArchived {
+            out.append(u.isPaused
+                ? SpecElement(id: "about:resume", role: .action, text: "Resume", place: .deeper, target: "action:resume", group: "about-actions")
+                : SpecElement(id: "about:pause", role: .action, text: "Pause…", place: .deeper, target: "action:pause", group: "about-actions"))
+        }
+        out.append(SpecElement(id: "about:file", role: .action, text: "Show its file", place: .deeper, target: "action:file", group: "about-actions"))
+        out.append(u.isArchived
+            ? SpecElement(id: "about:restore", role: .action, text: "Restore", place: .deeper, target: "action:restore", group: "about-actions")
+            : SpecElement(id: "about:archive", role: .action, text: "Archive…", place: .deeper, target: "action:archive", tone: .bad, group: "about-actions"))
+
+        return ScreenSpec(screen: "system", elements: out)
+    }
+
+    /// What a pause does to it, in one line.
+    static func pauseLine(_ u: LabUnit) -> String {
+        let outside = !u.parts.isEmpty && u.parts.allSatisfy(runsOutside)
+        if u.parts.isEmpty { return "Bench does not check it until you resume it." }
+        return outside ? "Bench does not check it while it is paused. Its jobs keep running outside Bench."
+                       : "Bench holds its jobs and does not check it until you resume it."
+    }
+
+    /// The notes' title and an excerpt: the first clean prose paragraph from the start of the
+    /// document, its lines joined, cut only at a sentence end (two sentences, about 220
+    /// characters). Headings, tables, code, lists and lines of figures are skipped; a sentence
+    /// with a raw value ends the excerpt. Nil when nothing clean remains.
+    static func noteGist(_ text: String) -> (String?, String?) {
+        var title: String?
+        var paragraphs: [[String]] = []
+        var current: [String] = []
+        var fenced = false
+        func close() { if !current.isEmpty { paragraphs.append(current); current = [] } }
+        for raw in text.components(separatedBy: "\n") {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("```") { fenced.toggle(); close(); continue }
+            if fenced { continue }
+            if l.isEmpty { close(); continue }
+            if l.hasPrefix("#") {
+                close()
+                if title == nil { title = l.trimmingCharacters(in: CharacterSet(charactersIn: "# ")) }
+                continue
+            }
+            if l.hasPrefix("|") || l.hasPrefix("-") || l.hasPrefix("*") || l.hasPrefix("+") || l.hasPrefix(">")
+                || l.range(of: "^\\d+[.)] ", options: .regularExpression) != nil {
+                close(); continue
+            }
+            current.append(l)
+        }
+        close()
+        for para in paragraphs {
+            let joined = para.joined(separator: " ")
+                .replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
+            guard let first = joined.first, first.isUppercase else { continue }
+            var taken: [String] = []
+            for sentence in sentences(joined) {
+                if !clean(sentence) { break }
+                if (taken + [sentence]).joined(separator: " ").count > 220 { break }
+                taken.append(sentence)
+                if taken.count == 2 { break }
+            }
+            let out = taken.joined(separator: " ")
+            if out.count >= 24 { return (title, out) }
+        }
+        return (title, nil)
+    }
+
+    /// Sentences ending in ". ", "! " or "? ", each kept with its end mark.
+    static func sentences(_ text: String) -> [String] {
+        var out: [String] = []
+        var cur = ""
+        let chars = Array(text)
+        for (i, c) in chars.enumerated() {
+            cur.append(c)
+            if ".!?".contains(c), i + 1 == chars.count || chars[i + 1] == " " {
+                let t = cur.trimmingCharacters(in: .whitespaces)
+                if !t.isEmpty { out.append(t) }
+                cur = ""
+            }
+        }
+        return out   // an unfinished sentence at the end is dropped, never cut
+    }
+
+    /// A sentence fit to show: no code, no raw value, no address, no figures-only line.
+    static func clean(_ s: String) -> Bool {
+        if s.contains("`") || s.contains("=") || s.contains("@") || s.contains("(") && !s.contains(")") { return false }
+        if s.range(of: "0x[0-9a-fA-F]{6,}", options: .regularExpression) != nil { return false }
+        if s.range(of: "\\d{4}-\\d{2}-\\d{2}", options: .regularExpression) != nil { return false }
+        if s.range(of: ":\\s*\\d", options: .regularExpression) != nil { return false }
+        if SpecRules.r2(s) != nil || SpecRules.r1(s) != nil { return false }
+        return !SpecRules.runtimeForms.contains { s.contains($0) }
+    }
+
+    /// What happened, in words: the event's own summary, else its kind said plainly.
+    static func eventWords(_ e: LabEvent, unit: LabUnit) -> String {
+        let who = e.actorKind == "person" ? "You" : e.actorKind == "agent" ? "\(unit.name)'s agent" : "Bench"
+        switch e.kind {
+        case "unit.paused": return "\(who) paused it"
+        case "unit.resumed": return "\(who) resumed it"
+        case "unit.archived": return "\(who) archived it"
+        case "unit.restored": return "\(who) restored it"
+        case "unit.indexed", "unit.added": return "Bench started watching it"
+        case "promise.broken", "promise.at_risk", "promise.failed": return "A check started failing"
+        case "promise.kept", "promise.recovered", "promise.recovering": return "A check is passing again"
+        case "part.stopped", "part.down": return "A job stopped"
+        case "part.started", "part.up": return "A job started"
+        default:
+            // The server's own summary, unless it speaks Bench's words (R1) or the API's (R2).
+            let said = trimDot(e.summary)
+            if !said.isEmpty && SpecRules.r1(said) == nil && SpecRules.r2(said) == nil { return said }
+            if e.kind.hasPrefix("promise.") { return "A check changed" }
+            if e.kind.hasPrefix("part.") { return "A job changed" }
+            return "Something changed"
+        }
+    }
+
+    static func eventDetail(_ e: LabEvent) -> String? {
+        if e.kind.hasPrefix("unit.paused"), let r = e.data?["reason"]?.string, !r.isEmpty { return trimDot(r) }
+        if e.kind.hasPrefix("unit.paused"), !e.summary.isEmpty, let colon = e.summary.firstIndex(of: ":") {
+            let r = trimDot(String(e.summary[e.summary.index(after: colon)...]))
+            return r.isEmpty ? nil : r
+        }
+        return nil
+    }
+}
+
+// MARK: - Conversations
+
+struct ConversationsInput {
+    var unitName: String
+    var sessions: [Session]
+    var approvals: [Approval] = []
+    var selected: String?
+    var query = ""
+    var modelLabel: String?
+    var now: Date
+}
+
+enum ConversationsSpec {
+    static func of(_ s: ConversationsInput) -> ScreenSpec {
+        var out: [SpecElement] = []
+        out.append(SpecElement(id: "search", ui: "conversations.search", role: .search, text: "Search conversations"))
+        out.append(SpecElement(id: "list", ui: "conversations.list", role: .list, text: "Conversations"))
+        let q = s.query.trimmingCharacters(in: .whitespaces).lowercased()
+        let all = s.sessions
+            .filter { q.isEmpty || $0.title.lowercased().contains(q) || ($0.last_said ?? "").lowercased().contains(q) }
+            .map { ($0, conversationState($0, approvals: s.approvals)) }
+            .sorted { ($0.0.updated_at ?? $0.0.created_at ?? "") > ($1.0.updated_at ?? $1.0.created_at ?? "") }
+        if all.isEmpty {
+            out.append(SpecElement(id: "list:none", role: .meta,
+                                   text: q.isEmpty ? "No conversations yet. Ask \(s.unitName) something from its page." : "No conversation matches.",
+                                   group: "list"))
+        }
+        for g in ["Open", "Done", "Closed"] {
+            let rows = all.filter { $0.1.group == g }
+            if rows.isEmpty { continue }
+            out.append(SpecElement(id: "group:\(g)", role: .section, text: g, group: "list"))
+            for (c, st) in rows {
+                let when = shortWhen(c.updated_at ?? c.created_at, now: s.now)
+                let sub = st == .closed ? (when.isEmpty ? "Closed" : when) : [st.label, when].filter { !$0.isEmpty }.joined(separator: " · ")
+                out.append(SpecElement(id: "row:\(c.id)", role: .row, text: conversationTitle(c), secondary: [sub],
+                                       fact: "row:\(c.id)", target: "select:\(c.id)", tone: st == .closed ? .muted : .plain,
+                                       glyph: glyph(st), group: "list:\(g)"))
+                out.append(SpecElement(id: "row:\(c.id):act", role: .action, text: st == .closed ? "Reopen" : "Close",
+                                       place: .deeper, target: st == .closed ? "reopen:\(c.id)" : "close:\(c.id)", group: "hover:\(c.id)"))
+            }
+        }
+
+        // The reading pane.
+        let chosen = all.first { $0.0.id == s.selected } ?? all.first
+        out.append(SpecElement(id: "pane", ui: "conversations.pane", role: .pane, text: chosen.map { conversationTitle($0.0) } ?? "No conversation open"))
+        guard let (c, st) = chosen else {
+            out.append(SpecElement(id: "pane:none", role: .meta, text: "Pick a conversation on the left.", group: "pane"))
+            return ScreenSpec(screen: "conversations", elements: out)
+        }
+        let started = whenWords(c.created_at, now: s.now)
+        let closedWhen = whenWords(c.archived_at, now: s.now)
+        let meta = [st == .closed || started.isEmpty ? nil : "Started \(started)", s.modelLabel].compactMap { $0 }
+        out.append(SpecElement(id: "pane:state", role: .stateLine, text: st == .closed && !closedWhen.isEmpty ? "Closed \(closedWhen)" : st.label, secondary: [meta.joined(separator: " · ")].filter { !$0.isEmpty },
+                               fact: "pane-state", tone: st == .waiting ? .accent : st == .failed ? .bad : .muted, glyph: glyph(st), group: "pane"))
+        out.append(SpecElement(id: "pane:title", role: .name, text: conversationTitle(c), fact: "pane-title", group: "pane"))
+        let approvals = s.approvals.filter { $0.session_id == c.id }
+        if st == .closed {
+            out.append(SpecElement(id: "pane:reopen", role: .primaryAction, text: "Reopen", target: "reopen:\(c.id)", group: "pane"))
+        } else if approvals.isEmpty {
+            out.append(SpecElement(id: "pane:close", role: .primaryAction, text: "Close conversation", target: "close:\(c.id)", group: "pane"))
+        } else {
+            out.append(SpecElement(id: "pane:close", role: .action, text: "Close conversation", target: "close:\(c.id)", group: "pane"))
+        }
+        if let ctx = unitContextWords(c.unit_context) {
+            out.append(SpecElement(id: "pane:context", role: .meta, text: ctx, fact: "unit-context", place: .deeper, group: "pane"))
+        }
+        for (i, a) in approvals.enumerated() {
+            out.append(SpecElement(id: "approval:\(a.id)", role: .card, text: a.title ?? "\(s.unitName) asks to go ahead",
+                                   secondary: (a.reason ?? "").isEmpty ? [] : [a.reason!], fact: "approval:\(a.id)", place: .deeper,
+                                   tone: .accent, group: "approvals"))
+            out.append(SpecElement(id: "approval:\(a.id):allow", role: i == 0 ? .primaryAction : .action, text: "Allow", place: .deeper, target: "allow:\(a.id)", group: "approval:\(a.id)"))
+            out.append(SpecElement(id: "approval:\(a.id):always", role: .action, text: "Always allow fixes like this", place: .deeper, target: "always:\(a.id)", group: "approval:\(a.id)"))
+            out.append(SpecElement(id: "approval:\(a.id):deny", role: .action, text: "Deny", place: .deeper, target: "deny:\(a.id)", group: "approval:\(a.id)"))
+        }
+        if st == .closed {
+            out.append(SpecElement(id: "pane:closed", role: .notice, text: "This conversation is closed. Reopen it to continue, or start a new one from \(s.unitName)'s page.",
+                                   fact: "closed-note", group: "pane"))
+        } else {
+            out.append(SpecElement(id: "pane:reply", role: .composer, text: "Reply to \(s.unitName)", fact: "reply", group: "pane"))
+        }
+        return ScreenSpec(screen: "conversations", elements: out)
+    }
+
+    static func glyph(_ st: ConversationState) -> SpecGlyph {
+        switch st {
+        case .running: .running
+        case .waiting: .waiting
+        case .done: .done
+        case .failed: .failing
+        case .closed: .closed
+        }
+    }
+}
+
+// MARK: - The rules a spec is held to
+
+enum SpecRules {
+    /// R1: Bench's words that never reach the screen (docs/UI-RULES.md, the R1 table).
+    static let banned = ["lab", "system", "systems", "unit", "units", "resource", "resources", "promise", "promises", "kept",
+                         "broken", "at risk", "part", "parts", "observed", "operator", "draft", "drafts", "project", "projects",
+                         "ships", "runbook", "manifest", "inbox"]
+
+    /// Raw server text no spec may show in any state (`.bench/ui-terms.json` r2_runtime.forms;
+    /// keep in sync, the spec tests check the repo copy matches when it is present).
+    static let runtimeForms = ["CLAUDE_CONFIG_DIR", "/login", "run claude", "~/", ".json", ".log", ".yaml", "changed ",
+                               "answered 200", "http://", "https://", "state/", "undefined", "null", "NaN", "Optional("]
+
+    static func r1(_ text: String) -> String? {
+        let lower = text.lowercased()
+        for term in banned {
+            let pattern = "\\b" + NSRegularExpression.escapedPattern(for: term) + "\\b"
+            if lower.range(of: pattern, options: .regularExpression) != nil { return term }
+        }
+        return nil
+    }
+
+    /// R2: raw fields: paths, file names, keys, counts "N of M", ids, JSON.
+    static func r2(_ text: String) -> String? {
+        let checks: [(String, String)] = [
+            ("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/", "path"),
+            ("\\b[\\w-]+\\.(log|json|yaml|yml|md|py|txt|sh|swift|go)\\b", "file"),
+            ("\\b[a-z]+_[a-z_]+\\b", "key"),
+            ("\\b\\d+ of \\d+\\b", "raw count"),
+            ("\\b[0-9a-f]{12,40}\\b", "id"),
+            ("[{}]", "json"),
+            ("\\bpid\\b", "pid"),
+        ]
+        for (p, what) in checks where text.range(of: p, options: .regularExpression) != nil { return what }
+        return nil
+    }
+
+    private static let stop: Set<String> = ["the", "a", "an", "it", "its", "is", "are", "was", "of", "to", "in", "on", "and", "for", "with", "at", "by", "you", "your"]
+
+    static func words(_ s: String) -> Set<String> {
+        Set(s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !stop.contains($0) })
+    }
+
+    /// R3: a secondary line that adds nothing to its title: every word it has is the title's.
+    static func repeats(title: String, line: String) -> Bool {
+        let t = words(title), l = words(line)
+        guard !l.isEmpty else { return false }
+        return l.isSubset(of: t) || line.lowercased().contains(title.lowercased()) && title.count > 3
+    }
+
+    /// Every defect a spec has against R1, R2 and R3, in words a test can print.
+    static func defects(_ spec: ScreenSpec, allowData: Set<String> = []) -> [String] {
+        var out: [String] = []
+        var facts: [String: String] = [:]
+        for e in spec.elements {
+            for w in e.words where !allowData.contains(w) {
+                if let t = r1(w) { out.append("R1 \(spec.screen) \(e.id): '\(t)' in \"\(w)\"") }
+                if let t = r2(w) { out.append("R2 \(spec.screen) \(e.id): \(t) in \"\(w)\"") }
+                for f in runtimeForms where w.contains(f) { out.append("R2 \(spec.screen) \(e.id): raw '\(f)' in \"\(w)\"") }
+            }
+            if let f = e.fact {
+                if let other = facts[f] { out.append("R3 \(spec.screen): fact \(f) in \(other) and \(e.id)") }
+                facts[f] = e.id
+            }
+            for l in e.secondary where repeats(title: e.text, line: l) {
+                out.append("R3 \(spec.screen) \(e.id): \"\(l)\" repeats \"\(e.text)\"")
+            }
+        }
+        out += typeDefects(spec)
+        return out
+    }
+
+    /// The facts that are a sentence, a state or a value: never set heavier than regular.
+    static func plainFact(_ f: String) -> Bool {
+        ["state-line", "pane-state", "cause", "pause-reason", "purpose", "model-line", "steps-note", "unit-context",
+         "closed-note", "closed-count", "cost-today", "cost-week", "cost-limit", "date"].contains(f)
+            || f.hasPrefix("check:") || f.hasPrefix("event:") || f.hasPrefix("about-")
+    }
+
+    /// R15: at most one bold element (the page title), and no sentence, state or value set
+    /// heavier than regular.
+    static func typeDefects(_ spec: ScreenSpec) -> [String] {
+        var out: [String] = []
+        let bold = spec.elements.filter { $0.type.weight == .title }
+        if bold.count > 1 { out.append("R15 \(spec.screen): \(bold.count) bold elements (\(bold.map(\.id).joined(separator: ", ")))") }
+        for e in bold where e.type != .title { out.append("R15 \(spec.screen) \(e.id): bold but not the page title") }
+        for e in spec.elements {
+            let plain: Set<SpecType> = [.sentence, .state, .value, .meta]
+            if plain.contains(e.type), e.type.weight != .regular { out.append("R15 \(spec.screen) \(e.id): a \(e.type.rawValue) set heavier than regular") }
+            if let f = e.fact, plainFact(f), e.type.weight != .regular {
+                out.append("R15 \(spec.screen) \(e.id): \(f) is a sentence, state or value but is \(e.type.rawValue)")
+            }
+        }
+        return out
+    }
+}

@@ -3,8 +3,11 @@ package bench
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -188,11 +191,11 @@ func ProviderReady(p *Obj) (bool, any) {
 	if !ok {
 		if p.Str("kind") == "claude-code" {
 			d := providerConfigDir(p)
-			if d == "" {
+			if claudeLoggedIn(d) {
 				return true, nil
 			}
-			if exists(filepath.Join(expandHome(d), ".credentials.json")) {
-				return true, nil
+			if d == "" {
+				return false, "Not logged in: run claude, then /login."
 			}
 			return false, "Not logged in: run CLAUDE_CONFIG_DIR=" + d + " claude, then /login."
 		}
@@ -220,4 +223,46 @@ func PriceUsage(m *Obj, input, output, cacheRead, cacheWrite float64) (float64, 
 		return m.Num("input_cost_per_mtok")
 	}
 	return (m.Num("input_cost_per_mtok")*input + m.Num("output_cost_per_mtok")*output + rate("cache_read_cost_per_mtok")*cacheRead + rate("cache_write_cost_per_mtok")*cacheWrite) / 1e6, true
+}
+
+// claudeLoggedIn says whether a Claude login exists for a config folder ("" is the default
+// one): its credentials file, a long-lived token in the environment (which sessions inherit,
+// unlike ANTHROPIC_API_KEY, which CleanEnv strips), or, on a Mac, the default login's keychain
+// entry. Before this, the default login counted as ready with none of them, and a session
+// started on it failed at its first message with "Not logged in".
+func claudeLoggedIn(dir string) bool {
+	if os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" {
+		return true
+	}
+	folder := expandHome(dir)
+	if dir == "" {
+		folder = configDir()
+	}
+	if exists(filepath.Join(folder, ".credentials.json")) {
+		return true
+	}
+	return dir == "" && os.Getenv("CLAUDE_CONFIG_DIR") == "" && macKeychainLogin()
+}
+
+var keychainCheck struct {
+	sync.Mutex
+	at time.Time
+	ok bool
+}
+
+// macKeychainLogin is whether Claude Code's default login is in this Mac's keychain. The
+// answer is kept for a minute: readiness is asked on every providers read.
+func macKeychainLogin() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	keychainCheck.Lock()
+	defer keychainCheck.Unlock()
+	if time.Since(keychainCheck.at) < time.Minute {
+		return keychainCheck.ok
+	}
+	// Asks only whether the item exists; -w is not passed, so no secret is read.
+	err := exec.Command("security", "find-generic-password", "-s", "Claude Code-credentials").Run()
+	keychainCheck.at, keychainCheck.ok = time.Now(), err == nil
+	return keychainCheck.ok
 }

@@ -172,7 +172,7 @@ func NewStore(root string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + activitySchema + labSchema); err != nil {
+	if _, err := db.Exec(schema + activitySchema + labSchema + pauseSchema); err != nil {
 		return nil, err
 	}
 	for _, col := range []string{"provider_model_id", "invocation_model_id", "display_name"} {
@@ -193,6 +193,11 @@ func NewStore(root string) (*Store, error) {
 	}
 	s.addColumn("sessions", "pinned", "INTEGER")
 	s.addColumn("sessions", "schedule_id", "TEXT")
+	// unit_id: the Unit a session works on, so the System page can list its work sessions.
+	s.addColumn("sessions", "unit_id", "TEXT")
+	// unit_context: what a session on a Unit was given when it started (lab_pulse.go).
+	s.addColumn("sessions", "unit_context", "TEXT")
+	s.exec("CREATE INDEX IF NOT EXISTS sessions_by_unit ON sessions(unit_id,updated_at)")
 	// budget: the most one query of an unattended run may spend; capped: it stopped there.
 	s.addColumn("sessions", "budget", "REAL")
 	s.addColumn("sessions", "capped", "INTEGER")
@@ -788,8 +793,8 @@ func (s *Store) AddSession(x *Obj) *Obj {
 		id = NewID()
 	}
 	at := isoNow()
-	s.exec("INSERT INTO sessions(id,project_id,task_id,title,cwd,provider_id,model_id,permission_mode,effort,started_by_session,purpose,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-		id, x.Get("project_id"), x.Get("task_id"), x.Str("title"), x.Str("cwd"), x.Str("provider_id"), x.Get("model_id"), x.Str("permission_mode"), x.Get("effort"), x.Get("started_by_session"), x.Get("purpose"), at, at)
+	s.exec("INSERT INTO sessions(id,project_id,task_id,title,cwd,provider_id,model_id,permission_mode,effort,started_by_session,purpose,unit_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		id, x.Get("project_id"), x.Get("task_id"), x.Str("title"), x.Str("cwd"), x.Str("provider_id"), x.Get("model_id"), x.Str("permission_mode"), x.Get("effort"), x.Get("started_by_session"), x.Get("purpose"), x.Get("unit_id"), at, at)
 	return s.GetSession(id)
 }
 
@@ -807,6 +812,7 @@ func (s *Store) session(r *Obj) *Obj {
 	r.Set("pinned", truthy(r.Get("pinned")))
 	r.Set("capped", truthy(r.Get("capped")))
 	r.Set("next_steps", jsonCol(r.Get("next_steps")))
+	r.Set("unit_context", jsonCol(r.Get("unit_context")))
 	return r
 }
 
@@ -857,7 +863,7 @@ func (s *Store) UpdateSession(id string, patch *Obj) *Obj {
 			continue
 		}
 		switch k {
-		case "pause", "model_usage", "next_steps":
+		case "pause", "model_usage", "next_steps", "unit_context":
 			if v == nil {
 				row.Set(k, nil)
 			} else {

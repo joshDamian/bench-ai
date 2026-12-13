@@ -341,11 +341,11 @@ Today's preview proxy (`proxyPreview`, `server-go/bench/server.go`) is the start
 3. It removes every `Cookie` header in both directions. This protects Bench's token, but it breaks any App that has its own login.
 4. The App's pages share Bench's origin. In the web client, an App's script could call `/api/...`, and the browser would attach the person's Bench cookie.
 
-The design that fixes all four: each embedded App gets its own origin. In the native clients this is a custom scheme per App (`bench-app://<id>/`), handled in the WKWebView or Android WebView. In the web client it is a subdomain per App (`<id>.apps.<bench-host>`). The proxy for that origin authenticates the person with a short-lived, App-scoped ticket, not the Bench token. It passes through the App's own cookies, streams bodies with flushing and no total timeout, and proxies WebSockets. With `isolate: strict`, which the Vault uses, the App gets no Bench bridge at all.
+The design that fixes all four: each embedded App gets its own origin. In the native clients this is a loopback gateway: a private HTTP origin on `127.0.0.1` with a random port and a random nonce in the path, served by the client and forwarded to the App proxy with the ticket. A custom scheme (`bench-app://<id>/`) was the first plan and cannot carry a POST body, so an App's forms and uploads would fail. In the web client it is a subdomain per App (`<id>.apps.<bench-host>`). The proxy for that origin authenticates the person with a short-lived, App-scoped ticket, not the Bench token. It passes through the App's own cookies, streams bodies with flushing and no total timeout, and proxies WebSockets. With `isolate: strict`, which the Vault uses, the App gets no Bench bridge at all.
 
 The ticket is 32 random bytes, made by `POST /units/{id}/open` or the `app_open` tool. It names one App, lives 12 hours, and lives in Bench's memory only, so a restart revokes every ticket. A browser can start with `?bench_app_ticket=`; the proxy moves it into the HttpOnly cookie `bench_app_ticket` and takes it out of the URL. A native client may send `X-Bench-App-Ticket` instead. The proxy forwards the ticket to no App and removes it from every request it proxies; every other cookie passes both ways.
 
-In this build the proxy reaches a part on the Bench host only. A part pinned to another machine is refused with a message that names the machine, until the worker App proxy exists. The native custom scheme is built with the clients, not in this phase.
+In this build the proxy reaches a part on the Bench host only. A part pinned to another machine is refused with a message that names the machine, until the worker App proxy exists. The native clients carry the HTTP proxy through their loopback gateway; a WebSocket inside a native App frame is not carried yet.
 
 ## 11. Lifecycle and migration
 
@@ -410,8 +410,8 @@ Each phase ships on its own and leaves the lab working.
 1. Registry, read-only. The schema, the indexer, `units` and `events`, the REST and tool reads, and `observed` parts with `up` and `http` promises. Write the research manifests. Bench sees the whole lab and changes nothing. The conformance cases are written in this phase.
 2. The supervisor on this server. The systemd runner, the `service` and `schedule` kinds, the gate with restart and manifest_change, and the takeover step. Move the Melee farm first, because it is the smallest and does not touch the money Systems, and then the dashboards.
 3. Promises in full and the App proxy. All check kinds with hysteresis, the per-App origins and tickets, and notifications from events.
-4. Clients. The new home and the Unit and App views on Mac and Android, after `Design-brief.md` is rewritten.
-5. Operators, types and workers. Operator agents that wake on events, the type library, and the native and launchd runners for workers and the Mac.
+4. Clients. The new home and the Unit and App views on Mac and Android, after `Design-brief.md` is rewritten. A session linked to a Unit gets the Unit's runbook, recent events and promise states from the server when it starts (section 12), whoever starts it: a client, an agent or the API. Clients do not build this context themselves.
+5. Operators, types and workers. Operator agents that wake on events and write what they learn back into the runbook, the type library, and the native and launchd runners for workers and the Mac.
 6. Money Systems take-over. The Hyperliquid trader, the meme hunter and both FX nodes, each after its promises have held for 7 days under observation.
 
 ## 15. Decisions on the open questions (Joshua, 2026-12-12)

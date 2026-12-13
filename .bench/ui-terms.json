@@ -1,0 +1,596 @@
+{
+  "version": 1,
+  "about": "Data for .bench/ui-lint.mjs and for the spec tests of each client. R1 words never shown on screen, R2 raw API fields never built into screen text. Rules: docs/UI-RULES.md. A literal that must keep a term carries `ui-lint: allow <term> <why>` on its line.",
+  "match": {
+    "word": "Whole word or phrase, case-insensitive, anywhere in the static text of a literal. A word is a run of letters, digits and underscores, so 'parts' does not match 'partsList' and 'System' does not match 'SystemImage'. Each entry lists every form.",
+    "exact": "The whole literal (trimmed, case-insensitive) must equal one of the forms. Used where the word is fine inside a sentence but banned as a label or heading.",
+    "cased-word": "Whole word, case-SENSITIVE, anywhere in the literal. 'System' is the Bench term; lowercase 'system' (as in 'system speech recogniser') is allowed."
+  },
+  "r1": [
+    {
+      "term": "Lab",
+      "kind": "cased-word",
+      "forms": [
+        "Lab",
+        "Labs"
+      ],
+      "instead": "Home",
+      "note": "Capitalised word anywhere ('the Lab', 'Lab home'). Lowercase 'lab' stays allowed."
+    },
+    {
+      "term": "System",
+      "kind": "cased-word",
+      "forms": [
+        "System",
+        "Systems"
+      ],
+      "instead": "no word: the area headings and rows show it; 'automation' where a noun is needed",
+      "note": "Capitalised word anywhere in a literal (start or mid-sentence). Lowercase 'system' stays allowed."
+    },
+    {
+      "term": "Unit",
+      "kind": "cased-word",
+      "forms": [
+        "Unit",
+        "Units"
+      ],
+      "instead": "no word",
+      "note": "An API word."
+    },
+    {
+      "term": "Resource",
+      "kind": "word",
+      "forms": [
+        "Resource",
+        "Resources"
+      ],
+      "instead": "no word; 'knowledge' for a resource"
+    },
+    {
+      "term": "Promise",
+      "kind": "word",
+      "forms": [
+        "Promise",
+        "Promises"
+      ],
+      "instead": "Check"
+    },
+    {
+      "term": "kept",
+      "kind": "word",
+      "forms": [
+        "kept"
+      ],
+      "instead": "passing"
+    },
+    {
+      "term": "broken",
+      "kind": "word",
+      "forms": [
+        "broken"
+      ],
+      "instead": "failing"
+    },
+    {
+      "term": "at risk",
+      "kind": "word",
+      "forms": [
+        "at risk"
+      ],
+      "instead": "failing (or passing)"
+    },
+    {
+      "term": "Part",
+      "kind": "word",
+      "forms": [
+        "Part",
+        "Parts"
+      ],
+      "instead": "Job",
+      "note": "As the noun for a job. Matches the English word everywhere in a literal; allow it on the line when it is the plain word, as in 'part of'."
+    },
+    {
+      "term": "observed",
+      "kind": "word",
+      "forms": [
+        "observed"
+      ],
+      "instead": "runs outside Bench"
+    },
+    {
+      "term": "Operator",
+      "kind": "word",
+      "forms": [
+        "Operator",
+        "Operators",
+        "Ask the operator"
+      ],
+      "instead": "Ask <name> (a live System); 'manager' only where a noun is needed"
+    },
+    {
+      "term": "Draft",
+      "kind": "word",
+      "forms": [
+        "Draft",
+        "Drafts"
+      ],
+      "instead": "Not live yet"
+    },
+    {
+      "term": "Project",
+      "kind": "exact",
+      "forms": [
+        "Project",
+        "Projects"
+      ],
+      "instead": "Code",
+      "note": "On Home. Banned as a standalone label only."
+    },
+    {
+      "term": "Ships",
+      "kind": "word",
+      "forms": [
+        "Ships"
+      ],
+      "instead": "Code; 'runs from this code'"
+    },
+    {
+      "term": "Runbook",
+      "kind": "word",
+      "forms": [
+        "Runbook",
+        "Runbooks"
+      ],
+      "instead": "Notes"
+    },
+    {
+      "term": "Manifest",
+      "kind": "word",
+      "forms": [
+        "Manifest",
+        "Manifests"
+      ],
+      "instead": "its file"
+    },
+    {
+      "term": "Inbox",
+      "kind": "word",
+      "forms": [
+        "Inbox"
+      ],
+      "instead": "none: 'Needs you' on Home is the inbox"
+    }
+  ],
+  "r2": {
+    "about": "Patterns tested against the code part of a screen expression (what is outside the string literals) and against each interpolation inside a literal, so Text(result.summary), Text(\"\\(unit.manifest)\") and Text(\"$path\") all fire. 'piece' is one such code fragment.",
+    "swift": [
+      {
+        "id": "summary",
+        "pattern": "(?:\\.|^\\s*)summary\\b(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "check summary is an API field (R2): write the sentence in the person's words"
+      },
+      {
+        "id": "facts",
+        "pattern": "(?:\\.|^\\s*)facts\\b(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "facts is an API field (R2)"
+      },
+      {
+        "id": "path",
+        "pattern": "(?:\\.|^\\s*)path\\b(?!\\s*\\()(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "file path on screen (R2): only behind a tap, in 'Show its file'"
+      },
+      {
+        "id": "key",
+        "pattern": "(?:\\.|^\\s*)(?:key|partKey)\\b(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "key is an API id (R2): use the part's title"
+      },
+      {
+        "id": "passes",
+        "pattern": "(?:\\.|^\\s*)passes\\b",
+        "message": "raw count (R2)"
+      },
+      {
+        "id": "failures",
+        "pattern": "(?:\\.|^\\s*)failures\\b",
+        "message": "raw count (R2)"
+      },
+      {
+        "id": "commit",
+        "pattern": "(?:\\.|^\\s*)(?:commit|sha|branch)\\b",
+        "message": "commit or branch on screen (R2)"
+      },
+      {
+        "id": "git_hash",
+        "pattern": "\\bgit_?[hH]ash\\b",
+        "message": "commit hash on screen (R2)"
+      },
+      {
+        "id": "pid",
+        "pattern": "(?:\\.|^\\s*)pid\\b",
+        "message": "process id on screen (R2)"
+      },
+      {
+        "id": "manifest",
+        "pattern": "(?:\\.|^\\s*)manifest\\w*\\b",
+        "message": "manifest is an API word (R2, R1)"
+      },
+      {
+        "id": "id",
+        "pattern": "(?:\\.|^\\s*)id\\b(?!\\s*\\()(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "raw id on screen (R2)"
+      }
+    ],
+    "kotlin": [
+      {
+        "id": "summary",
+        "pattern": "(?:\\.|^\\s*)summary\\b(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "check summary is an API field (R2): write the sentence in the person's words"
+      },
+      {
+        "id": "facts",
+        "pattern": "(?:\\.|^\\s*)facts\\b(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "facts is an API field (R2)"
+      },
+      {
+        "id": "path",
+        "pattern": "(?:\\.|^\\s*)path\\b(?!\\s*\\()(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "file path on screen (R2): only behind a tap, in 'Show its file'"
+      },
+      {
+        "id": "key",
+        "pattern": "(?:\\.|^\\s*)(?:key|partKey)\\b(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "key is an API id (R2): use the part's title"
+      },
+      {
+        "id": "passes",
+        "pattern": "(?:\\.|^\\s*)passes\\b",
+        "message": "raw count (R2)"
+      },
+      {
+        "id": "failures",
+        "pattern": "(?:\\.|^\\s*)failures\\b",
+        "message": "raw count (R2)"
+      },
+      {
+        "id": "commit",
+        "pattern": "(?:\\.|^\\s*)(?:commit|sha|branch)\\b",
+        "message": "commit or branch on screen (R2)"
+      },
+      {
+        "id": "git_hash",
+        "pattern": "\\bgit_?[hH]ash\\b",
+        "message": "commit hash on screen (R2)"
+      },
+      {
+        "id": "pid",
+        "pattern": "(?:\\.|^\\s*)pid\\b",
+        "message": "process id on screen (R2)"
+      },
+      {
+        "id": "manifest",
+        "pattern": "(?:\\.|^\\s*)manifest\\w*\\b",
+        "message": "manifest is an API word (R2, R1)"
+      },
+      {
+        "id": "id",
+        "pattern": "(?:\\.|^\\s*)id\\b(?!\\s*\\()(?!\\s*\\??\\.(?:isBlank|isEmpty|isNotEmpty|isNotBlank|isNullOrBlank|isNullOrEmpty|count)\\b)",
+        "message": "raw id on screen (R2)"
+      }
+    ],
+    "text": [
+      {
+        "id": "raw-count",
+        "pattern": "\\b\\d+ of \\d+\\b",
+        "message": "raw count such as '780 of 780' (R2)"
+      },
+      {
+        "id": "file-path",
+        "pattern": "(?:^|\\s)(?:~/|/)[\\w.-]+/[\\w./-]*|\\b[\\w-]+/[\\w./-]*\\.(?:json|md|kt|swift|mjs|go|sh|yml|yaml)\\b",
+        "message": "file path in screen text (R2)"
+      },
+      {
+        "id": "commit-hash",
+        "pattern": "\\b(?=[0-9a-f]*\\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\\b",
+        "message": "commit hash in screen text (R2)"
+      },
+      {
+        "id": "pid",
+        "pattern": "\\bpid\\b",
+        "flags": "i",
+        "message": "process id in screen text (R2)"
+      },
+      {
+        "id": "git_hash",
+        "pattern": "\\bgit_hash\\b",
+        "message": "API field name in screen text (R2)"
+      }
+    ]
+  },
+  "r11": {
+    "about": "Raw values outside theme files. error: fails the check. warning: printed, fails only with --strict.",
+    "swift": [
+      {
+        "id": "hex-color",
+        "severity": "error",
+        "pattern": "^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+        "where": "string",
+        "message": "hex colour in a string: use a token"
+      },
+      {
+        "id": "color-hex-int",
+        "severity": "error",
+        "pattern": "\\bColor\\s*\\(\\s*(?:hex\\s*:\\s*)?0x[0-9a-fA-F]+",
+        "message": "Color(0x...): use a Theme token"
+      },
+      {
+        "id": "color-rgb",
+        "severity": "error",
+        "pattern": "\\bColor\\s*\\(\\s*(?:red|white|hue|\\.sRGB|\\.displayP3)\\b",
+        "message": "Color(red:...): use a Theme token"
+      },
+      {
+        "id": "nscolor-rgb",
+        "severity": "error",
+        "pattern": "\\b(?:NSColor|UIColor)\\s*\\(\\s*(?:red|white|hue|calibratedRed|srgbRed|deviceRed)\\b",
+        "message": "raw colour: use a Theme token"
+      },
+      {
+        "id": "font-size",
+        "severity": "error",
+        "pattern": "\\.font\\s*\\(\\s*\\.system\\s*\\(\\s*size\\s*:\\s*\\d",
+        "message": ".font(.system(size: N)): use a Theme font token"
+      },
+      {
+        "id": "font-custom-size",
+        "severity": "error",
+        "pattern": "\\.custom\\s*\\([^)]*size\\s*:\\s*\\d",
+        "message": "raw font size: use a Theme font token"
+      },
+      {
+        "id": "padding",
+        "severity": "warning",
+        "pattern": "\\.padding\\s*\\(\\s*(?:\\.\\w+\\s*,\\s*)?[1-9]\\d*(?:\\.\\d+)?\\s*\\)",
+        "message": "raw padding: use a Space token"
+      },
+      {
+        "id": "spacing",
+        "severity": "warning",
+        "pattern": "\\b(?:VStack|HStack|LazyVStack|LazyHStack|ZStack)\\s*\\([^)]*spacing\\s*:\\s*[1-9]\\d*",
+        "message": "raw stack spacing: use a Space token"
+      },
+      {
+        "id": "frame",
+        "severity": "warning",
+        "pattern": "\\.frame\\s*\\([^)]*\\b(?:width|height|minWidth|minHeight|maxWidth|maxHeight)\\s*:\\s*[1-9]\\d*",
+        "message": "raw size: use a token"
+      },
+      {
+        "id": "corner",
+        "severity": "warning",
+        "pattern": "\\bcornerRadius\\s*(?::|\\()\\s*[1-9]\\d*",
+        "message": "raw radius: use a Radius token"
+      }
+    ],
+    "kotlin": [
+      {
+        "id": "hex-color",
+        "severity": "error",
+        "pattern": "^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+        "where": "string",
+        "message": "hex colour in a string: use a token"
+      },
+      {
+        "id": "color-hex-int",
+        "severity": "error",
+        "pattern": "\\bColor\\s*\\(\\s*0x[0-9a-fA-F]+",
+        "message": "Color(0x...): use a Bench.colors token"
+      },
+      {
+        "id": "color-parse",
+        "severity": "error",
+        "pattern": "\\bColor\\.parseColor\\s*\\(|\\bColor\\s*\\(\\s*(?:red|green|blue|\\d)",
+        "message": "raw colour: use a Bench.colors token"
+      },
+      {
+        "id": "font-size",
+        "severity": "error",
+        "pattern": "\\bfontSize\\s*=\\s*\\d+(?:\\.\\d+)?\\.sp\\b",
+        "message": "fontSize = N.sp: use a Type token"
+      },
+      {
+        "id": "raw-sp",
+        "severity": "error",
+        "pattern": "\\b\\d+(?:\\.\\d+)?\\.sp\\b",
+        "message": "raw text size: use a Type token"
+      },
+      {
+        "id": "raw-dp",
+        "severity": "warning",
+        "pattern": "\\b[1-9]\\d*(?:\\.\\d+)?\\.dp\\b",
+        "message": "raw dp value: use a Space token"
+      }
+    ]
+  },
+  "r13": {
+    "about": "R13 one token system, one look for controls. Patterns run on code with comments and string contents masked. context 'none' fires wherever it matches; 'name' only inside a declaration (fun, struct, class, func) whose name ends in a suffix below or whose line mentions ButtonStyle; 'name-or-window' also fires when windowPattern appears within 300 characters either side. Use `// ui-lint: allow <id> <why>` to keep one. A rule with scope 'all' also runs on every file in ui-lint.json scanAll (all app source outside theme folders and tests); the others run on the Lab scope only.",
+    "nameSuffixes": [
+      "Button",
+      "Chip",
+      "Pill",
+      "Picker",
+      "Selector"
+    ],
+    "windowPattern": {
+      "kotlin": "Role\\.Button|\\b\\w*Button\\s*\\(",
+      "swift": "\\bButton\\s*[({]|ButtonStyle"
+    },
+    "kotlin": [
+      {
+        "id": "token-object",
+        "context": "none",
+        "pattern": "\\bobject\\s+\\w*(?:Colors?|Radius|Radii|Type|Typography|Space|Spacing|Size|Sizes|Palette|Tokens?)\\b",
+        "message": "a second token system (R13): use the app theme (ui/theme, Theme.swift), never a palette, radius or type scale of your own",
+        "scope": "all"
+      },
+      {
+        "id": "token-lab-object",
+        "context": "none",
+        "pattern": "\\b(?:object|class)\\s+Lab\\w*(?:Colors?|Radius|Type|Space|Size|Palette|Theme|Tokens?)\\b|\\bval\\s+Lab\\s*=",
+        "message": "a second token system (R13): use the app theme (ui/theme, Theme.swift), never a palette, radius or type scale of your own",
+        "scope": "all"
+      },
+      {
+        "id": "token-locals",
+        "context": "none",
+        "pattern": "(?<!\\bimport\\s[\\w.]*)\\b(?:static)?[cC]ompositionLocalOf\\b",
+        "message": "a CompositionLocal palette (R13): read the theme's own locals instead",
+        "scope": "all"
+      },
+      {
+        "id": "token-top-level",
+        "context": "none",
+        "flags": "m",
+        "pattern": "^(?:private\\s+|internal\\s+)?(?:const\\s+)?val\\s+[a-z]\\w*\\s*(?::\\s*\\w+\\s*)?=\\s*(?:\\d+(?:\\.\\d+)?\\.(?:dp|sp)\\b|Color\\()",
+        "message": "a top-level colour, size or type value outside the theme (R13): add a token to ui/theme",
+        "scope": "all"
+      },
+      {
+        "id": "token-lab-use",
+        "context": "none",
+        "pattern": "\\bLab(?:Colors?|Radius|Type|Space|Size)\\b|\\bLab\\.(?:colors?|radius|type|space|size)\\b",
+        "message": "not the theme's names (R13): use Bench.colors, Space, Type and the theme radii"
+      },
+      {
+        "id": "button-fill-text",
+        "context": "name-or-window",
+        "pattern": "\\.background\\(\\s*(?:[\\w.]*\\.)?(?:text|onSurface|onBackground|black|Black)\\b",
+        "message": "a button filled with the text colour or near-black (R13): a primary is the accent with on-accent text, a secondary is a theme capsule"
+      },
+      {
+        "id": "button-container-text",
+        "context": "none",
+        "pattern": "\\bcontainerColor\\s*=\\s*(?:[\\w.]*\\.)?(?:text|onSurface|onBackground|black|Black)\\b",
+        "message": "a button filled with the text colour or near-black (R13): use the accent with on-accent text"
+      },
+      {
+        "id": "button-shape",
+        "context": "name",
+        "pattern": "\\bRoundedCornerShape\\s*\\(\\s*(?!50\\s*\\)|percent\\s*=\\s*50\\s*\\))",
+        "message": "a button, chip or picker must be a capsule (R13): RoundedCornerShape(50) or CircleShape"
+      }
+    ],
+    "swift": [
+      {
+        "id": "token-object",
+        "context": "none",
+        "pattern": "\\b(?:enum|struct)\\s+\\w*(?:Colors?|Radius|Radii|Type|Typography|Space|Spacing|Size|Sizes|Palette|Tokens?)\\b[^{\\n]*\\{[^{}]{0,1500}?static\\s+(?:let|var)\\s+\\w+[^=\\n]*=\\s*(?:Color\\(|NSColor\\(|CGFloat\\(|\\d)",
+        "message": "a second token system (R13): use the app theme (ui/theme, Theme.swift), never a palette, radius or type scale of your own",
+        "scope": "all"
+      },
+      {
+        "id": "token-lab-object",
+        "context": "none",
+        "pattern": "\\b(?:enum|struct|class)\\s+Lab(?:Colors?|Radius|Type|Space|Size|Palette|Tokens?)\\b",
+        "message": "a second token system (R13): use the app theme (ui/theme, Theme.swift), never a palette, radius or type scale of your own",
+        "scope": "all"
+      },
+      {
+        "id": "token-color-set",
+        "context": "none",
+        "pattern": "\\b(?:enum|struct)\\s+\\w+\\s*(?::[^{\\n]*)?\\{[^{}]{0,1500}?static\\s+(?:let|var)\\s+\\w+[^=\\n]*=\\s*Color\\(",
+        "message": "a second token system (R13): use the app theme (ui/theme, Theme.swift), never a palette, radius or type scale of your own",
+        "scope": "all"
+      },
+      {
+        "id": "token-lab-use",
+        "context": "none",
+        "pattern": "\\bLab(?:Colors?|Radius|Type|Space|Tone)\\b|\\bLab\\.(?:colors?|radius|type|space|tone)\\b",
+        "message": "not the theme's names (R13): use theme.colors, Space, TypeScale, theme.radius for surfaces and Capsule for controls (layout measures in Theme.swift's LabSize are allowed)"
+      },
+      {
+        "id": "button-fill-text",
+        "context": "name-or-window",
+        "pattern": "\\.(?:background|fill)\\(\\s*(?:Color\\.)?(?:[\\w.]*\\.)?(?:text|primary|black)\\b",
+        "message": "a button filled with the text colour or near-black (R13): a primary is the accent with on-accent text, a secondary is a theme capsule"
+      },
+      {
+        "id": "button-shape",
+        "context": "name",
+        "pattern": "\\bRoundedRectangle\\s*\\(\\s*cornerRadius\\s*:",
+        "message": "a button, chip or picker must be a capsule (R13): use Capsule()"
+      }
+    ]
+  },
+  "r2_runtime": {
+    "$note": "Substrings that must never appear in any text a screen spec produces, in any state. Spec tests load this list; it catches raw server text that a source scan cannot see (provider reasons, check summaries, paths).",
+    "forms": [
+      "CLAUDE_CONFIG_DIR",
+      "/login",
+      "run claude",
+      "~/",
+      ".json",
+      ".log",
+      ".yaml",
+      "changed ",
+      "answered 200",
+      "http://",
+      "https://",
+      "state/",
+      "undefined",
+      "null",
+      "NaN",
+      "Optional("
+    ]
+  },
+  "r9": {
+    "about": "R9 layout under system bars. A call to `call` whose argument list (to the matching close paren) matches none of `satisfiedBy` is a finding.",
+    "kotlin": [
+      {
+        "id": "sheet-status-bar",
+        "call": "ModalBottomSheet",
+        "satisfiedBy": [
+          "\\bstatusBarsPadding\\s*\\(",
+          "\\b(?:windowInsets|contentWindowInsets)\\s*=[\\s\\S]{0,200}?(?:statusBars|systemBars)"
+        ],
+        "message": "a sheet must stop below the status bar (Modifier.statusBarsPadding(), as the app's other sheets do)"
+      }
+    ]
+  },
+  "r15": {
+    "about": "R15 typography: only the token weights and sizes, through the theme. Patterns run on code with comments and strings masked, Lab scope only, theme folders exempt. All are errors.",
+    "swift": [
+      {
+        "id": "type-weight",
+        "pattern": "\\.(?:bold|semibold|heavy)\\b",
+        "message": "weight is not a theme token (R15): use the theme's regular, medium or title weight"
+      },
+      {
+        "id": "type-weight",
+        "pattern": "(?:weight\\s*:\\s*|fontWeight\\s*\\(\\s*|\\.weight\\s*\\(\\s*)\\.(?:black|ultraLight|thin|light)\\b",
+        "message": "weight is not a theme token (R15)"
+      },
+      {
+        "id": "type-size",
+        "pattern": "\\.system\\s*\\(\\s*size\\s*:\\s*\\d",
+        "message": "numeric font size (R15): use a TypeScale token"
+      },
+      {
+        "id": "type-size",
+        "pattern": "\\.custom\\s*\\([^)\\n]*size\\s*:\\s*\\d",
+        "message": "numeric font size (R15): use a TypeScale token"
+      }
+    ],
+    "kotlin": [
+      {
+        "id": "type-weight",
+        "pattern": "\\bFontWeight\\.(?:Bold|SemiBold|ExtraBold|Black|W[6-9]00)\\b|\\bFontWeight\\s*\\(\\s*\\d",
+        "message": "weight is not a theme token (R15): use the theme's regular, medium or title weight"
+      },
+      {
+        "id": "type-size",
+        "pattern": "\\bfontSize\\s*=\\s*\\d+(?:\\.\\d+)?\\.sp\\b|\\b\\d+(?:\\.\\d+)?\\.sp\\b",
+        "message": "numeric font size (R15): use a Type token"
+      }
+    ]
+  }
+}

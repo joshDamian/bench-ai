@@ -83,6 +83,75 @@ final class BenchAPI: @unchecked Sendable {
 
     func state() async throws -> StateSnapshot { try decode(StateSnapshot.self, await call("/api/state")) }
 
+    // MARK: the Lab
+
+    func labUnits() async throws -> LabUnits {
+        try decode(LabUnits.self, await call("/api/v1/units?full=1"))
+    }
+
+    func labUnit(_ ref: String) async throws -> LabUnit {
+        try decode(LabUnit.self, await call("/api/v1/units/\(Self.enc(ref))"))
+    }
+
+    func labEvents(unit: String? = nil, limit: Int = 50, before: Int64? = nil) async throws -> LabEvents {
+        var q: [String] = ["limit=\(limit)"]
+        if let unit, !unit.isEmpty { q.append("unit=\(Self.enc(unit))") }
+        if let before { q.append("before=\(before)") }
+        return try decode(LabEvents.self, await call("/api/v1/events?" + q.joined(separator: "&")))
+    }
+
+    /// An App's origin and the ticket that opens it. The ticket in the answer is sent to the
+    /// native App route as a header, never put in a URL this Mac opens.
+    func openUnit(_ ref: String) async throws -> LabOpen {
+        try decode(LabOpen.self, await call("/api/v1/units/\(Self.enc(ref))/open", method: "POST", body: [:]))
+    }
+
+    func unitSessions(_ ref: String) async throws -> [Session] {
+        try decode(LabUnitSessions.self, await call("/api/v1/units/\(Self.enc(ref))/sessions")).sessions
+    }
+
+    func unitRunbook(_ ref: String) async throws -> LabRunbook {
+        try decode(LabRunbook.self, await call("/api/v1/units/\(Self.enc(ref))/runbook"))
+    }
+
+    func unitBudget(_ ref: String) async throws -> LabBudget {
+        try decode(LabBudget.self, await call("/api/v1/units/\(Self.enc(ref))/budget"))
+    }
+
+    /// Start, restart or stop a part. The gate may ask the person first; the answer says so.
+    func controlPart(_ ref: String, part: String, action: String) async throws -> LabControlResult {
+        try decode(LabControlResult.self, await call("/api/v1/units/\(Self.enc(ref))/parts/\(Self.enc(part))/\(action)", method: "POST", body: [:]))
+    }
+
+    /// What the gate is waiting on the person for.
+    func labApprovals() async throws -> [LabApproval] {
+        try decode(LabApprovals.self, await call("/api/v1/approvals?status=pending")).approvals
+    }
+
+    func answerLabApproval(_ id: Int64, allow: Bool, always: Bool = false) async throws {
+        try await call("/api/v1/approvals/\(id)", method: "POST", body: ["decision": allow ? "allow" : "deny", "always": always])
+    }
+
+    func workers() async throws -> [LabWorker] {
+        try decode(Lossy<LabWorker>.self, await call("/api/workers")).items
+    }
+
+    /// A work session on one Unit: it runs in the Unit's repository and is listed on its page.
+    func createUnitSession(unit: String, prompt: String, title: String, providerId: String? = nil, modelId: String? = nil) async throws -> Session {
+        // The person's words only: the server adds the Unit's notes, checks and recent events.
+        var body: [String: Any] = ["unitId": unit, "prompt": prompt, "title": title]
+        if let providerId { body["providerId"] = providerId }
+        if let modelId { body["modelId"] = modelId }
+        return try decode(Session.self, await call("/api/sessions", method: "POST", body: body))
+    }
+
+    /// The person's decisions about a System's life: pause, resume, archive, restore.
+    func lifecycle(_ ref: String, _ action: String, reason: String? = nil) async throws -> LabUnit {
+        var body: [String: Any] = [:]
+        if let reason, !reason.isEmpty { body["reason"] = reason }
+        return try decode(LabUnit.self, await call("/api/v1/units/\(Self.enc(ref))/\(action)", method: "POST", body: body))
+    }
+
     func session(_ id: String, after: Int? = nil) async throws -> SessionDetail {
         try decode(SessionDetail.self, await call("/api/sessions/\(Self.enc(id))" + (after.map { "?after=\($0)" } ?? "")))
     }
@@ -98,10 +167,12 @@ final class BenchAPI: @unchecked Sendable {
         return out
     }
 
-    func send(_ id: String, text: String, uploads: [UploadRef] = []) async throws {
-        try await call("/api/sessions/\(Self.enc(id))/messages", method: "POST", body: [
+    func send(_ id: String, text: String, uploads: [UploadRef] = [], context: String? = nil) async throws {
+        var body: [String: Any] = [
             "text": text, "images": [Any](), "uploads": uploads.map { ["file": $0.file, "type": $0.type] },
-        ])
+        ]
+        if let context, !context.isEmpty { body["context"] = context }
+        try await call("/api/sessions/\(Self.enc(id))/messages", method: "POST", body: body)
     }
 
     /// Files in the session's folder matching what follows an "@", best first.
@@ -209,6 +280,18 @@ final class BenchAPI: @unchecked Sendable {
         var body: [String: Any] = ["mode": mode.rawValue]
         if let project { body["projectId"] = project }
         if let task { body["taskId"] = task }
+        return try decode(Session.self, await call("/api/sessions", method: "POST", body: body))
+    }
+
+    /// An Ask Bench conversation that starts already told something - the Lab, or one Unit.
+    /// With no provider named, the server starts it on the default, or on the next ready one.
+    /// `context` reaches the agent ahead of the prompt but is not shown as the person's words.
+    func createSession(prompt: String?, title: String, providerId: String? = nil, modelId: String? = nil, context: String? = nil) async throws -> Session {
+        var body: [String: Any] = ["title": title]
+        if let prompt, !prompt.isEmpty { body["prompt"] = prompt }
+        if let context, !context.isEmpty { body["context"] = context }
+        if let providerId { body["providerId"] = providerId }
+        if let modelId { body["modelId"] = modelId }
         return try decode(Session.self, await call("/api/sessions", method: "POST", body: body))
     }
 

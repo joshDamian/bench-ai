@@ -24,38 +24,20 @@ struct RootView: View {
 struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @Environment(\.openSettings) private var openSettings
     let store: BenchStore
 
     var body: some View {
         @Bindable var model = model
-        // The board's window: an inset, rounded sidebar pane, then the place on the right.
-        // No title bar; the traffic lights sit inside the sidebar pane.
-        HStack(spacing: 0) {
-            if model.showSidebar {
-                Sidebar(store: store, selection: $model.selection)
-                    .frame(width: 300)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    .background(theme.colors.surface3.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.colors.fill(0.07)))
-                    .padding(8)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
-            VStack(spacing: 0) {
-                if !model.showSidebar { Color.clear.frame(height: 0) }
-                // With the sidebar hidden the strip always shows: the traffic lights live in it.
-                if model.tabs.count > 1 || !model.showSidebar { TabStrip(store: store, lights: !model.showSidebar) }
-                if let side = model.split, store.session(side) != nil, side != model.selection {
-                    HSplitView {
-                        detail.frame(minWidth: 380)
-                        SplitPane(store: store, id: side).frame(minWidth: 380)
-                    }
-                } else {
-                    detail
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The lab shell (Design-brief.md): a top bar over one full-width page. No title bar;
+        // the traffic lights sit in the top bar.
+        VStack(spacing: 0) {
+            LabTopBar()
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.colors.bg)
+        .collectsUIChecks()
         .ignoresSafeArea()
         .safeAreaInset(edge: .top, spacing: 0) {
             if !store.connected && store.dropped {
@@ -79,12 +61,29 @@ struct MainView: View {
             CommandPalette(store: store)
                 .environment(\.theme, theme)
         }
+        // The lab is read with the window, not with Home: every page names Systems, and the
+        // crumb, the Inbox count and a Project's Ships need the list wherever the window opens.
+        .task(id: store.api.config.baseURL) {
+            guard let lab = model.lab else { return }
+            await lab.load()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                if Task.isCancelled { break }
+                await lab.load(quiet: true)
+            }
+        }
+        .onChange(of: model.settingsRequest) { _, _ in openSettings() }
         .onAppear {
             model.panel.hide()
-            // Open where you left off.
-            if model.primary, model.selection == nil, let last = UserDefaults.standard.string(forKey: "lastSelection") { model.selection = last }
-            if let sel = model.selection, !model.tabs.contains(sel) { model.tabs.append(sel) }
+            // Every window opens to Home: the lab, and what needs you (Design-brief.md).
+            if model.selection == nil { model.selection = Place.lab.rawValue }
         }
+        #if DEBUG
+        // Debug builds only: `open "bench://go?to=unit:x"` moves the window, and
+        // `open "bench://snapshot?file=/tmp/x.png"` saves a picture of it. Proof for UI
+        // changes without asking for the screen-recording permission (verify-ui).
+        .onOpenURL { url in DebugLinks.handle(url, model: model) }
+        #endif
         // A session picked in Spotlight.
         .onContinueUserActivity(CSSearchableItemActionType) { a in
             if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String { model.selection = id }
@@ -92,7 +91,25 @@ struct MainView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let id = model.selection, let place = Place(rawValue: id), place == .schedules {
+        if let id = model.selection, id == Place.lab.rawValue, let lab = model.lab {
+            LabHomeView(store: store, lab: lab, onOpen: { model.goLab($0) })
+                .id("place:lab")
+        } else if let id = model.selection, id.hasPrefix("conversations:"), let lab = model.lab {
+            ConversationsView(store: store, lab: lab, ref: String(id.dropFirst("conversations:".count)), onOpen: { model.goLab($0) })
+                .id(id)
+        } else if let id = model.selection, id.hasPrefix("unit:"), let lab = model.lab {
+            LabUnitView(store: store, lab: lab, ref: String(id.dropFirst("unit:".count)),
+                        onOpen: { model.goLab($0) }, onBack: { model.go(Place.lab.rawValue) })
+                .id(id)
+        } else if let id = model.selection, id.hasPrefix("app:"), let lab = model.lab {
+            LabAppFrameView(lab: lab, ref: String(id.dropFirst("app:".count)),
+                            onOpen: { model.goLab($0) }, onBack: { model.go(Place.lab.rawValue) })
+                .id(id)
+        } else if model.selection == "archived", let lab = model.lab {
+            ArchivedView(lab: lab)
+        } else if model.selection == "projects", let lab = model.lab {
+            AllProjectsView(store: store, lab: lab)
+        } else if let id = model.selection, let place = Place(rawValue: id), place == .schedules {
             SchedulesView(store: store)
         } else if let id = model.selection, let place = Place(rawValue: id), place == .activity {
             ActivityView(store: store)
@@ -166,14 +183,17 @@ struct PlaceView: View {
     var body: some View {
         let live = store.sessions.filter { $0.archived_at == nil }.sorted { ($0.updated_at ?? "") > ($1.updated_at ?? "") }
         VStack(spacing: 0) {
-        PaneHeader { HeaderTitle(title: place.title, sub: "") } trailing: { EmptyView() }
+        PaneHeader { HeaderTitle(title: place == .needs ? "Inbox" : place.title, sub: "") } trailing: { EmptyView() }
         ScrollView {
             VStack(alignment: .leading, spacing: Space.lg) {
                 switch place {
                 case .needs:
-                    if store.approvals.isEmpty {
-                        Text("Nothing needs you. Questions, plans and permission requests show up here.")
+                    if store.approvals.isEmpty && (model.lab?.approvals.isEmpty ?? true) {
+                        Text("Nothing needs you. Questions, plans, permission requests and what the lab's agents ask before they act show up here.")
                             .font(.system(size: 13)).foregroundStyle(theme.colors.muted)
+                    }
+                    if let lab = model.lab {
+                        ForEach(lab.approvals) { a in GateApprovalRow(approval: a, lab: lab) }
                     }
                     ForEach(store.approvals) { a in
                         let s = store.session(a.session_id)
@@ -189,7 +209,7 @@ struct PlaceView: View {
                     list(running)
                 case .all:
                     list(live)
-                case .schedules, .activity:
+                case .schedules, .activity, .lab:
                     EmptyView()
                 }
             }
@@ -232,3 +252,163 @@ extension View {
         if #available(macOS 15.0, *) { toolbar(removing: .title) } else { self }
     }
 }
+
+/// One of the gate's questions in the Inbox: who wants to do what, why, and the answer.
+struct GateApprovalRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    let approval: LabApproval
+    let lab: LabStore
+    @State private var busy = false
+    @State private var failed: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(approval.sentence).font(.system(size: TypeScale.md, weight: .semibold))
+                Spacer(minLength: Space.sm)
+                Text(ago(approval.at)).font(.system(size: TypeScale.xs)).foregroundStyle(theme.colors.muted)
+            }
+            Text(failed ?? (approval.reason.isEmpty ? "Your rule asks you first." : approval.reason))
+                .font(.system(size: TypeScale.sm))
+                .foregroundStyle(failed == nil ? theme.colors.muted : theme.colors.bad)
+            HStack(spacing: Space.sm) {
+                Button("Approve") { answer(true) }.buttonStyle(PrimaryButton(height: 28)).disabled(busy)
+                Button("Decline") { answer(false) }.buttonStyle(TonalButton(height: 28)).disabled(busy)
+                Button("Always allow this") { answer(true, always: true) }
+                    .buttonStyle(.plain).font(.system(size: TypeScale.xs)).foregroundStyle(theme.colors.muted).disabled(busy)
+                Spacer()
+                if let u = lab.find(approval.unitId) {
+                    Button("Open \(u.name)") { model.selection = "unit:\(u.ref)" }
+                        .buttonStyle(.plain).font(.system(size: TypeScale.xs)).foregroundStyle(theme.colors.accent)
+                }
+            }
+        }
+        .padding(Space.lg)
+        .background(theme.colors.warn.opacity(0.08), in: RoundedRectangle(cornerRadius: theme.radius))
+        .overlay(RoundedRectangle(cornerRadius: theme.radius).strokeBorder(theme.colors.warn.opacity(0.22)))
+    }
+
+    private func answer(_ allow: Bool, always: Bool = false) {
+        busy = true
+        failed = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await lab.answer(approval, allow: allow, always: always) } catch { failed = error.shown }
+        }
+    }
+}
+
+#if DEBUG
+@MainActor
+enum DebugLinks {
+    static func handle(_ url: URL, model: AppModel) {
+        guard url.scheme == "bench" else { return }
+        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func item(_ n: String) -> String? { q.first { $0.name == n }?.value }
+        switch url.host {
+        case "go":
+            model.fakeConversations = item("fake") == "1"
+            model.debugModelMenu = false
+            model.homeDropCount = 0
+            if let sel = item("select") { model.conversationSelection = sel }
+            if let to = item("to") { model.selection = to }
+        case "layout":
+            // The essentials' frames in window points, top-left origin (docs/UI-RULES.md R9).
+            guard let file = item("file"), file.hasPrefix("/tmp/") else { return }
+            let delay = Double(item("after") ?? "") ?? 1.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                let sel = model.selection ?? ""
+                let screen = sel == Place.lab.rawValue ? "home" : sel.hasPrefix("unit:") ? "system" : sel.hasPrefix("conversations:") ? "conversations" : sel
+                try? UICheckRegistry.shared.json(screen: screen)?.write(to: URL(fileURLWithPath: file))
+            }
+        case "settings":
+            model.settingsRequest += 1
+        case "size":
+            // The window at a set size in points, for pictures at a known width.
+            let w = Double(item("w") ?? "") ?? 1280, h = Double(item("h") ?? "") ?? 800
+            if let win = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) ?? NSApp.mainWindow {
+                var f = win.frame
+                f.origin.y += f.height - h
+                f.size = NSSize(width: w, height: h)
+                win.setFrame(f, display: true)
+            }
+        case "back":
+            model.goBack()
+        case "lifecycle":
+            // The same store call the System page's menu makes.
+            if let ref = item("ref"), let action = item("action"), let lab = model.lab {
+                Task { try? await lab.lifecycle(ref, action, reason: item("reason")) }
+            }
+        case "home":
+            model.selection = Place.lab.rawValue
+            model.homeFiles = q.filter { $0.name == "file" }.compactMap { $0.value }.filter { $0.hasPrefix("/tmp/") }.map { URL(fileURLWithPath: $0) }
+            if let t = item("text") { model.homeDraft = t }
+            model.homeDropCount = Int(item("drop") ?? "") ?? 0
+            model.debugModelMenu = item("menu") == "model"
+            if item("start") == "1" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.homeStartRequest += 1 } }
+        case "search":
+            model.showQuickOpen = item("open") != "0"
+        case "snapshot":
+            guard let file = item("file"), file.hasPrefix("/tmp/") || file.hasPrefix(NSTemporaryDirectory()) else { return }
+            // A moment for the page to read and draw what it was sent to.
+            let delay = Double(item("after") ?? "") ?? 1.5
+            let full = item("full") == "1"
+            let key = item("window") == "key"
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { key ? saveKey(to: file) : full ? saveScrolled(to: file) : save(to: file) }
+        default:
+            break
+        }
+    }
+
+    /// The key window's own pixels (Settings is a window of its own).
+    private static func saveKey(to file: String) {
+        let settings = NSApp.windows.first { $0.isVisible && ($0.identifier?.rawValue.localizedCaseInsensitiveContains("settings") == true || $0.title.localizedCaseInsensitiveContains("settings") || $0.title == "General") }
+        guard let window = settings ?? NSApp.keyWindow ?? NSApp.windows.last(where: \.isVisible),
+              let view = window.contentView?.superview ?? window.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        if let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: file)) }
+    }
+
+    /// The page's whole scrolled content, top to bottom: the tallest scroll view's document.
+    private static func saveScrolled(to file: String) {
+        guard let root = (NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) ?? NSApp.mainWindow)?.contentView else { return }
+        func scrolls(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? [] + v.subviews.flatMap(scrolls) }
+        guard let sv = scrolls(root).max(by: { ($0.documentView?.bounds.height ?? 0) < ($1.documentView?.bounds.height ?? 0) }),
+              let doc = sv.documentView,
+              let rep = doc.bitmapImageRepForCachingDisplay(in: doc.bounds) else { save(to: file); return }
+        doc.cacheDisplay(in: doc.bounds, to: rep)
+        if let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: file)) }
+    }
+
+    /// The main window's own pixels, as it draws them: no screen capture involved.
+    private static func save(to file: String) {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true })
+                ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible),
+              let view = window.contentView?.superview ?? window.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        // Sheets (search) are their own windows: draw the frontmost one over the page.
+        if let sheet = window.attachedSheet, let sv = sheet.contentView,
+           let srep = sv.bitmapImageRepForCachingDisplay(in: sv.bounds) {
+            sv.cacheDisplay(in: sv.bounds, to: srep)
+            let img = NSImage(size: view.bounds.size)
+            img.lockFocus()
+            rep.draw(in: view.bounds)
+            let x = (view.bounds.width - sv.bounds.width) / 2
+            let y = view.bounds.height - sv.bounds.height - 36
+            srep.draw(in: NSRect(x: x, y: y, width: sv.bounds.width, height: sv.bounds.height))
+            img.unlockFocus()
+            if let tiff = img.tiffRepresentation, let r = NSBitmapImageRep(data: tiff),
+               let png = r.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: file))
+            }
+            return
+        }
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: file))
+        }
+    }
+}
+#endif

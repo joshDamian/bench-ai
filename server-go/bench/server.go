@@ -1228,7 +1228,8 @@ func (s *Server) routesInit() {
 	})
 	s.route("GET", "/api/sessions/:id/events/:event/thinking", func(c *ctxt) (any, error) { return svc.EventThinking(c.params[0], atoi(c.params[1])) })
 	s.route("POST", "/api/sessions/:id/messages", func(c *ctxt) (any, error) {
-		return svc.Send(c.params[0], str(c.body.Get("text")), SendOpts{Images: arr(c.body.Get("images")), Files: arr(c.body.Get("files")), Uploads: arr(c.body.Get("uploads"))})
+		return svc.Send(c.params[0], str(c.body.Get("text")), SendOpts{Images: arr(c.body.Get("images")), Files: arr(c.body.Get("files")),
+			Uploads: arr(c.body.Get("uploads")), Context: c.body.Str("context")})
 	})
 	s.route("GET", "/api/sessions/:id/files", func(c *ctxt) (any, error) {
 		s.sendSessionFile(c.w, c.r, c.params[0], c.u)
@@ -1632,6 +1633,46 @@ func (s *Server) labRoutes() {
 	s.route("GET", "/api/v1/units/:id", func(c *ctxt) (any, error) {
 		return lab.Unit(c.params[0], q(c, "project"))
 	})
+	// Pause, Resume, Archive and Restore are the person's decisions about the lab (lab_pause.go).
+	personOnly := func(c *ctxt) error {
+		if !c.auth.local && c.auth.device == nil {
+			return fail("Only the person can pause, resume, archive or restore a System", 403)
+		}
+		return nil
+	}
+	s.route("POST", "/api/v1/units/:id/pause", func(c *ctxt) (any, error) {
+		if err := personOnly(c); err != nil {
+			return nil, err
+		}
+		return lab.Pause(c.params[0], c.body.Str("reason"), ctxtActor(c))
+	})
+	s.route("POST", "/api/v1/units/:id/resume", func(c *ctxt) (any, error) {
+		if err := personOnly(c); err != nil {
+			return nil, err
+		}
+		return lab.Resume(c.params[0], ctxtActor(c))
+	})
+	s.route("POST", "/api/v1/units/:id/archive", func(c *ctxt) (any, error) {
+		if err := personOnly(c); err != nil {
+			return nil, err
+		}
+		return lab.Archive(c.params[0], ctxtActor(c))
+	})
+	s.route("POST", "/api/v1/units/:id/restore", func(c *ctxt) (any, error) {
+		if err := personOnly(c); err != nil {
+			return nil, err
+		}
+		return lab.Restore(c.params[0], ctxtActor(c))
+	})
+	s.route("GET", "/api/v1/units/:id/sessions", func(c *ctxt) (any, error) {
+		return lab.UnitSessions(c.params[0], q(c, "project"))
+	})
+	s.route("GET", "/api/v1/units/:id/runbook", func(c *ctxt) (any, error) {
+		return lab.UnitRunbook(c.params[0], q(c, "project"))
+	})
+	s.route("GET", "/api/v1/units/:id/budget", func(c *ctxt) (any, error) {
+		return lab.UnitBudget(c.params[0], q(c, "project"))
+	})
 	s.route("GET", "/api/v1/types", func(c *ctxt) (any, error) {
 		return lab.Types(q(c, "kind")), nil
 	})
@@ -1984,6 +2025,7 @@ func rankPaths(list []string, q string) []string {
 // --- the request handler --------------------------------------------------------------
 
 var previewRe = regexp.MustCompile(`^/api/sessions/([^/]+)/preview/(\d{2,5})(/.*)?$`)
+var nativeAppRe = regexp.MustCompile(`^/api/v1/units/([^/]+)/app(/.*)?$`)
 var uploadRe = regexp.MustCompile(`^/api/sessions/([^/]+)/uploads$`)
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -2024,6 +2066,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := s.who(r)
 	if auth == nil {
 		writeJSON(w, r, O("error", "unauthorized"), 401)
+		return
+	}
+	// A native client's App frame: bench-app://<slug>/<path> is carried here, because a phone
+	// over Tailscale cannot resolve <slug>.apps.<host>. The App ticket comes in a header, so
+	// the App still runs on its own origin and never sees the Bench token (docs/SYSTEMS.md
+	// section 10).
+	if m := nativeAppRe.FindStringSubmatch(u.Path); m != nil {
+		s.serveNativeApp(w, r, m[1], m[2])
 		return
 	}
 	if u.Path == "/api/v1/events/stream" && r.Method == "GET" {

@@ -130,8 +130,21 @@ struct Session: Codable, Identifiable, Hashable {
     var output_tokens: Double?
     /// The schedule that started it, if one did.
     var schedule_id: String?
+    /// The System or App it worked on, if any: it is listed under that Unit's Work sessions.
+    var unit_id: String?
+    /// The agent's last words, at most 280 characters (GET /api/v1/units/:id/sessions).
+    var last_said: String?
+    /// What a session on a Unit started from: its notes, how many checks and events.
+    var unit_context: UnitContext?
 
     var mode: Mode { Mode(rawValue: permission_mode ?? "default") ?? .default }
+}
+
+/// `unit_context`: what the server gave a session on a Unit when it started.
+struct UnitContext: Codable, Hashable {
+    var notes: Bool?
+    var checks: Int?
+    var events: Int?
 }
 
 struct SessionPause: Codable, Hashable {
@@ -174,6 +187,7 @@ struct Device: Codable, Hashable {
 
 struct Defaults: Codable, Hashable {
     var providerId: String?
+    var modelId: String?
     var mode: String?
 }
 

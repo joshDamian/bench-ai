@@ -1,0 +1,262 @@
+package ai.bench.app.ui
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import ai.bench.app.data.AppGateway
+import ai.bench.app.data.BenchError
+import ai.bench.app.data.BenchStore
+import ai.bench.app.data.LabOpen
+import ai.bench.app.data.LabStore
+import ai.bench.app.data.LabUnit
+import ai.bench.app.data.promiseFact
+import ai.bench.app.data.worstPromise
+import ai.bench.app.ui.theme.Bench
+import ai.bench.app.ui.theme.Space
+import ai.bench.app.ui.theme.Type
+import ai.bench.app.ui.theme.Weight
+
+/**
+ * The App frame (Design-brief.md, App frame, Android): a top bar over a full-bleed WebView.
+ * The WebView talks to a loopback gateway, which carries each request to the Bench server's
+ * native App route with the person's token and the App's ticket, so the App runs on its own
+ * origin and never sees either.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun AppFrameScreen(
+    store: BenchStore,
+    lab: LabStore,
+    ref: String,
+    onBack: () -> Unit,
+) {
+    val c = Bench.colors
+    val context = LocalContext.current
+    val snapshot = lab.units.collectAsState().value?.firstOrNull { it.id == ref || it.slug == ref }
+    var unit by remember(ref) { mutableStateOf<LabUnit?>(snapshot) }
+    var open by remember(ref) { mutableStateOf<LabOpen?>(null) }
+    var opening by remember(ref) { mutableStateOf(true) }
+    var error by remember(ref) { mutableStateOf<String?>(null) }
+    var attempt by remember(ref) { mutableIntStateOf(0) }
+    var loaded by remember(ref) { mutableStateOf(false) }
+    var webView by remember { mutableStateOf<WebView?>(null) }
+
+    LaunchedEffect(ref) {
+        if (unit == null) runCatching { store.api.labUnit(ref) }.onSuccess { unit = it }
+    }
+    LaunchedEffect(ref, attempt) {
+        opening = true
+        error = null
+        loaded = false
+        try {
+            open = store.api.openApp(ref)
+            unit = unit ?: runCatching { store.api.labUnit(ref) }.getOrNull()
+        } catch (e: BenchError) {
+            error = e.message
+        } finally {
+            opening = false
+        }
+    }
+
+    val o = open
+    val gateway = remember(o) {
+        o?.let { AppGateway(store.api, unit?.ref ?: ref, it.unit?.slug ?: "", it.ticket) }
+    }
+    LaunchedEffect(gateway) { gateway?.start() }
+    DisposableEffect(gateway) {
+        onDispose {
+            gateway?.close()
+            webView?.let { w ->
+                w.stopLoading()
+                w.destroy()
+            }
+            webView = null
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(c.bg)) {
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().height(48.dp).background(c.surfaceRail).padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = c.text)
+            }
+            HealthDot(unit?.state, 8.dp)
+            Text(
+                unit?.name ?: "App",
+                fontSize = Type.md, fontWeight = Weight.medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = Space.sm),
+            )
+            IconButton(onClick = { if (error != null) attempt++ else webView?.reload() }, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Default.Refresh, "Reload", tint = c.muted)
+            }
+            IconButton(
+                onClick = { o?.url?.let { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } },
+                modifier = Modifier.size(44.dp),
+            ) {
+                Icon(Icons.Default.OpenInBrowser, "Open in browser", tint = c.muted)
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
+            if (gateway != null) {
+                key(gateway) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                setBackgroundColor(c.bg.toArgb())
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.databaseEnabled = true
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = false
+                                settings.mediaPlaybackRequiresUserGesture = true
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView, url: String) {
+                                        loaded = true
+                                    }
+
+                                    override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
+                                        if (req.isForMainFrame) error = err.description?.toString() ?: "The App did not answer"
+                                    }
+
+                                    override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
+                                        if (req.isForMainFrame && (res.statusCode >= 500 || res.statusCode == 401 || res.statusCode == 403)) {
+                                            error = "The App answered ${res.statusCode}"
+                                        }
+                                    }
+
+                                    override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                                        val url = req.url
+                                        val here = gateway.url("/")
+                                        if (url.toString().startsWith(here.substringBeforeLast("/"))) return false
+                                        if (url.scheme in setOf("http", "https", "mailto", "tel")) {
+                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                        }
+                                        return true
+                                    }
+                                }
+                                webView = this
+                                loadUrl(gateway.url(o?.let { startPath(it) } ?: "/"))
+                            }
+                        },
+                    )
+                }
+            }
+            if (error != null) DownState(
+                name = unit?.name ?: "App",
+                unit = unit,
+                message = error ?: "",
+                pageUrl = o?.url,
+                onRetry = { attempt++ },
+                onOpen = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
+            )
+            else if (opening || !loaded) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    Text(unit?.name ?: "App", fontSize = Type.lg, fontWeight = Weight.medium)
+                    Text("Opening…", fontSize = Type.sm, color = c.muted)
+                }
+            }
+        }
+    }
+}
+
+/** The App's own start page, with the ticket query removed: the gateway adds the ticket. */
+private fun startPath(open: LabOpen): String {
+    val url = open.url
+    val origin = open.origin
+    if (url.isBlank()) return "/"
+    val after = if (url.startsWith(origin)) url.substring(origin.length) else {
+        runCatching { Uri.parse(url).encodedPath ?: "/" }.getOrDefault("/")
+    }
+    val path = after.substringBefore('?').ifEmpty { "/" }
+    val query = after.substringAfter('?', "").split('&').filter { it.isNotBlank() && !it.startsWith("bench_app_ticket=") }.joinToString("&")
+    return if (query.isEmpty()) path else "$path?$query"
+}
+
+@Composable
+private fun DownState(
+    name: String,
+    unit: LabUnit?,
+    message: String,
+    pageUrl: String?,
+    onRetry: () -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    val c = Bench.colors
+    val w = unit?.let { worstPromise(it) }
+    Box(Modifier.fillMaxSize().background(c.bg), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.padding(Space.xl).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            Text("The $name is not answering", fontSize = Type.xl, fontWeight = Weight.medium)
+            Text(message, fontSize = Type.md, color = c.muted)
+            if (w != null && w.state?.state != "kept") {
+                Text(
+                    "${w.says.ifBlank { w.name }}: ${promiseFact(w)}",
+                    fontSize = Type.sm, color = c.muted,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm), modifier = Modifier.padding(top = Space.sm)) {
+                Text(
+                    "Try again", fontSize = Type.md, fontWeight = Weight.medium, color = c.onAccent,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.accent).clickable(onClick = onRetry).padding(horizontal = Space.md, vertical = Space.sm),
+                )
+                pageUrl?.let { url ->
+                    Text(
+                        "Open in browser", fontSize = Type.md, fontWeight = Weight.medium, color = c.accent,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.surface1).clickable { onOpen(url) }.padding(horizontal = Space.md, vertical = Space.sm),
+                    )
+                }
+            }
+        }
+    }
+}

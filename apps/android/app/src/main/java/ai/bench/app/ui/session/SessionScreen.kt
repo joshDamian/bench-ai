@@ -652,7 +652,7 @@ private fun RecentSheet(store: ai.bench.app.data.BenchStore, current: String, on
     val st by store.state.collectAsState()
     val reports by store.reports.collectAsState()
     val list = recent.filter { it != current }.mapNotNull { id -> st.sessions.firstOrNull { it.id == id } }.take(8)
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface2, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    androidx.compose.material3.ModalBottomSheet(modifier = Modifier.statusBarsPadding(), onDismissRequest = onDismiss, containerColor = c.surface2, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).size(36.dp, 4.dp).background(c.surface3, RoundedCornerShape(2.dp))) }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
             Text("Recent", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)

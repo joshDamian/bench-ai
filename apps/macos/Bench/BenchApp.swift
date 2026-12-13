@@ -25,11 +25,25 @@ final class AppModel {
         get { core.store }
         set { core.store = newValue }
     }
+    /// The Lab's index and reads, alive exactly as long as the store beside it.
+    var lab: LabStore?
     /// What the current tab shows. Opening anything from anywhere - ⌘K, Spotlight, a
     /// notification, the sidebar - also shows its project in the rail, sidebar open or not.
     var selection: String? {
         didSet {
+            // The Inbox is gone: Home's Needs you holds everything that needs the person.
+            if selection == Place.needs.rawValue {
+                if let old = oldValue, !walking { back.append(old) }
+                selection = Place.lab.rawValue
+                return
+            }
             guard selection != oldValue else { return }
+            // Back and Forward: every move is a step on the path, unless it is one of them.
+            if !walking, let old = oldValue, old != Place.needs.rawValue {
+                back.append(old)
+                if back.count > 100 { back.removeFirst(back.count - 100) }
+                forward.removeAll()
+            }
             syncRail()
             // The tab strip and "open where you left off" follow too, whichever window is open.
             follow(oldValue, selection)
@@ -42,10 +56,58 @@ final class AppModel {
         if let s = store.session(v) { rail = s.project_id.flatMap { store.project($0) != nil ? $0 : nil } ?? "ask" }
         else if v.hasPrefix("task:"), let t = store.task(String(v.dropFirst(5))), let p = t.project_id { rail = p }
         else if v.hasPrefix("project:") { rail = String(v.dropFirst(8)) }
+        else if v == Place.lab.rawValue || v.hasPrefix("unit:") || v.hasPrefix("app:") { rail = "lab" }
         else if v.hasPrefix("files:") { rail = String(v.dropFirst(6)) }
         else if v.hasPrefix("research:") { rail = "research" }
         else if let n = NoteRef(tab: v) { rail = n.project ?? "notes" }
     }
+    /// The places behind and ahead of this one, for Back (⌘[) and Forward (⌘]).
+    var back: [String] = []
+    var forward: [String] = []
+    /// Set while Back or Forward moves, so the move is not itself recorded as a step.
+    @ObservationIgnored private var walking = false
+
+    func goBack() {
+        guard let to = back.popLast() else { return }
+        walking = true
+        if let here = selection { forward.append(here) }
+        selection = to
+        walking = false
+    }
+
+    func goForward() {
+        guard let to = forward.popLast() else { return }
+        walking = true
+        if let here = selection { back.append(here) }
+        selection = to
+        walking = false
+    }
+
+    /// Debug builds' `bench://home?text=…&start=1`: words for Home's input, and a press of Start.
+    var homeDraft: String?
+    var homeFiles: [URL] = []
+    var homeStartRequest = 0
+
+    /// How many files are being dragged over Home, for "Drop to start a request with N files".
+    var homeDropCount = 0
+    /// A System page should open its Pause sheet: set by the composer's /pause.
+    var pauseRequest: String?
+    /// Debug builds: the composer's model menu held open, and the conversations drawn from
+    /// made-up sessions, for pictures that must not start a real conversation.
+    var debugModelMenu = false
+    var fakeConversations = false
+    /// Debug builds: open Settings, for its picture.
+    var settingsRequest = 0
+    /// The conversation the Conversations page should open on.
+    var conversationSelection: String?
+
+    /// The App page's Reload and Open in browser, which live in the top bar.
+    var appReload = 0
+    var appBrowser = 0
+
+    /// Home: the lab, which every window opens to.
+    func goHome() { selection = Place.lab.rawValue }
+
     var showNewSession = false
     /// The project the next New Session sheet starts on.
     var newSessionProject: String?
@@ -66,7 +128,9 @@ final class AppModel {
         get { terminalFor.contains(selection ?? "") }
         set { if newValue { terminalFor.insert(selection ?? "") } else { terminalFor.remove(selection ?? "") } }
     }
-    var showSidebar = true
+    /// The lab shell has no sidebar (Design-brief.md, "The lab shell"). Kept as a flag so
+    /// views that once made room for it read one value.
+    var showSidebar = false
     /// Asks the task on screen to open its ship sheet (⇧⌘M).
     var shipRequest = 0
     var panel: ApprovalPanel { core.panel }
@@ -115,6 +179,7 @@ final class AppModel {
     func use(_ c: ServerConfig?) {
         store?.stop()
         store = nil
+        lab = nil
         guard let c else { return }
         let s = BenchStore(config: c)
         s.onNewApproval = { [weak s, weak self] a in
@@ -138,6 +203,7 @@ final class AppModel {
         }
         s.onGlanceChange = { [weak s] in if let s { SystemReach.publish(s) } }
         store = s
+        lab = LabStore(api: s.api)
         s.start()
     }
 
@@ -315,57 +381,37 @@ struct BenchCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            // With a project in the rail, ⌘N is a task in it; elsewhere, a session.
-            Button(model.store?.project(model.rail) != nil ? "New Task" : "New Session…") {
-                if let p = model.store?.project(model.rail) { model.startTask(in: p.id) } else { model.newSession() }
-            }
-            .keyboardShortcut("n", modifiers: [.command])
+            Button("New Session…") { model.newSession() }
+                .keyboardShortcut("n", modifiers: [.command])
+                .disabled(model.store == nil)
             Button("Add Project…") { model.showAddProject = true }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(model.store == nil)
-            Button("New Tab") { model.openTab() }
-                .keyboardShortcut("t", modifiers: [.command])
-                .disabled(model.store == nil)
-            // ⌘W closes a tab while the main window has more than one; otherwise the window.
-            Button(model.tabs.count > 1 ? "Close Tab" : "Close Window") {
-                if model.mainIsKey && model.tabs.count > 1 { model.closeTab() } else { NSApp.keyWindow?.performClose(nil) }
-            }
-            .keyboardShortcut("w", modifiers: [.command])
-            Divider()
-            Button("Show Next Tab") { model.cycleTab(1) }
-                .keyboardShortcut("]", modifiers: [.command, .shift])
-                .disabled(model.tabs.count < 2)
-            Button("Show Previous Tab") { model.cycleTab(-1) }
-                .keyboardShortcut("[", modifiers: [.command, .shift])
-                .disabled(model.tabs.count < 2)
-            Button("Next Tab") { model.cycleTab(1) }
-                .keyboardShortcut(.tab, modifiers: [.control])
-                .disabled(model.tabs.count < 2)
-            // ⌘\ puts the last session tab you used beside this one, or closes the split.
-            Button(model.split == nil ? "Split with Previous Tab" : "Close Split") {
-                if model.split != nil { model.split = nil }
-                else if let other = model.tabs.last(where: { $0 != model.selection && model.store?.session($0) != nil }) { model.split = other }
-            }
-            .keyboardShortcut("\\", modifiers: [.command])
-            .disabled(model.split == nil && !model.tabs.contains { $0 != model.selection && model.store?.session($0) != nil })
+            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+                .keyboardShortcut("w", modifiers: [.command])
         }
         CommandMenu("Go") {
-            Button("Go Anywhere…") { model.showQuickOpen = true }
+            Button("Back") { model.goBack() }
+                .keyboardShortcut("[", modifiers: [.command])
+                .disabled(model.back.isEmpty)
+            Button("Forward") { model.goForward() }
+                .keyboardShortcut("]", modifiers: [.command])
+                .disabled(model.forward.isEmpty)
+            Divider()
+            Button("Search…") { model.showQuickOpen = true }
                 .keyboardShortcut("k", modifiers: [.command])
                 .disabled(model.store == nil)
+            Button("Home") { model.goHome() }.keyboardShortcut("1", modifiers: [.command])
             Divider()
-            Button("Needs You") { model.selection = Place.needs.rawValue }.keyboardShortcut("1", modifiers: [.command])
-            Button("Running") { model.selection = Place.running.rawValue }.keyboardShortcut("2", modifiers: [.command])
-            Button("All Sessions") { model.selection = Place.all.rawValue }.keyboardShortcut("3", modifiers: [.command])
-            Button("Research") { model.rail = "research" }
-            Button("Schedules") { model.go(Place.schedules.rawValue) }
-            Button("Activity") { model.go(Place.activity.rawValue) }
+            Button("All Projects") { model.selection = "projects" }
+            Button("Running Sessions") { model.selection = Place.running.rawValue }
+            Button("All Sessions") { model.selection = Place.all.rawValue }
+            Button("Schedules") { model.selection = Place.schedules.rawValue }
+            Button("Activity") { model.selection = Place.activity.rawValue }
             Divider()
             Button("Dashboard") { openWindow(id: "dashboard") }.keyboardShortcut("d", modifiers: [.command, .shift])
         }
         CommandGroup(after: .sidebar) {
-            Button(model.showSidebar ? "Hide Sidebar" : "Show Sidebar") { withAnimation(.snappy) { model.showSidebar.toggle() } }
-                .keyboardShortcut("s", modifiers: [.command, .control])
             Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
                 .keyboardShortcut("j", modifiers: [.command])
             Button(model.showTerminal ? "Hide Terminal" : "Show Terminal") { model.showTerminal.toggle() }
@@ -401,19 +447,14 @@ struct BenchCommands: Commands {
             }
         }
         CommandMenu("Projects") {
-            Button("Inbox") { model.rail = "inbox" }.keyboardShortcut("0", modifiers: [.control])
             ForEach(Array((model.store?.projects ?? []).prefix(9).enumerated()), id: \.element.id) { i, p in
-                Button(p.name) { model.rail = p.id }
+                Button(p.name) { model.selection = "project:\(p.id)" }
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.control])
             }
-            Button("Ask Bench") { model.rail = "ask" }
             Divider()
-            Button("Previous in Rail") { model.stepRail(-1) }.keyboardShortcut(.upArrow, modifiers: [.control])
-            Button("Next in Rail") { model.stepRail(1) }.keyboardShortcut(.downArrow, modifiers: [.control])
-            Divider()
-            Button("Browse Files") { if let p = model.store?.project(model.rail) { model.openTab("files:\(p.id)") } }
+            Button("Browse Files") { if let p = model.store?.project(model.projectOf(model.selection)) { model.selection = "files:\(p.id)" } }
                 .keyboardShortcut("f", modifiers: [.control, .shift])
-                .disabled(model.store?.project(model.rail) == nil)
+                .disabled(model.store?.project(model.projectOf(model.selection)) == nil)
         }
         CommandMenu("Task") {
             Button("Merge or Ship…") { model.shipRequest += 1 }

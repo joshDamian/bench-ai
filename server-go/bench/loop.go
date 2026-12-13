@@ -631,7 +631,9 @@ func (r *Resumer) set(id string, pause any) {
 
 func (r *Resumer) handOff(s, pause *Obj) string {
 	fb := r.Settings().ObjAt("fallback")
-	if fb == nil || s.Str("project_id") == "" || s.Str("purpose") == "review" || fb.Str("providerId") == s.Str("provider_id") {
+	// A session outside any project (a question from Home, Ask Bench) is handed over too: it
+	// continues in the same place on the fallback provider instead of waiting for the limit.
+	if fb == nil || s.Str("purpose") == "review" || fb.Str("providerId") == s.Str("provider_id") {
 		return ""
 	}
 	if b, ok := s.Get("auto_resume").(bool); ok && !b {
@@ -648,7 +650,7 @@ func (r *Resumer) handOff(s, pause *Obj) string {
 	}
 	title := jsSlice(s.Str("title")+" (continued)", 120)
 	next, err := r.svc.CreateSession(O("projectId", s.Str("project_id"), "taskId", s.Get("task_id"), "title", title, "providerId", provider.Str("id"), "modelId", fb.Get("modelId"),
-		"mode", s.Str("permission_mode"), "startedBy", s.Get("started_by_session"), "prompt", r.Handoff(s, pause)))
+		"mode", s.Str("permission_mode"), "startedBy", s.Get("started_by_session"), "unitId", s.Str("unit_id"), "prompt", r.Handoff(s, pause)))
 	if err != nil {
 		r.svc.Runtime.Record(s.Str("id"), "notice", O("text", fmt.Sprintf("Could not hand this work to %s: %s. Waiting for the limit instead.", provider.Str("name"), err.Error())))
 		return ""

@@ -58,6 +58,9 @@ func (r *Registry) CheckDue() {
 
 	rows := r.svc.Store.all("SELECT key,project_id,project_name,slug,declared FROM units")
 	states := r.loadStates()
+	// A paused System is not checked: its parts are stopped on purpose, so its promises would
+	// only break for the reason the person paused it.
+	paused := r.loadPauses()
 	repos := map[string]string{}
 	for _, p := range r.svc.Store.ListProjects() {
 		repos[p.Str("id")] = p.Str("path")
@@ -75,7 +78,7 @@ func (r *Registry) CheckDue() {
 		}
 		u := unitFrom(declared, row.Str("slug"))
 		u.ProjectID = row.Str("project_id")
-		if u.Stage == "archived" {
+		if u.Stage == "archived" || paused[row.Str("key")] != nil {
 			continue
 		}
 		st := states[row.Str("key")]
@@ -129,7 +132,7 @@ func (r *Registry) CheckDue() {
 		}
 		u := unitFrom(declared, row.Str("slug"))
 		u.ProjectID = row.Str("project_id")
-		if u.Stage == "archived" {
+		if u.Stage == "archived" || paused[row.Str("key")] != nil {
 			continue
 		}
 		st := states[row.Str("key")]

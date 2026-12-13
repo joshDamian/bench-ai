@@ -287,3 +287,14 @@ final class SessionModel {
         change(&attachments[i])
     }
 }
+
+#if DEBUG
+extension SessionModel {
+    /// Debug builds: a made-up transcript, for pictures of a conversation that must not be
+    /// started on a real server.
+    func seed(_ e: [SessionEvent]) {
+        events = e
+        loading = false
+    }
+}
+#endif

@@ -51,6 +51,10 @@ async function start(kind, root, port) {
   // The developer's own Claude logins are not the scenario's answer either.
   env.HOME = path.join(root, 'home');
   fs.mkdirSync(env.HOME, { recursive: true });
+  // A stand-in login, like the stand-in claude above: the scenario is a machine someone has
+  // logged in on, and Bench counts the default Claude login as ready only when it has one.
+  fs.mkdirSync(path.join(env.HOME, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(env.HOME, '.claude', '.credentials.json'), '{}');
   const child = spawn(goBin, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', (d) => (log += d));

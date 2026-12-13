@@ -1,0 +1,56 @@
+{
+  "screen": "system",
+  "width": 1280,
+  "height": 800,
+  "elements": [
+    {
+      "id": "system.back",
+      "x": 16,
+      "y": 16,
+      "w": 40,
+      "h": 40,
+      "text": ""
+    },
+    {
+      "id": "system.menu",
+      "x": 1200,
+      "y": 16,
+      "w": 40,
+      "h": 40,
+      "text": ""
+    },
+    {
+      "id": "system.state",
+      "x": 80,
+      "y": 16,
+      "w": 300,
+      "h": 40,
+      "text": ""
+    },
+    {
+      "id": "system.primary",
+      "x": 80,
+      "y": 70,
+      "w": 200,
+      "h": 44,
+      "text": "",
+      "lines": 1
+    },
+    {
+      "id": "system.health",
+      "x": 80,
+      "y": 130,
+      "w": 600,
+      "h": 300,
+      "text": ""
+    },
+    {
+      "id": "system.composer",
+      "x": 200,
+      "y": 700,
+      "w": 880,
+      "h": 80,
+      "text": ""
+    }
+  ]
+}

@@ -222,18 +222,54 @@ struct CommandPalette: View {
                 out.append(Item(id: g.0, group: "This session", icon: g.1, title: g.2, sub: s.title, keys: g.3, run: g.4))
             }
         }
+        // The lab first: Systems and Apps are what the person names out loud.
+        if let lab = app.lab {
+            for u in lab.live where u.kind != "app" && (hit(u.name) || hit(u.area) || hit(u.purpose)) {
+                out.append(Item(id: "unit:\(u.ref)", group: "Automations", icon: u.kind == "resource" ? "shippingbox" : "square.stack.3d.up", title: u.name,
+                                sub: u.isPaused ? pausedLine(u) : u.isDraft ? "Not live yet" : (pulseWords(u.pulse, now: Date()) ?? ""), keys: "") { app.go("unit:\(u.ref)") })
+                if out.filter({ $0.group == "Automations" }).count >= (q.isEmpty ? 4 : 8) { break }
+            }
+            // Archived ones only when asked for by name: they are out of the way on purpose.
+            if !q.isEmpty {
+                for u in lab.archived where hit(u.name) {
+                    out.append(Item(id: "unit:\(u.ref)", group: "Archived", icon: "archivebox", title: u.name,
+                                    sub: kindLabel(u.kind), keys: "") { app.go("unit:\(u.ref)") })
+                }
+            }
+            for u in lab.apps where hit(u.name) {
+                out.append(Item(id: "app:\(u.ref)", group: "Apps", icon: "app", title: u.name,
+                                sub: u.purpose, keys: "") { app.go("app:\(u.ref)") })
+                if out.filter({ $0.group == "Apps" }).count >= 4 { break }
+            }
+        }
+        for p in store.projects where hit(p.name) {
+            out.append(Item(id: "project:\(p.id)", group: "Code", icon: "chevron.left.forwardslash.chevron.right", title: p.name,
+                            sub: ProjectPulse.of(p, store: store).line, keys: "") { app.go("project:\(p.id)") })
+            if out.filter({ $0.group == "Code" }).count >= (q.isEmpty ? 3 : 6) { break }
+        }
+        // With nothing typed, the recent sessions: there is no session list anywhere else.
         let live = store.sessions.filter { $0.archived_at == nil && $0.task_id == nil }.sorted { ($0.updated_at ?? "") > ($1.updated_at ?? "") }
         for s in live where hit(s.title) || hit(store.project(s.project_id)?.name ?? "") {
-            out.append(Item(id: s.id, group: "Sessions", icon: "bubble.left", title: s.title, sub: store.project(s.project_id)?.name ?? "Ask Bench", keys: "") { app.openTab(s.id) })
+            let place = s.unit_id.flatMap { app.lab?.find($0)?.name } ?? store.project(s.project_id)?.name ?? "Home"
+            out.append(Item(id: s.id, group: "Sessions", icon: "bubble.left", title: s.title, sub: place, keys: "") { app.go(s.id) })
             if out.filter({ $0.group == "Sessions" }).count >= 6 { break }
         }
         let tasks = store.tasks.filter { $0.state == "active" }.sorted { ($0.updated_at ?? "") > ($1.updated_at ?? "") }
         for t in tasks where hit(t.title) || hit(t.branch ?? "") {
-            out.append(Item(id: "task:\(t.id)", group: "Tasks", icon: "arrow.triangle.branch", title: t.title, sub: store.project(t.project_id)?.name ?? "", keys: "") { app.openTab("task:\(t.id)") })
+            out.append(Item(id: "task:\(t.id)", group: "Tasks", icon: "arrow.triangle.branch", title: t.title, sub: store.project(t.project_id)?.name ?? "", keys: "") { app.go("task:\(t.id)") })
             if out.filter({ $0.group == "Tasks" }).count >= 5 { break }
         }
-        for p in store.projects where !q.isEmpty && hit(p.name) {
-            out.append(Item(id: "project:\(p.id)", group: "Projects", icon: "folder", title: p.name, sub: "", keys: "") { app.openTab("project:\(p.id)") })
+        // Places that have no button of their own any more.
+        let places: [(String, String, String, String)] = [
+            ("projects", "square.stack", "All projects", ""),
+            ("archived", "archivebox", "Archived Systems", ""),
+            (Place.running.rawValue, "bolt", "Running sessions", ""),
+            (Place.all.rawValue, "list.bullet", "All sessions", ""),
+            (Place.schedules.rawValue, "calendar", "Schedules", ""),
+            (Place.activity.rawValue, "waveform.path.ecg", "Activity", ""),
+        ]
+        for pl in places where !q.isEmpty && hit(pl.2) {
+            out.append(Item(id: "go.\(pl.0)", group: "Go to", icon: pl.1, title: pl.2, sub: "", keys: pl.3) { app.go(pl.0) })
         }
         return out
     }
@@ -243,7 +279,7 @@ struct CommandPalette: View {
         VStack(spacing: 0) {
             HStack(spacing: Space.md) {
                 Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.muted)
-                TextField("", text: $query, prompt: Text("Search or run a command"))
+                TextField("", text: $query, prompt: Text("Search automations, apps, code, conversations and actions"))
                     .textFieldStyle(.plain)
                     .font(.system(size: 17))
                     .focused($focused)

@@ -144,8 +144,8 @@ class SessionFiles(val api: BenchApi, val sessionId: String) {
     }
 }
 
-val LocalFiles = compositionLocalOf<SessionFiles?> { null }
-val LocalViewFile = compositionLocalOf<(FileInfo) -> Unit> { {} }
+val LocalFiles = compositionLocalOf<SessionFiles?> { null }  // ui-lint: allow token-locals passes session files and a viewer callback down the tree, not a palette
+val LocalViewFile = compositionLocalOf<(FileInfo) -> Unit> { {} }  // ui-lint: allow token-locals passes session files and a viewer callback down the tree, not a palette
 
 /** Cards for the files a reply names: an image as itself, anything else by name, type and size. */
 @Composable

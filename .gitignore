@@ -2,5 +2,7 @@ node_modules/
 .idea/
 .bench/*
 !.bench/design-check.*
+!.bench/ui-*
+!.bench/fixtures/
 .ai-code/
 .playwright-mcp/

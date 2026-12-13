@@ -33,6 +33,20 @@ class BenchError(val status: Int, message: String) : Exception(message) {
 }
 
 /**
+ * The server's clock as this phone last heard it (each answer's Date header). Times the
+ * server wrote are measured against it, so a phone whose clock is weeks off still says
+ * "13 days" truthfully instead of nothing.
+ */
+object ServerClock {
+    @Volatile private var skew: Long = 0
+    fun heard(date: String, local: Long = System.currentTimeMillis()) {
+        runCatching { java.time.ZonedDateTime.parse(date, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
+            .onSuccess { skew = it - local }
+    }
+    fun now(): Long = System.currentTimeMillis() + skew
+}
+
+/**
  * The HTTP half of the server's API (see web/api.mjs). Every call carries the device's
  * token as a Bearer header, which the server accepts alongside its cookie.
  */
@@ -56,6 +70,7 @@ class BenchApi(val config: ServerConfig) {
             throw BenchError(0, "Can't reach the server: ${e.message ?: "network error"}")
         }
         res.use {
+            it.header("Date")?.let { d -> ServerClock.heard(d) }
             val text = it.body?.string().orEmpty()
             val data = if (text.isBlank()) null else runCatching { BenchJson.parseToJsonElement(text) }.getOrNull()
             if (!it.isSuccessful) throw BenchError(it.code, data["error"].str() ?: "Request failed (${it.code})")
@@ -164,10 +179,11 @@ class BenchApi(val config: ServerConfig) {
         return blocks.associate { (it["index"].long() ?: -1).toInt() to (it["thinking"].str() ?: "") }
     }
 
-    suspend fun send(id: String, text: String, uploads: List<UploadRef> = emptyList()) = post(
+    suspend fun send(id: String, text: String, uploads: List<UploadRef> = emptyList(), context: String? = null) = post(
         "/api/sessions/${enc(id)}/messages",
         buildJsonObject {
             put("text", text)
+            context?.takeIf { it.isNotBlank() }?.let { put("context", it) }
             putJsonArray("images") {}
             putJsonArray("uploads") {
                 uploads.forEach { u -> add(buildJsonObject { put("file", u.file); put("type", u.type) }) }
@@ -180,13 +196,31 @@ class BenchApi(val config: ServerConfig) {
     suspend fun rename(id: String, title: String) = patch("/api/sessions/${enc(id)}", buildJsonObject { put("title", title) })
     suspend fun archive(id: String, archived: Boolean = true) = post("/api/sessions/${enc(id)}/archive", buildJsonObject { put("archived", archived) })
 
-    /** With no project, an Ask Bench conversation. */
-    suspend fun createSession(projectId: String?, taskId: String? = null, mode: String? = null): Session = post(
+    /** With no project, an Ask Bench conversation. A prompt starts it already talking. */
+    suspend fun createSession(
+        projectId: String?,
+        taskId: String? = null,
+        mode: String? = null,
+        prompt: String? = null,
+        title: String? = null,
+        /** Reaches the agent ahead of the prompt but is not shown as the person's words. */
+        context: String? = null,
+        providerId: String? = null,
+        modelId: String? = null,
+        /** A work session on this Unit: it runs in the Unit's project and is listed on its page. */
+        unitId: String? = null,
+    ): Session = post(
         "/api/sessions",
         buildJsonObject {
+            context?.takeIf { it.isNotBlank() }?.let { put("context", it) }
+            providerId?.let { put("providerId", it) }
+            modelId?.let { put("modelId", it) }
+            unitId?.let { put("unitId", it) }
             projectId?.let { put("projectId", it) }
             taskId?.let { put("taskId", it) }
             mode?.let { put("mode", it) }
+            prompt?.takeIf { it.isNotBlank() }?.let { put("prompt", it) }
+            title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
         },
     ).decode()
 
@@ -213,6 +247,27 @@ class BenchApi(val config: ServerConfig) {
     suspend fun taskDiff(id: String): List<DiffFile> = DiffFile.parse(get("/api/tasks/${enc(id)}/diff")["diff"].str().orEmpty())
     suspend fun taskLog(id: String): List<JsonElement> = get("/api/tasks/${enc(id)}/log").arr().orEmpty()
     suspend fun taskAction(id: String, action: String, body: JsonObject = JsonObject(emptyMap())) = post("/api/tasks/${enc(id)}/$action", body)
+    // -- the Lab (docs/SYSTEMS.md) ------------------------------------------------------------
+    suspend fun labUnits(): LabUnits = get("/api/v1/units?full=1").decode()
+    suspend fun labUnit(ref: String): LabUnit = get("/api/v1/units/${enc(ref)}").decode()
+    suspend fun labEvents(unit: String? = null, limit: Int = 50, before: Long? = null): LabEvents =
+        get(
+            "/api/v1/events?limit=$limit" +
+                (unit?.let { "&unit=${enc(it)}" } ?: "") +
+                (before?.let { "&before=$it" } ?: ""),
+        ).decode()
+    suspend fun openApp(ref: String): LabOpen = post("/api/v1/units/${enc(ref)}/open", JsonObject(emptyMap())).decode()
+    suspend fun unitSessions(ref: String): LabUnitSessions = get("/api/v1/units/${enc(ref)}/sessions").decode()
+    suspend fun unitRunbook(ref: String): LabRunbook = get("/api/v1/units/${enc(ref)}/runbook").decode()
+    suspend fun unitBudget(ref: String): LabBudget = get("/api/v1/units/${enc(ref)}/budget").decode()
+    /** The gate's questions waiting for the person. */
+    suspend fun labApprovals(): List<LabApproval> = get("/api/v1/approvals?status=pending").decode<LabApprovals>().approvals
+    suspend fun answerLabApproval(id: Long, allow: Boolean, always: Boolean = false) =
+        post("/api/v1/approvals/$id", buildJsonObject { put("decision", if (allow) "allow" else "deny"); put("always", always) })
+    suspend fun labWorkers(): List<LabWorker> = get("/api/workers").lossy()
+    /** The person's decisions about a System's life: pause, resume, archive, restore. */
+    suspend fun lifecycle(ref: String, action: String, reason: String? = null): LabUnit =
+        post("/api/v1/units/${enc(ref)}/$action", buildJsonObject { reason?.takeIf { it.isNotBlank() }?.let { put("reason", it) } }).decode()
     suspend fun projectGit(id: String): GitState? = runCatching { get("/api/projects/${enc(id)}/git").decode<GitState>() }.getOrNull()
     suspend fun projectAction(id: String, action: String) = post("/api/projects/${enc(id)}/$action")
     suspend fun providers(): List<ProviderInfo> = get("/api/providers").lossy()

@@ -1,0 +1,63 @@
+{
+  "screen": "home",
+  "width": 390,
+  "height": 844,
+  "elements": [
+    {
+      "id": "home.header",
+      "x": 16,
+      "y": 60,
+      "w": 358,
+      "h": 40,
+      "text": ""
+    },
+    {
+      "id": "home.search",
+      "x": 16,
+      "y": 108,
+      "w": 300,
+      "h": 44,
+      "text": ""
+    },
+    {
+      "id": "home.settings",
+      "x": 330,
+      "y": 108,
+      "w": 44,
+      "h": 44,
+      "text": ""
+    },
+    {
+      "id": "home.needs",
+      "x": 16,
+      "y": 170,
+      "w": 358,
+      "h": 160,
+      "text": ""
+    },
+    {
+      "id": "home.automations",
+      "x": 16,
+      "y": 340,
+      "w": 358,
+      "h": 200,
+      "text": ""
+    },
+    {
+      "id": "home.apps",
+      "x": 16,
+      "y": 550,
+      "w": 358,
+      "h": 80,
+      "text": ""
+    },
+    {
+      "id": "home.composer",
+      "x": 16,
+      "y": 740,
+      "w": 358,
+      "h": 80,
+      "text": ""
+    }
+  ]
+}

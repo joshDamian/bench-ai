@@ -428,7 +428,8 @@ private fun FileDiff(f: DiffFile, open: Boolean, onLine: ((DiffLine) -> Unit)? =
 // -- Project ---------------------------------------------------------------------------------
 
 @Composable
-fun ProjectScreen(store: BenchStore, projectId: String, onBack: () -> Unit, onOpen: (String) -> Unit, onTask: (String) -> Unit, onTerminal: () -> Unit, onSubagents: () -> Unit) {
+fun ProjectScreen(store: BenchStore, projectId: String, onBack: () -> Unit, onOpen: (String) -> Unit, onTask: (String) -> Unit, onTerminal: () -> Unit, onSubagents: () -> Unit,
+                  lab: ai.bench.app.data.LabStore? = null, onUnit: (String) -> Unit = {}) {
     val s by store.state.collectAsState()
     val c = Bench.colors
     val scope = rememberCoroutineScope()
@@ -476,6 +477,34 @@ fun ProjectScreen(store: BenchStore, projectId: String, onBack: () -> Unit, onOp
                             .joinToString(" · ").ifEmpty { "Reading the repository…" },
                         fontSize = 14.sp, color = c.muted,
                     )
+                }
+            }
+            // What this code becomes (Design-brief.md, "View: a Project"): its Systems and Apps,
+            // each with its state, each a way to its page.
+            lab?.let { l ->
+                item("ships") {
+                    val units by l.units.collectAsState()
+                    val ships = units.orEmpty().filter { it.stage != "archived" && it.project?.id == projectId }
+                    if (ships.isNotEmpty()) Column(Modifier.padding(start = 6.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Ships ${ships.size}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.muted)
+                        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ships.sortedWith(compareBy({ if (it.kind == "system") 0 else 1 }, { it.name })).forEach { u ->
+                                Row(
+                                    Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(c.text.copy(alpha = 0.05f))
+                                        .clickable { onUnit(u.ref) }.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    HealthDot(u.state, 7.dp)
+                                    Text(u.name, fontSize = 13.sp, color = c.text)
+                                    Text(if (u.isDraft) "Draft" else ai.bench.app.data.kindLabel(u.kind), fontSize = 11.sp, color = c.muted)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             item("actions") {

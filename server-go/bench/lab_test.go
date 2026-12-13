@@ -21,7 +21,9 @@ import (
 // running the tests cannot change what a test sees.
 func labService(t *testing.T) *Service {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	claudeLogin(t, home, ".claude")
 	svc, err := NewService(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -914,4 +916,16 @@ func textOf(res *Obj) string {
 		return c[0].(*Obj).Str("text")
 	}
 	return ""
+}
+
+// claudeLogin gives a test's home a Claude login in folder, as a real machine has after
+// /login, so the default provider is ready (providers.go, claudeLoggedIn).
+func claudeLogin(t *testing.T, home, folder string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(home, folder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, folder, ".credentials.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

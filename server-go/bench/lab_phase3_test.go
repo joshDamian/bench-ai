@@ -379,7 +379,7 @@ name: Reports
 
 // --- the App proxy --------------------------------------------------------------------------
 type seenRequest struct {
-	path, query, host, cookie, forwarded string
+	path, query, host, cookie, forwarded, auth, ticket string
 }
 
 // appSite is an App unit whose part is a test server. It returns the service, server, unit
@@ -389,7 +389,8 @@ func appSite(t *testing.T, upstream http.Handler) (*Service, *Server, string, st
 	var seen []seenRequest
 	record := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, seenRequest{path: r.URL.Path, query: r.URL.RawQuery, host: r.Host,
-			cookie: r.Header.Get("Cookie"), forwarded: r.Header.Get("X-Forwarded-Host")})
+			cookie: r.Header.Get("Cookie"), forwarded: r.Header.Get("X-Forwarded-Host"),
+			auth: r.Header.Get("Authorization"), ticket: r.Header.Get("X-Bench-App-Ticket")})
 		upstream.ServeHTTP(w, r)
 	})
 	app := httptest.NewServer(record)
@@ -828,5 +829,57 @@ func TestOpenAppOriginFromLoopbackIsResolvable(t *testing.T) {
 	}
 	if url := res.Str("url"); !strings.HasPrefix(url, "http://demo.apps.localhost:4781/") {
 		t.Fatalf("url = %q", url)
+	}
+}
+
+// A native client's frame asks for bench-app://<slug>/<path>; the client replays it through
+// this route because <slug>.apps.<host> does not resolve on a phone over Tailscale. The App
+// still gets its own path and query, and the Bench token and ticket stay behind.
+func TestNativeAppFrameProxiesTheAppPath(t *testing.T) {
+	_, s, slug, _, seen := appSite(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "<p>the app</p>")
+	}))
+	rec := doRequest(s, "POST", "http://localhost:4781/api/v1/units/demo/open", "localhost:4781", nil, nil)
+	if rec.Code != 200 {
+		t.Fatalf("open: %d %s", rec.Code, rec.Body.String())
+	}
+	open, _ := ParseJSON(rec.Body.String()).(*Obj)
+	ticket := open.Str("ticket")
+
+	rec = doRequest(s, "GET", "http://localhost:4781/api/v1/units/demo/app/assets/app.js?x=1", "localhost:4781", nil,
+		map[string]string{"X-Bench-App-Ticket": ticket, "Authorization": "Bearer bench-token",
+			"Cookie": appCookieName + "=" + ticket + "; app=own"})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "the app") {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	got := (*seen)[0]
+	if got.path != "/assets/app.js" || got.query != "x=1" {
+		t.Fatalf("the App saw %q?%s", got.path, got.query)
+	}
+	if got.auth != "" || got.ticket != "" || strings.Contains(got.cookie, appCookieName) {
+		t.Fatalf("Bench's token or ticket reached the App: auth=%q ticket=%q cookie=%q", got.auth, got.ticket, got.cookie)
+	}
+	if !strings.Contains(got.cookie, "app=own") {
+		t.Fatalf("the App's own cookie was dropped: %q", got.cookie)
+	}
+	if got.forwarded != "localhost:4781" {
+		t.Fatalf("X-Forwarded-Host = %q", got.forwarded)
+	}
+	_ = slug
+}
+
+// The route is as strict as the App origin: the Bench token alone does not open an App, and
+// a ticket for one App does not open another.
+func TestNativeAppFrameNeedsTheAppsOwnTicket(t *testing.T) {
+	_, s, _, _, _ := appSite(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	rec := doRequest(s, "GET", "http://localhost:4781/api/v1/units/demo/app/", "localhost:4781", nil, nil)
+	if rec.Code != 401 {
+		t.Fatalf("no ticket: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doRequest(s, "GET", "http://localhost:4781/api/v1/units/demo/app/", "localhost:4781", nil,
+		map[string]string{"X-Bench-App-Ticket": "not-a-ticket"})
+	if rec.Code != 401 {
+		t.Fatalf("a made-up ticket: %d %s", rec.Code, rec.Body.String())
 	}
 }

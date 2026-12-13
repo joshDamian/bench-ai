@@ -455,7 +455,9 @@ type unitView struct {
 	Problems        []UnitProblem
 	State           string
 	Parts, Promises []*Obj
-	attention       int
+	// Paused is set while the person has paused the System (lab_pause.go).
+	Paused    *unitPause
+	attention int
 }
 
 func (v *unitView) errors() int { return problemErrors(v.Problems) }
@@ -466,6 +468,7 @@ func (r *Registry) views() []*unitView {
 	rows := r.svc.Store.all(`SELECT key,project_id,project_name,path,slug,id,kind,stage,name,purpose,type,area,
 		owner,root,commit_sha,git_hash,declared,manifest,problems,indexed_at FROM units`)
 	states := r.loadStates()
+	pauses := r.loadPauses()
 	out := make([]*unitView, 0, len(rows))
 	for _, row := range rows {
 		v := &unitView{
@@ -494,6 +497,17 @@ func (r *Registry) views() []*unitView {
 		v.Parts = assembleParts(v.Declared, st)
 		v.Promises, v.State = assemblePromises(v.Declared, st)
 		v.attention = attentionOf(v.State, v.errors() > 0, v.Stage)
+		if p := pauses[v.Key]; p != nil && v.Stage != "archived" {
+			// Paused on purpose: not a fault, and nothing to look at until it is resumed. Its
+			// promises are not checked, so their last result is history, not the present: each
+			// says paused, with what it last said kept beside it.
+			v.Paused, v.State, v.attention = p, "paused", 8
+			for _, pr := range v.Promises {
+				if st := pr.ObjAt("state"); st != nil {
+					pr.Set("state", st.Clone().Set("last", st.Get("state")).Set("state", "paused"))
+				}
+			}
+		}
 		out = append(out, v)
 	}
 	return out
@@ -635,7 +649,15 @@ func (v *unitView) summary() *Obj {
 		"purpose", v.Purpose, "type", v.Type, "area", v.Area, "owner", v.Owner, "root", v.Root,
 		"project", O("id", v.ProjectID, "name", v.ProjectName), "path", v.Path, "commit", v.Commit,
 		"git_hash", v.GitHash, "indexed_at", v.IndexedAt, "state", v.State, "valid", v.errors() == 0,
-		"attention", float64(v.attention), "problems", problemObjs(v.Problems), "counts", v.healthCounts())
+		"attention", float64(v.attention), "problems", problemObjs(v.Problems), "counts", v.healthCounts(),
+		"paused", v.pausedObj(), "pulse", v.pulse())
+}
+
+func (v *unitView) pausedObj() any {
+	if v.Paused == nil {
+		return nil
+	}
+	return O("at", v.Paused.At, "by", v.Paused.By, "reason", v.Paused.Reason)
 }
 
 // unitIndex resolves references across the whole lab. A slug used in two projects is not
@@ -786,7 +808,7 @@ func (r *Registry) Units(q UnitQuery, full bool) *Obj {
 			"unknown", float64(byHealth["unknown"])),
 		"kind", O("system", float64(byKind["system"]), "app", float64(byKind["app"]), "resource", float64(byKind["resource"])),
 		"stage", O("draft", float64(byStage["draft"]), "live", float64(byStage["live"]), "archived", float64(byStage["archived"]))),
-		"index", r.Meta())
+		"index", r.Meta(), "spend", r.LabSpend())
 }
 
 // Unit reads one unit by id or slug. An unknown unit is 404; a name used in more than one

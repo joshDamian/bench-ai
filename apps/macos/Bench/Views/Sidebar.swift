@@ -2,9 +2,10 @@ import SwiftUI
 
 /// Places a sidebar row can open besides a session, task or project.
 enum Place: String, CaseIterable {
-    case needs = "place:needs", running = "place:running", all = "place:all", schedules = "place:schedules", activity = "place:activity"
+    case lab = "place:lab", needs = "place:needs", running = "place:running", all = "place:all", schedules = "place:schedules", activity = "place:activity"
     var title: String {
         switch self {
+        case .lab: "Home"
         case .needs: "Needs you"
         case .running: "Running"
         case .all: "All sessions"
@@ -45,6 +46,7 @@ struct Sidebar: View {
         // may have written one.
         .task(id: "\(model.rail)|\(store.runningSince.count)") {
             if model.rail == "notes" { await model.notes.load(store.api, project: nil) }
+            else if model.rail == "lab" { await model.lab?.load(quiet: true) }
             else if store.project(model.rail) != nil { await model.notes.load(store.api, project: model.rail) }
         }
         .alert("New note", isPresented: Binding(get: { newNoteIn != nil }, set: { if !$0 { newNoteIn = nil } })) {
@@ -144,7 +146,9 @@ struct Sidebar: View {
         // grey as focus moves, and flashes the accent on every click.
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 1) {
-            if rail == "inbox" {
+            if rail == "lab" {
+                labList
+            } else if rail == "inbox" {
                 inbox
             } else if rail == "research" {
                 ResearchList(store: store)
@@ -176,6 +180,55 @@ struct Sidebar: View {
         if !running.isEmpty { Section { ForEach(running) { sessionRow($0, showProject: true) } } header: { label("Running") } }
         if !recent.isEmpty { Section { ForEach(Array(recent)) { sessionRow($0, showProject: true) } } header: { label("Recent") } }
         InboxExtras(store: store)
+    }
+
+    /// The Lab's list: the live Systems, then the Apps, then anything still drafted.
+    @ViewBuilder private var labList: some View {
+        let lab = model.lab
+        let systems = lab?.live.filter { $0.kind == "system" } ?? []
+        let apps = lab?.live.filter { $0.kind == "app" } ?? []
+        let drafts = lab?.drafts ?? []
+        header(title: "Lab", sub: labSummary, project: nil)
+        if let lab, !lab.loaded {
+            Text("Reading the lab…").font(.system(size: 12)).foregroundStyle(theme.colors.muted)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+        } else if systems.isEmpty && apps.isEmpty && drafts.isEmpty {
+            Text("Nothing in the lab yet. Say what you want on the Lab page and Bench will set it up.")
+                .font(.system(size: 12)).foregroundStyle(theme.colors.muted)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            if !systems.isEmpty {
+                label("Systems")
+                ForEach(systems) { u in labRow(u, tab: "unit:\(u.ref)") }
+            }
+            if !apps.isEmpty {
+                label("Apps")
+                ForEach(apps) { u in labRow(u, tab: "app:\(u.ref)") }
+            }
+            if !drafts.isEmpty {
+                label("Drafts")
+                ForEach(drafts) { u in labRow(u, tab: "unit:\(u.ref)") }
+            }
+        }
+        if let error = lab?.error, let lab, lab.loaded {
+            Text(error).font(.system(size: 11.5)).foregroundStyle(theme.colors.warn)
+                .padding(.horizontal, 8).padding(.top, 8).lineLimit(3)
+        }
+    }
+
+    private var labSummary: String {
+        guard let lab = model.lab else { return "Systems and Apps" }
+        let systems = lab.systems.filter { $0.stage != "draft" }.count
+        let apps = lab.apps.count
+        let need = lab.live.reduce(0) { $0 + ($1.needsAttention() ? 1 : 0) }
+        let base = "\(systems) System\(systems == 1 ? "" : "s") · \(apps) App\(apps == 1 ? "" : "s")"
+        return need == 0 ? base : base + " · \(need) need\(need == 1 ? "s" : "") you"
+    }
+
+    private func labRow(_ u: LabUnit, tab: String) -> some View {
+        twoLine(title: u.name, status: unitFact(u), mark: labMarkFor(u.state), age: nil, open: selection == tab)
+            .selectable(tab, nav, theme, rows)
     }
 
     /// The selection as the lists set it: through the tab rules in `AppModel.go`.
@@ -396,6 +449,11 @@ struct ProjectRail: View {
     var body: some View {
         VStack(spacing: 12) {
             let needs = store.sessions.filter { Mark.of($0, store: store) == .needs && $0.archived_at == nil }.count
+            tile(id: "lab", label: "Lab", sub: labSummary, keys: "⌃L",
+                 fill: nil, mark: nil, badge: labAttention) {
+                Image(systemName: "square.stack.3d.up").font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(model.rail == "lab" ? Color.white : theme.colors.text)
+            }
             tile(id: "inbox", label: "Inbox", sub: needs == 0 ? "Nothing needs you" : "\(needs) need\(needs == 1 ? "s" : "") you", keys: "⌃0",
                  fill: nil, mark: nil, badge: needs) {
                 Image(systemName: "tray").font(.system(size: 14, weight: .medium))
@@ -457,8 +515,22 @@ struct ProjectRail: View {
         }
     }
 
-    private func projectMark(_ p: Project) -> Mark? {
-        let ss = store.sessions.filter { $0.project_id == p.id && $0.archived_at == nil }
+    /// What the Lab tile says on hover: how many live Systems and Apps, and what needs you.
+    private var labSummary: String {
+        guard let lab = model.lab else { return "Systems and Apps" }
+        let systems = lab.systems.filter { $0.stage != "draft" }.count
+        let apps = lab.apps.count
+        let base = "\(systems) System\(systems == 1 ? "" : "s") · \(apps) App\(apps == 1 ? "" : "s")"
+        let n = labAttention
+        return n == 0 ? base : base + " · \(n) need\(n == 1 ? "s" : "") you"
+    }
+
+    private var labAttention: Int {
+        guard let lab = model.lab else { return 0 }
+        return lab.live.reduce(0) { $0 + ($1.needsAttention() ? 1 : 0) }
+    }
+
+    private func projectMark(_ p: Project) -> Mark? {        let ss = store.sessions.filter { $0.project_id == p.id && $0.archived_at == nil }
         let marks = ss.map { Mark.of($0, store: store) }
         if marks.contains(.needs) { return .needs }
         if marks.contains(.running) { return .running }
@@ -531,6 +603,8 @@ struct ProjectRail: View {
         let on = model.rail == id
         return Button {
             withAnimation(.easeOut(duration: 0.26)) { model.rail = id }
+            // The Lab's list leads to its home, the way Inbox leads to what needs you.
+            if id == "lab" { model.go(Place.lab.rawValue) }
             // A project with nothing open has nothing to list: go straight to its page.
             if quiet { model.go("project:\(id)") }
         } label: {

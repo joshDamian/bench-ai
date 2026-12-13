@@ -107,6 +107,7 @@ func TestALimitHandsWorkToTheSecondClaudeLogin(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	claudeLogin(t, home, ".claude")
 	t.Setenv("BENCH_CLAUDE_BIN", fakeClaude(t))
 	if err := os.MkdirAll(filepath.Join(home, ".claude-2"), 0o755); err != nil {
 		t.Fatal(err)
@@ -241,5 +242,93 @@ func TestCarryTranscriptKeepsTheNewestCopy(t *testing.T) {
 	}
 	if m, _ := filepath.Glob(filepath.Join(second, "projects", proj, "*.bench-tmp")); len(m) > 0 {
 		t.Fatalf("temporary files left: %v", m)
+	}
+}
+
+// A Claude login is ready only when there is a login: its credentials file, or a token the
+// session inherits. Before, the default login was ready with nothing at all.
+func TestClaudeLoginIsReadyOnlyWithALogin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	def := O("kind", "claude-code", "enabled", true, "config", O())
+	second := O("kind", "claude-code", "enabled", true, "config", O("claudeConfigDir", "~/.claude-2"))
+
+	if ok, why := ProviderReady(def); ok || !strings.Contains(str(why), "Not logged in") {
+		t.Fatalf("the default login with no login is ready=%v (%v)", ok, why)
+	}
+	if ok, why := ProviderReady(second); ok || !strings.Contains(str(why), "CLAUDE_CONFIG_DIR=~/.claude-2") {
+		t.Fatalf("the second login with no login is ready=%v (%v)", ok, why)
+	}
+
+	claudeLogin(t, home, ".claude")
+	if ok, why := ProviderReady(def); !ok {
+		t.Fatalf("the default login with its credentials file is not ready: %v", why)
+	}
+	if ok, _ := ProviderReady(second); ok {
+		t.Fatal("the default login's file made the second login ready")
+	}
+	claudeLogin(t, home, ".claude-2")
+	if ok, why := ProviderReady(second); !ok {
+		t.Fatalf("the second login with its credentials file is not ready: %v", why)
+	}
+
+	// A token in the environment is a login too: sessions inherit it.
+	bare := t.TempDir()
+	t.Setenv("HOME", bare)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "token-for-test")
+	if ok, why := ProviderReady(def); !ok {
+		t.Fatalf("a CLAUDE_CODE_OAUTH_TOKEN does not count as a login: %v", why)
+	}
+	// ANTHROPIC_API_KEY is stripped from Claude-login sessions, so it does not count.
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	if ok, _ := ProviderReady(def); ok {
+		t.Fatal("ANTHROPIC_API_KEY made a Claude login ready, but sessions never see it")
+	}
+}
+
+// Sonia's Claude login is in the catalog with its own folder and models, spawns with that
+// folder, and is not ready until that folder holds a login.
+func TestSoniaClaudeLoginIsSeeded(t *testing.T) {
+	svc := testService(t)
+	p := svc.Store.GetProvider("anthropic-claude-code-sonia")
+	if p == nil {
+		t.Fatal("Sonia's Claude login is not in the catalog")
+	}
+	if p.Str("name") != "Claude Login (Sonia)" || p.Str("kind") != "claude-code" || !p.Bool("enabled") {
+		t.Fatalf("name %q kind %q enabled %v", p.Str("name"), p.Str("kind"), p.Bool("enabled"))
+	}
+	if d := providerConfigDir(p); d != "~/.claude-sonia" {
+		t.Fatalf("config dir %q", d)
+	}
+	models := svc.Store.ListModels(p.Str("id"))
+	if len(models) != len(svc.Store.ListModels("anthropic-claude-code")) {
+		t.Fatalf("%d models, the first login has %d", len(models), len(svc.Store.ListModels("anthropic-claude-code")))
+	}
+	for _, m := range models {
+		if !strings.HasPrefix(m.Str("id"), "anthropic-sonia:") {
+			t.Fatalf("model id %q is not Sonia's own", m.Str("id"))
+		}
+	}
+	env, err := ProviderEnv(p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	want := "CLAUDE_CONFIG_DIR=" + filepath.Join(home, ".claude-sonia")
+	found := false
+	for _, e := range env {
+		if e == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("env has no %q", want)
+	}
+	t.Setenv("HOME", t.TempDir())
+	if ready, why := ProviderReady(p); ready || !strings.Contains(fmt.Sprint(why), "CLAUDE_CONFIG_DIR=~/.claude-sonia claude") {
+		t.Fatalf("ready %v, %v", ready, why)
 	}
 }

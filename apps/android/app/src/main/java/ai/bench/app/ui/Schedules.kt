@@ -1,5 +1,6 @@
 package ai.bench.app.ui
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -285,6 +286,7 @@ private fun Input(value: String, onChange: (String) -> Unit, hint: String, singl
 fun NewMenu(onDismiss: () -> Unit, recipes: List<ai.bench.app.data.Recipe> = emptyList(), onRecipe: (ai.bench.app.data.Recipe) -> Unit = {}, onPick: (String) -> Unit) {
     val c = Bench.colors
     androidx.compose.material3.ModalBottomSheet(
+        modifier = Modifier.statusBarsPadding(),
         onDismissRequest = onDismiss, containerColor = c.surface2,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).size(36.dp, 4.dp).background(c.surface3, RoundedCornerShape(2.dp))) },

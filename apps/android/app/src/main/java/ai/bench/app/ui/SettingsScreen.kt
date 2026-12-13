@@ -1,5 +1,7 @@
 package ai.bench.app.ui
 
+import ai.bench.app.ui.theme.Weight
+import ai.bench.app.ui.theme.Type
 import ai.bench.app.ui.theme.Appearance
 import androidx.compose.material3.MaterialTheme
 
@@ -42,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,7 +67,7 @@ import kotlinx.serialization.json.put
 /** The Settings tab, as its board draws it: Server, Claude, Alerts and Appearance in grouped rows. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(store: BenchStore, onOpen: (String) -> Unit = {}) {
+fun SettingsScreen(store: BenchStore, onOpen: (String) -> Unit = {}, onBack: (() -> Unit)? = null) {
     val s by store.state.collectAsState()
     val c = Bench.colors
     val settings = BenchApp.instance.settings
@@ -109,7 +113,15 @@ fun SettingsScreen(store: BenchStore, onOpen: (String) -> Unit = {}) {
     val routing = defaults["routing"]
     val canUpdate = update["canUpdate"].let { it is kotlinx.serialization.json.JsonPrimitive && it.content == "true" } && update["newer"] !is kotlinx.serialization.json.JsonNull && update["newer"] != null
 
-    Scaffold(containerColor = c.bg, topBar = { TabTitle("Settings") }) { pad ->
+    // Reached from Home's gear, so it has its own way back.
+    Scaffold(containerColor = c.bg, topBar = {
+        if (onBack == null) TabTitle("Settings")
+        else androidx.compose.foundation.layout.Column(Modifier.statusBarsPadding()) {
+            androidx.compose.foundation.layout.Row(Modifier.padding(start = Space.sm, top = Space.xs)) { ai.bench.app.ui.lab.BackLink("Home", Modifier.testTag("settings.back"), onClick = onBack) }
+            Text("Settings", fontSize = ai.bench.app.ui.theme.Type.xxl, fontWeight = Weight.bold, color = c.text,
+                modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.xs, bottom = Space.md))
+        }
+    }) { pad ->
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 40.dp)) {
             section("You")
             item("about") { Card { NavRow("About me", null, aboutSummary(about)) { onOpen("about") } } }
@@ -148,7 +160,7 @@ fun SettingsScreen(store: BenchStore, onOpen: (String) -> Unit = {}) {
                                 }
                                 if (here) Text("In use", fontSize = 14.sp, color = c.muted)
                                 else Text(
-                                    "Switch", fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                    "Switch", fontSize = 14.sp, fontWeight = Weight.medium,
                                     modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(c.surface2).clickable { scope.launch { settings.switchTo(url) } }.padding(horizontal = 14.dp, vertical = 8.dp),
                                 )
                             }
@@ -267,7 +279,7 @@ private fun qr(text: String): android.graphics.Bitmap? = runCatching {
 @Composable
 private fun Group(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Bench.colors.accent, modifier = Modifier.padding(start = 4.dp))
+        Text(title, fontSize = 13.sp, fontWeight = Weight.medium, color = Bench.colors.accent, modifier = Modifier.padding(start = 4.dp))
         Column(Modifier.fillMaxWidth().background(Bench.colors.surface1, RoundedCornerShape(20.dp))) { content() }
     }
 }
@@ -328,7 +340,7 @@ private fun ModelsDialog(providers: List<ProviderInfo>, onDismiss: () -> Unit, o
                 providers.forEach { p ->
                     Row(Modifier.fillMaxWidth().padding(top = Space.md), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(p.name, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(p.name, fontSize = 16.sp, fontWeight = Weight.medium)
                             Text(
                                 when { !p.enabled -> "Off"; !p.ready -> p.reason ?: "Not set up"; else -> "${p.models.count { it.enabled }} of ${p.models.size} models on" },
                                 fontSize = 12.5.sp, color = if (p.enabled && !p.ready) c.warn else c.muted,

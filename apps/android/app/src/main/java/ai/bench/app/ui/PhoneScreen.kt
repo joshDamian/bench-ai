@@ -311,7 +311,7 @@ private fun AppPicker(already: Set<String>, onDismiss: () -> Unit, onPick: (Stri
             .filter { (pkg, label) -> pkg !in already && !PhoneShares.blocked(pkg, label) }
             .sortedBy { it.second.lowercase() }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface2) {
+    ModalBottomSheet(modifier = Modifier.statusBarsPadding(), onDismissRequest = onDismiss, containerColor = c.surface2) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, bottom = 20.dp)) {
             Text("Add an app", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Text("Banking and payment apps can't be added.", fontSize = 14.sp, color = c.muted, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
@@ -381,7 +381,7 @@ private fun ShareSheet(k: Shareable, current: PhoneShare?, onDismiss: () -> Unit
     var access by remember { mutableStateOf(current?.access ?: k.accesses.firstOrNull()?.first) }
     // Anything that acts for you asks first until you say otherwise.
     var rule by remember { mutableStateOf(current?.rule ?: "ask") }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface2) {
+    ModalBottomSheet(modifier = Modifier.statusBarsPadding(), onDismissRequest = onDismiss, containerColor = c.surface2) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(k.name, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Text(k.sub, fontSize = 14.5.sp, lineHeight = 21.sp, color = c.muted)
@@ -420,7 +420,7 @@ fun PhoneAskSheet(store: BenchStore, a: PhoneAsk, onDone: () -> Unit) {
     var access by remember(a.id) { mutableStateOf(a.access ?: k?.accesses?.firstOrNull()?.first) }
     val from = store.state.collectAsState().value.sessions.firstOrNull { it.id == a.sessionId }?.title
     val permit = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
-    ModalBottomSheet(onDismissRequest = onDone, containerColor = c.surface2) {
+    ModalBottomSheet(modifier = Modifier.statusBarsPadding(), onDismissRequest = onDone, containerColor = c.surface2) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             from?.let { Text(it, fontSize = 13.sp, color = c.muted) }
             Text("Bench asks to use ${phoneAskWhat(a)}", fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold)

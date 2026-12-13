@@ -614,6 +614,9 @@ type SendOpts struct {
 	Files   []any
 	Uploads []any
 	WriteUp bool
+	// Context goes to the agent ahead of the person's words but is not shown as theirs: the
+	// lab's state a session from Home starts with. The conversation records only the text.
+	Context string
 }
 
 var archiveExt = regexp.MustCompile(`(?i)\.(apk|aab|apks|xapk|ipa|jar|aar|zip)$`)
@@ -673,6 +676,9 @@ func (r *Runtime) Send(id, text string, o SendOpts) error {
 	}
 	notes := r.Notes()
 	body := strings.TrimSpace(text + note + hint + MentionedFiles(s.Str("cwd"), text, func(name string) string { return notes.Resolve(notesOf, name) }))
+	if ctx := strings.TrimSpace(o.Context); ctx != "" {
+		body = ctx + "\n\n" + body
+	}
 	// One process per session, however many messages arrive at once.
 	r.startMu.Lock()
 	l := r.getLive(id)
@@ -708,7 +714,12 @@ func (r *Runtime) Send(id, text string, o SendOpts) error {
 	for _, f := range saved {
 		files = append(files, O("name", f.Name, "size", float64(f.Size), "type", f.Type))
 	}
-	r.event(id, "user", O("text", text, "images", float64(len(o.Images)), "files", files))
+	ev := O("text", text, "images", float64(len(o.Images)), "files", files)
+	if strings.TrimSpace(o.Context) != "" {
+		// Marked, not shown: a client may offer "what the agent was told" from it.
+		ev.Set("context", strings.TrimSpace(o.Context))
+	}
+	r.event(id, "user", ev)
 	first := !truthy(s.Get("claude_session_id")) && len(r.Store.ListEvents(id, EventQuery{Limit: 2})) == 1
 	title := ""
 	if strings.TrimSpace(text) != "" {

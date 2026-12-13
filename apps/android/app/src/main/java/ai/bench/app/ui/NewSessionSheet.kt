@@ -256,7 +256,7 @@ fun NewSessionSheet(store: BenchStore, onDismiss: () -> Unit, onCreated: (String
 }
 
 /** A file chosen before the session exists. */
-private data class Picked(val uri: android.net.Uri, val name: String, val type: String, val size: Long) {
+internal data class Picked(val uri: android.net.Uri, val name: String, val type: String, val size: Long) {
     companion object {
         fun of(r: android.content.ContentResolver, uri: android.net.Uri): Picked {
             val (name, size) = r.query(uri, null, null, null, null)?.use { cur ->
@@ -485,7 +485,7 @@ fun ShipSheet(store: BenchStore, taskId: String, base: String, git: TaskGit?, on
     var message by remember { mutableStateOf(t?.title.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    ModalBottomSheet(onDismissRequest = onDone, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.surface2, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+    ModalBottomSheet(modifier = Modifier.statusBarsPadding(), onDismissRequest = onDone, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.surface2, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Merge into $base", fontSize = 22.sp, fontWeight = FontWeight.Medium)
             Text("${git?.ahead ?: 0} commits · ${git?.files ?: 0} files · +${git?.added ?: 0} −${git?.removed ?: 0}", fontSize = 13.sp, color = c.muted)
