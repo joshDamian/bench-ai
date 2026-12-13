@@ -32,21 +32,35 @@ type livePart struct {
 	every       string
 	cron        string
 	fingerprint string
-	pinned      string // a machine this part is pinned to, when that machine is not this one
+	pinned      string // why no machine can run this part now; empty when it is placed
 	spends      bool
 	project     string
+	timeout     string
+
+	// Placement (lab_workers.go): what the part asks for, and where it was placed this round.
+	on         string
+	needs      []string
+	moveAfter  string
+	listen     string
+	workerID   string // the worker it runs on; empty for this server
+	workerName string
+	machine    string // the name of the machine it is placed on, for its state
+	workerUp   bool   // the worker it is placed on holds a live link
 }
 
 func (lp *livePart) spec(runner string) *PartSpec {
 	return &PartSpec{
 		UnitKey: lp.key, UnitID: lp.unitID, Slug: lp.slug, Name: lp.partName, Kind: lp.kind,
 		Run: lp.run, Root: lp.root, Restart: lp.restart, Every: lp.every, Cron: lp.cron,
-		Fingerprint: lp.fingerprint,
+		Timeout: lp.timeout, Fingerprint: lp.fingerprint,
 	}
 }
 
 // partFingerprint says whether the manifest changed the way the part runs. A name change is in
 // it as well: the systemd unit name is derived from the part name, so a rename must move it.
+//
+// The timeout is not in it: parts applied before timeouts were passed to the runner must not
+// restart because Bench was upgraded. A changed timeout takes effect at the next apply.
 func partFingerprint(lp *livePart) string {
 	return Hash(strings.Join([]string{lp.slug, lp.partName, lp.kind, lp.run, lp.root, lp.restart,
 		lp.every, lp.cron}, "\x00"))
@@ -67,7 +81,7 @@ func (r *Registry) Supervise() {
 		return
 	}
 	r.supervising = true
-	runner := r.runner
+	runner := r.runnerLocked()
 	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
@@ -82,8 +96,10 @@ func (r *Registry) Supervise() {
 		}
 	}()
 
-	live, _ := r.liveParts()
+	live, units := r.liveParts()
+	r.placeParts(live)
 	supervised := r.supervisedRows()
+	r.wp.beginRound()
 	var events []*Obj
 	var states []partStateWrite
 
@@ -97,6 +113,7 @@ func (r *Registry) Supervise() {
 		sup := supervised[k]
 		st := r.reconcilePart(lp, sup, runner, &events)
 		if st != nil {
+			st = placedState(st, lp)
 			states = append(states, partStateWrite{key: lp.key, unitID: lp.unitID, unitName: lp.unitName, part: lp.partName, state: st})
 		}
 	}
@@ -113,6 +130,16 @@ func (r *Registry) Supervise() {
 	sort.Strings(stale)
 	for _, k := range stale {
 		sup := supervised[k]
+		if strings.HasPrefix(sup.runner, "worker:") {
+			// Its worker stops it when the next list it is sent leaves it out.
+			r.deleteSupervised(k)
+			ev := newEvent(sup.unitID, sup.part, "part.stopped", "supervisor", r.machine,
+				"Stopped "+sup.part+": it is no longer declared live.", O("unit", sup.unitName, "runner", sup.runner))
+			r.recordEvent(&events, ev)
+			states = append(states, partStateWrite{key: sup.unitKey, unitID: sup.unitID, unitName: sup.unitName,
+				part: sup.part, state: partState("down", "Stopped: the part is no longer declared live.", nil)})
+			continue
+		}
 		if sup.runner != runner.Name() {
 			// Another machine's runner owns it; this one must not touch it.
 			r.deleteSupervised(k)
@@ -137,6 +164,7 @@ func (r *Registry) Supervise() {
 	for _, ev := range events {
 		r.publish(ev)
 	}
+	r.publishWorkerParts(live, units)
 	r.mu.Lock()
 	r.supervisedAt, r.superviseErr = isoNow(), ""
 	r.mu.Unlock()
@@ -146,15 +174,18 @@ func (r *Registry) Supervise() {
 // to show, or nil when the status the runner gave is already written by someone else.
 func (r *Registry) reconcilePart(lp *livePart, sup *supervisedRow, runner PartRunner, events *[]*Obj) *Obj {
 	if lp.pinned != "" {
-		// Pinned to another machine: it is not ours to run. Say so once, then leave it.
-		return partState("unknown", "Pinned to "+lp.pinned+", not this machine ("+r.machine+").", nil)
+		// No machine can take it now. Say why, then leave it.
+		return placedState(partState("unknown", lp.pinned, nil), lp)
 	}
 	if lp.run == "" {
 		return partState("unknown", "The part declares no run command, so Bench cannot start it.", nil)
 	}
 	if sup != nil && sup.hold {
 		// The person stopped this part on purpose. The manifest alone does not undo that.
-		return partState("down", "Stopped by the person.", nil)
+		return placedState(partState("down", "Stopped by the person.", nil), lp)
+	}
+	if lp.workerID != "" {
+		return r.reconcileWorkerPart(lp, sup, runner, events)
 	}
 	spec := lp.spec(runner.Name())
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -261,9 +292,7 @@ func (r *Registry) liveParts() (map[string]*livePart, map[string]*Unit) {
 			lp := &livePart{key: key, unitID: u.ID, unitName: u.Name, slug: u.Slug, partName: p.Name,
 				kind: p.Kind, run: p.Run, root: root, restart: p.Restart, every: p.Every, cron: p.Cron,
 				project: u.ProjectID, spends: p.Spends != ""}
-			if p.On != "" && p.On != r.machine {
-				lp.pinned = p.On
-			}
+			lp.declare(p)
 			lp.fingerprint = partFingerprint(lp)
 			out[key+"\x1f"+p.Name] = lp
 		}

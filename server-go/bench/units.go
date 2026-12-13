@@ -8,14 +8,13 @@ package bench
 
 import (
 	"fmt"
-	"net"
-	"path"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"bench/server-go/partrun"
 	"gopkg.in/yaml.v3"
 )
 
@@ -90,6 +89,7 @@ func (m *UnitMatch) empty() bool {
 // UnitPart is one runnable thing in a Unit.
 type UnitPart struct {
 	Name, Kind, Says, Run, Listen, Every, Cron, Restart, On, Prompt, Spends, Timeout, TakeoverAfter string
+	MoveAfter                                                                                       string
 	Needs                                                                                           []string
 	Match                                                                                           *UnitMatch
 }
@@ -229,46 +229,13 @@ func nodeValue(n *yaml.Node, depth int) (any, error) {
 // --- small checks ------------------------------------------------------------------------
 
 // parseUnitDuration reads 30s, 10m, 4h, 7d, or a run of them such as 1h30m.
-func parseUnitDuration(s string) (time.Duration, bool) {
-	if !durationRe.MatchString(s) {
-		return 0, false
-	}
-	var d time.Duration
-	for _, m := range durationBit.FindAllStringSubmatch(s, -1) {
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			return 0, false
-		}
-		unit := map[string]time.Duration{"s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour}[m[2]]
-		d += time.Duration(n) * unit
-	}
-	return d, true
-}
+func parseUnitDuration(s string) (time.Duration, bool) { return partrun.ParseDuration(s) }
 
 // splitListen reads host:port. The host is an IP, localhost or tailnet.
-func splitListen(s string) (host string, port int, msg string) {
-	h, p, err := net.SplitHostPort(s)
-	if err != nil {
-		return "", 0, "expected host:port"
-	}
-	n, err := strconv.Atoi(p)
-	if err != nil || n < 1 || n > 65535 {
-		return "", 0, "port must be a number from 1 to 65535"
-	}
-	if h != "tailnet" && h != "localhost" && net.ParseIP(h) == nil {
-		return "", 0, "host must be an IP address, localhost or tailnet"
-	}
-	return h, n, ""
-}
+func splitListen(s string) (host string, port int, msg string) { return partrun.SplitListen(s) }
 
 // repoPath says whether p stays inside the repository: not absolute, no `..` out of it.
-func repoPath(p string) bool {
-	if p == "" || path.IsAbs(p) || strings.HasPrefix(p, "~") {
-		return false
-	}
-	c := path.Clean(p)
-	return c != ".." && !strings.HasPrefix(c, "../")
-}
+func repoPath(p string) bool { return partrun.RepoPath(p) }
 
 func cronOK(s string) string {
 	f := strings.Fields(s)
@@ -302,7 +269,8 @@ func objInt(o *Obj, k string) int { return int(o.Num(k)) }
 func partFrom(name string, o *Obj) *UnitPart {
 	p := &UnitPart{Name: name, Kind: o.Str("kind"), Says: o.Str("says"), Run: o.Str("run"), Listen: o.Str("listen"), Every: o.Str("every"),
 		Cron: o.Str("cron"), Restart: o.Str("restart"), On: o.Str("on"), Prompt: o.Str("prompt"), Spends: o.Str("spends"),
-		Timeout: o.Str("timeout"), TakeoverAfter: o.Str("takeover_after"), Needs: objStrings(o, "needs")}
+		Timeout: o.Str("timeout"), TakeoverAfter: o.Str("takeover_after"), Needs: objStrings(o, "needs"),
+		MoveAfter: o.Str("move_after")}
 	if m := o.ObjAt("match"); m != nil {
 		p.Match = &UnitMatch{Process: m.Str("process"), Cwd: m.Str("cwd"), Cron: m.Str("cron"), Systemd: m.Str("systemd")}
 	}

@@ -48,10 +48,9 @@ func (r *Registry) livePartOf(v *unitView, u *Unit, repo string, p *UnitPart) *l
 	lp := &livePart{key: v.Key, unitID: v.ID, unitName: v.Name, slug: v.Slug, partName: p.Name, kind: p.Kind,
 		run: p.Run, root: root, restart: p.Restart, every: p.Every, cron: p.Cron, project: v.ProjectID,
 		spends: p.Spends != ""}
-	if p.On != "" && p.On != r.machine {
-		lp.pinned = p.On
-	}
+	lp.declare(p)
 	lp.fingerprint = partFingerprint(lp)
+	r.placementOf(lp)
 	return lp
 }
 
@@ -103,6 +102,12 @@ func (r *Registry) controlLive(lp *livePart, spends bool, action string, act gat
 		return O("action", action, "part", lp.partName, "unit", lp.unitName, "decision", "ask",
 			"reason", reason, "approval", approval), nil
 	}
+	if lp.pinned != "" {
+		return nil, fail("No machine can run "+lp.partName+" now: "+lp.pinned, 409)
+	}
+	if lp.workerID != "" {
+		return r.controlOnWorker(lp, action, act)
+	}
 	spec := lp.spec(r.runnerName())
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -124,7 +129,7 @@ func (r *Registry) controlLive(lp *livePart, spends bool, action string, act gat
 			r.recordPartEvent(lp, kind, act, summary+" through "+r.runnerName()+".", O("runner", r.runnerName(), "unit", spec.unitName()))
 		}
 	}
-	r.writePartStates([]partStateWrite{{key: lp.key, unitID: lp.unitID, unitName: lp.unitName, part: lp.partName, state: state}})
+	r.writePartStates([]partStateWrite{{key: lp.key, unitID: lp.unitID, unitName: lp.unitName, part: lp.partName, state: placedState(state, lp)}})
 	out := O("action", action, "part", lp.partName, "unit", lp.unitName, "decision", "allow",
 		"state", state.Str("status"), "detail", state.Str("detail"), "runner", r.runnerName())
 	if pid := state.Get("pid"); pid != nil {
@@ -149,7 +154,7 @@ func (r *Registry) markHold(lp *livePart, unitName string, hold bool) {
 func (r *Registry) runnerDo(ctx context.Context) PartRunner {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.runner
+	return r.runnerLocked()
 }
 
 func (r *Registry) runnerName() string { return r.runnerDo(context.Background()).Name() }
@@ -184,6 +189,9 @@ func (r *Registry) PartLogs(ref, project, partName string, lines int, since stri
 		return O("part", p.Name, "unit", u.Name, "logs", "", "hint", hint, "lines", 0), nil
 	}
 	lp := r.livePartOf(v, u, repo, p)
+	if lp.workerID != "" {
+		return r.workerPartLogs(lp, u.Name, lines, since)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	text, err := r.runnerDo(ctx).Logs(ctx, lp.spec(r.runnerName()), lines, since)

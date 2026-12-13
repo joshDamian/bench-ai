@@ -36,6 +36,9 @@ type Config struct {
 	Slots    int      `json:"slots"`
 	Chrome   string   `json:"chrome"`
 	Platform string   `json:"platform"`
+	// Runner is how this worker runs parts placed on it: launchd, systemd or native. Empty
+	// chooses for the machine (docs/SYSTEMS.md section 5).
+	Runner string `json:"runner"`
 }
 
 // DefaultKinds are what a worker offers when its config does not say.
@@ -95,6 +98,7 @@ type Conn struct {
 	writeM  sync.Mutex
 	running map[string]*job
 	log     func(string, ...any)
+	parts   *Parts
 }
 
 type job struct {
@@ -103,8 +107,13 @@ type job struct {
 	done   chan struct{}
 }
 
-// Dial links to the server once and sends the hello.
+// Dial links to the server once and sends the hello, with a part supervisor of its own.
 func Dial(ctx context.Context, cfg Config) (*Conn, error) {
+	return DialWith(ctx, cfg, NewParts(cfg.Runner, partsDir(cfg.Cache)))
+}
+
+// DialWith links with a given part supervisor, so parts keep running across reconnects.
+func DialWith(ctx context.Context, cfg Config, parts *Parts) (*Conn, error) {
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+cfg.Token)
 	wsURL := cfg.Server
@@ -118,10 +127,11 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(32 * 1024 * 1024)
-	c := &Conn{cfg: cfg, ws: ws, running: map[string]*job{}, log: func(string, ...any) {}}
+	c := &Conn{cfg: cfg, ws: ws, running: map[string]*job{}, log: func(string, ...any) {}, parts: parts}
+	parts.attach(c.send)
 	if err := c.send(map[string]any{"type": "hello", "name": cfg.Name, "version": Version,
 		"platform": cfg.Platform, "labels": cfg.Labels, "kinds": cfg.Kinds, "slots": cfg.Slots,
-		"resources": resources()}); err != nil {
+		"resources": resources(), "supervisor": parts.RunnerName()}); err != nil {
 		ws.Close(websocket.StatusNormalClosure, "")
 		return nil, err
 	}
@@ -155,6 +165,9 @@ func (c *Conn) send(v any) error {
 func (c *Conn) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if c.parts != nil {
+		go c.parts.loop(ctx)
+	}
 	defer func() {
 		c.writeM.Lock()
 		defer c.writeM.Unlock()
@@ -178,6 +191,22 @@ func (c *Conn) Serve(ctx context.Context) error {
 			c.stop(str(msg["id"]))
 		case "service_stop":
 			c.stopService(str(msg["id"]), str(msg["kind"]))
+		case "parts":
+			if c.parts != nil {
+				go c.parts.Apply(ctx, msg["parts"], msg["checks"])
+			}
+		case "part_logs":
+			if c.parts != nil {
+				go func(m map[string]any) {
+					lines, _ := m["lines"].(float64)
+					text, errText := c.parts.Logs(ctx, str(m["unit_key"]), str(m["part"]), int(lines), str(m["since"]))
+					reply := map[string]any{"type": "reply", "id": str(m["id"]), "logs": text}
+					if errText != "" {
+						reply["error"] = errText
+					}
+					c.send(reply)
+				}(msg)
+			}
 		case "ping":
 			c.send(map[string]any{"type": "pong"})
 		case "pong":
@@ -273,8 +302,10 @@ func Run(ctx context.Context, cfg Config, log func(string, ...any)) error {
 		log = func(string, ...any) {}
 	}
 	wait := time.Second
+	// One supervisor for the worker's life: its parts keep running while the link reconnects.
+	parts := NewParts(cfg.Runner, partsDir(cfg.Cache))
 	for ctx.Err() == nil {
-		conn, err := Dial(ctx, cfg)
+		conn, err := DialWith(ctx, cfg, parts)
 		if err == nil {
 			log("linked to %s as %s", cfg.Server, cfg.Name)
 			wait = time.Second

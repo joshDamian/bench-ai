@@ -9,9 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
@@ -20,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"bench/server-go/partrun"
 )
 
 const checkWorkers = 4
@@ -98,6 +97,10 @@ func (r *Registry) CheckDue() {
 				continue
 			}
 			if !checkIsDue(last, p, now) {
+				continue
+			}
+			// Checks run where the part runs: a worker checks the promises of its parts.
+			if r.wp.checkedOn(row.Str("key"), p.Name) != "" {
 				continue
 			}
 			due = append(due, &checkItem{key: row.Str("key"), unit: u, promise: p, repo: repos[row.Str("project_id")]})
@@ -491,112 +494,25 @@ func (r *Registry) crontabText(ctx context.Context) (string, error) {
 
 func (r *Registry) upResult(c *checkItem, part *Obj) *Obj {
 	name := partOf(c.promise)
-	if part == nil {
-		if pt := c.unit.part(name); pt != nil && pt.Kind != "observed" {
-			return result("warn", fmt.Sprintf("Bench has not started the %s part %s yet.", pt.Kind, name),
-				O("part", name, "kind", pt.Kind), "Check that the unit is live and the supervisor runs.")
-		}
-		return result("warn", "There is no observed part named "+name+" to look at.", O("part", name), "")
+	kind := ""
+	if pt := c.unit.part(name); pt != nil {
+		kind = pt.Kind
 	}
-	status := part.Str("status")
-	facts := O("part", name, "part_status", status, "detail", part.Str("detail"))
-	if pid := part.Get("pid"); pid != nil {
-		facts.Set("pid", pid)
+	var st *partrun.State
+	if part != nil {
+		st = &partrun.State{Status: part.Str("status"), Detail: part.Str("detail"), Pid: int(part.Num("pid"))}
 	}
-	switch status {
-	case "up":
-		return result("ok", name+" is running.", facts, "")
-	case "down":
-		return result("fail", name+" is not running.", facts, "Start "+name+".")
-	}
-	return result("warn", part.Str("detail"), facts, "")
+	return resultObj(partrun.Up(name, kind, st))
 }
 
 func (r *Registry) httpResult(ctx context.Context, c *checkItem) *Obj {
-	ao, _ := c.promise.Check.Arg.(*Obj)
-	raw := ""
-	if ao != nil {
-		raw = ao.Str("url")
-	}
-	facts := O()
-	if raw == "" {
-		if ao == nil {
-			return result("warn", "The http check has no address.", facts, "")
+	listenOf := func(name string) (string, bool) {
+		if pt := c.unit.part(name); pt != nil {
+			return pt.Listen, true
 		}
-		pt := c.unit.part(ao.Str("part"))
-		if pt == nil {
-			return result("warn", "There is no part named "+ao.Str("part")+" to read an address from.", facts, "")
-		}
-		host, port, msg := splitListen(pt.Listen)
-		if msg != "" {
-			return result("warn", "The part's listen address is not usable: "+msg, facts, "")
-		}
-		switch host {
-		case "localhost":
-			host = "127.0.0.1"
-		case "tailnet":
-			ip, err := r.tailnetAddress(ctx)
-			if err != nil {
-				return result("warn", "The tailnet address is not known: "+err.Error(), facts, "")
-			}
-			host = ip
-		default:
-			if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
-				host = "[" + host + "]"
-			}
-		}
-		p := ao.Str("path")
-		if p == "" {
-			p = "/"
-		} else if !strings.HasPrefix(p, "/") {
-			p = "/" + p
-		}
-		raw = "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)) + p
-		if strings.HasPrefix(host, "[") {
-			raw = "http://" + host + ":" + strconv.Itoa(port) + p
-		}
+		return "", false
 	}
-	facts.Set("url", raw)
-	within := 5 * time.Second
-	if ao != nil {
-		if d, ok := parseUnitDuration(ao.Str("within")); ok {
-			within = d
-		}
-	}
-	if within > 60*time.Second {
-		within = 60 * time.Second
-	}
-	start := time.Now()
-	reqCtx, cancel := context.WithTimeout(ctx, within)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, "GET", raw, nil)
-	if err != nil {
-		return result("fail", "The address is not usable: "+err.Error(), facts, "")
-	}
-	// The promise says the URL answers 2xx. A redirect is a different answer, so it is not
-	// followed: following it would mark a URL that answers 302 as kept.
-	client := &http.Client{
-		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
-		Timeout:       within,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Do(req)
-	ms := time.Since(start).Milliseconds()
-	facts.Set("ms", float64(ms))
-	if err != nil {
-		msg := err.Error()
-		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(msg, "timeout") {
-			msg = fmt.Sprintf("No answer within %s.", within)
-		}
-		return result("fail", "No answer from "+raw+": "+msg, facts, "Check that the part is running and listening.")
-	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	facts.Set("status_code", float64(resp.StatusCode))
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return result("ok", fmt.Sprintf("%s answered %d in %dms.", raw, resp.StatusCode, ms), facts, "")
-	}
-	return result("fail", fmt.Sprintf("%s answered %d.", raw, resp.StatusCode), facts, "")
+	return resultObj(partrun.HTTP(ctx, argsOf(c.promise.Check.Arg), listenOf, r.tailnetAddress))
 }
 
 func result(status, summary string, facts *Obj, action string) *Obj {
@@ -614,17 +530,9 @@ func (r *Registry) tailnetAddress(ctx context.Context) (string, error) {
 	if ip != "" && time.Since(at) < 5*time.Minute {
 		return ip, nil
 	}
-	out, errOut, err := runLimited(ctx, "tailscale", "ip", "-4")
+	ip, err := partrun.TailnetAddress(ctx)
 	if err != nil {
-		msg := strings.TrimSpace(firstLine(errOut))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", errors.New(msg)
-	}
-	ip = strings.TrimSpace(firstLine(out))
-	if net.ParseIP(ip) == nil {
-		return "", errors.New("tailscale did not give an IP address")
+		return "", err
 	}
 	r.mu.Lock()
 	r.tailnet, r.tailnetAt = ip, time.Now()
@@ -645,6 +553,9 @@ func (r *Registry) recordChecks(rows []*Obj, states map[string]*unitStateRow, by
 	// not lose each other's parts.
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
+	// Read the state again under the lock: a worker's report may have moved a promise of the
+	// same unit since the caller read it, and it must not be written back as it was.
+	states = r.loadStates()
 	db := r.svc.Store.DB
 	tx, err := db.Begin()
 	if err != nil {

@@ -9167,6 +9167,11 @@
          "type": "string",
          "description": "Pin the part to a machine."
         },
+        "move_after": {
+         "type": "string",
+         "pattern": "^([0-9]+(s|m|h|d))+$",
+         "description": "How long the machine a part runs on may be gone before Bench moves the part to another one that has its needs. Off when not set."
+        },
         "prompt": {
          "type": "string",
          "description": "What an agent part asks Claude to do."
@@ -9735,6 +9740,9 @@
         },
         "on": {
          "description": "Pin the part to a machine."
+        },
+        "move_after": {
+         "description": "How long the machine a part runs on may be gone before Bench moves the part to another one that has its needs. Off when not set."
         },
         "prompt": {
          "description": "What an agent part asks Claude to do."
