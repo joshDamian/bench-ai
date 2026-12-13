@@ -262,7 +262,8 @@ final class HomeSpecTests: XCTestCase {
         if !live { XCTAssertNil(spec.element("auto:meme")) }
         if full {
             for id in ["auto:book", "app:board", "app:vault", "notlive:line", "knowledge:kb", "apps:all"] { XCTAssertNotNil(spec.element(id), "\(label): \(id)") }
-            XCTAssertEqual(spec.element("notlive:line")?.text, "1 not live yet", label)
+            // The line counts every automation not live yet, the ready one included when it is a draft.
+            XCTAssertEqual(spec.element("notlive:line")?.text, live ? "1 not live yet" : "2 not live yet", label)
             XCTAssertEqual(spec.element("notlive:line")?.target, "all:automations?state=notlive", label)
             XCTAssertEqual(spec.element("app:board")?.secondary, ["Book keeper"], "an App says what it belongs to")
             XCTAssertEqual(spec.element("auto:book")?.badge, "Scanner ran 3m ago")
@@ -435,7 +436,7 @@ final class HomeSpecTests: XCTestCase {
         XCTAssertEqual(spec.items("automations").last?.id, "autos:all", label)
         XCTAssertEqual(spec.element("autos:all")?.text, "All automations · \(autos.count)", label)
         // Not live yet: one line, never cards.
-        let quietDrafts = live_.filter { $0.isDraft && $0.kind != "app" && !HomeSpec.readyToGoLive($0) }.count
+        let quietDrafts = live_.filter { $0.isDraft && $0.kind != "app" }.count
         XCTAssertEqual(spec.element("notlive:line")?.text, quietDrafts == 0 ? nil : "\(quietDrafts) not live yet", label)
         XCTAssertFalse(spec.elements.contains { $0.id.hasPrefix("draft:") }, label)
         // Code: the pinned project first, even when it is quiet.

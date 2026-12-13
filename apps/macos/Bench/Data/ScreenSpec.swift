@@ -301,7 +301,9 @@ enum HomeSpec {
         let live = s.units.filter { !$0.isArchived }
         let automations = live.filter { $0.kind == "system" && !$0.isDraft }
         let ready = live.filter(readyToGoLive).sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
-        let notLive = live.filter { $0.isDraft && $0.kind != "app" && !readyToGoLive($0) }
+        // Every automation not live yet, as the list the line opens shows them; one that waits
+        // only for the person's approval is also in Needs you, where they act on it.
+        let notLive = live.filter { $0.isDraft && $0.kind != "app" }
         let pinOrder = Dictionary(s.pins.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         func pin(_ u: LabUnit) -> Int? { pinOrder["unit:\(u.id)"] }
         let apps = live.filter { $0.isApp && !$0.isDraft }
@@ -451,7 +453,7 @@ enum HomeSpec {
         for u in sorted { out.append(autoRow(u, now: s.now)) }
         if !automations.isEmpty && !full {
             out.append(SpecElement(id: "autos:all", role: .action, text: "All automations · \(automations.count)", fact: "autos:all",
-                                   target: "all:automations", glyph: .ok, group: "automations"))
+                                   target: "all:automations", group: "automations"))
         }
 
         // Not live yet: one quiet line that opens them in Automations.

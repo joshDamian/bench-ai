@@ -553,7 +553,7 @@ class ScreenSpecTest {
 
             // Not live yet: one quiet line, without the one waiting for approval.
             val line = spec.elements.filter { it.fact == "not-live:line" }
-            if (k.many) { assertEquals(w, listOf("2 not live yet"), line.map { it.text }); assertEquals(w, "automations:notlive", line[0].target) } else assertTrue(w, line.isEmpty())
+            if (k.many) { assertEquals(w, listOf("3 not live yet"), line.map { it.text }); assertEquals(w, "automations:notlive", line[0].target) } else assertTrue(w, line.isEmpty())
 
             // Code: pinned first, then only the busy, busiest first, at most 4 besides the pinned; "All code · N" last.
             val codeEls = sectionOf(spec, "Code and knowledge")

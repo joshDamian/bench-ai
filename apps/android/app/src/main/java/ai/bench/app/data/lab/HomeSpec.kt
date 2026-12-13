@@ -74,9 +74,12 @@ fun needsUnits(units: List<LabUnit>): List<LabUnit> = automations(units).filter 
 fun readyToGoLive(units: List<LabUnit>): List<LabUnit> =
     units.filter { it.isSystem && it.isDraft && !it.isArchived && draftLine(it) == "Waiting for your approval" }.sortedBy { it.name.lowercase() }
 
-/** The automations not live yet that still need work: the quiet "3 not live yet" line counts these. */
+/**
+ * Every automation not live yet: the quiet "3 not live yet" line counts the same ones the list
+ * it opens shows. One that waits only for the person's approval is also in Needs you.
+ */
 fun notLiveUnits(units: List<LabUnit>): List<LabUnit> =
-    units.filter { it.isSystem && it.isDraft && !it.isArchived }.filter { u -> readyToGoLive(units).none { it.ref == u.ref } }.sortedBy { it.name.lowercase() }
+    units.filter { it.isSystem && it.isDraft && !it.isArchived }.sortedBy { it.name.lowercase() }
 
 /** "No changes in progress", "1 waits for your review", "2 changes in progress": a project's line for Search, in Home's words. */
 fun projectLine(p: HomeProject): String = HomeCode.changes(p) ?: "No changes in progress"
