@@ -73,6 +73,7 @@ func (r *Registry) Pause(ref, reason string, act gateActor) (*Obj, error) {
 	}
 	r.publishUnitEvent(firstNonEmpty(v.ID, v.Key), "unit.paused", act, summary,
 		O("stopped", anyStrings(stopped), "waiting", anyStrings(asked), "reason", reason))
+	r.syncDegraded()
 	out, err := r.Unit(v.Key, "")
 	if err != nil {
 		return nil, err
@@ -109,6 +110,7 @@ func (r *Registry) Resume(ref string, act gateActor) (*Obj, error) {
 	}
 	r.publishUnitEvent(firstNonEmpty(v.ID, v.Key), "unit.resumed", act, "Resumed "+u.Name+".",
 		O("started", anyStrings(started), "waiting", anyStrings(asked)))
+	r.syncDegraded()
 	out, err := r.Unit(v.Key, "")
 	if err != nil {
 		return nil, err

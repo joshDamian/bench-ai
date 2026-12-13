@@ -701,6 +701,8 @@ func (r *Registry) recordChecks(rows []*Obj, states map[string]*unitStateRow, by
 	for _, ev := range events {
 		r.publish(ev)
 	}
+	// A promise that broke or recovered changes what the Units that use it show.
+	r.syncDegraded()
 }
 
 func unitEventID(u *Unit, key string) string {

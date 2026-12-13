@@ -63,6 +63,15 @@ func (v *unitView) pulse() any {
 	if v.Paused != nil || v.Stage == "archived" {
 		return nil
 	}
+	// Degraded: its own promises are not broken, but a Unit it uses is. That is the one line to
+	// say, because the fix is over there (lab_deps.go).
+	if v.State == "degraded" && len(v.WaitingOn) > 0 {
+		out := O("state", "failing", "text", "Waiting on "+plainList(v.waitingNames()))
+		if since := v.WaitingOn[0].brokenSince(); since != "" {
+			out.Set("since", since)
+		}
+		return out
+	}
 	// Not kept: the worst promise, in words.
 	var worst *Obj
 	rank := map[string]int{"broken": 3, "at_risk": 2, "recovering": 1}
@@ -118,6 +127,18 @@ func (v *unitView) pulse() any {
 		return O("state", "ok", "text", "Running")
 	}
 	return nil
+}
+
+// brokenSince is when the earliest of a Unit's broken promises broke, or "".
+func (v *unitView) brokenSince() string {
+	at := ""
+	for _, pr := range v.Promises {
+		st := pr.ObjAt("state")
+		if st.Str("state") == "broken" && st.Str("since") != "" && (at == "" || st.Str("since") < at) {
+			at = st.Str("since")
+		}
+	}
+	return at
 }
 
 // runbookContextMax is the most of a runbook a session is given at start. The whole file is

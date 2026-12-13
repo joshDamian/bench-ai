@@ -64,9 +64,17 @@ func (r *Registry) CreateUnit(c UnitCreate, act gateActor) (*Obj, error) {
 	createMu.Lock()
 	defer createMu.Unlock()
 
-	project, err := r.createProject(c.Project)
-	if err != nil {
-		return nil, err
+	// With no project, the Unit gets a small repository of its own that Bench makes and manages
+	// (docs/SYSTEMS.md section 15, decision 3), so every Unit has a history and the same review
+	// path. It is made only once the gate allows the create.
+	managed := c.Project == ""
+	var project *Obj
+	if !managed {
+		p, err := r.createProject(c.Project)
+		if err != nil {
+			return nil, err
+		}
+		project = p
 	}
 	if c.Slug == "" {
 		return nil, fail("Give the new unit a slug: lower-case words joined by dashes, such as fx-node.", 400)
@@ -81,10 +89,19 @@ func (r *Registry) CreateUnit(c UnitCreate, act gateActor) (*Obj, error) {
 		return nil, failf(409, "The slug %s is taken: %s in %s already uses it. Choose another.",
 			c.Slug, row.Str("path"), row.Str("project_name"))
 	}
-	repo := project.Str("path")
 	rel := ".bench/units/" + c.Slug + ".yaml"
-	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err == nil {
-		return nil, failf(409, "%s already exists in %s. Choose another slug.", rel, project.Str("name"))
+	repo := ""
+	if managed {
+		repo = filepath.Join(r.svc.ProjectsDir(), c.Slug)
+		if _, err := os.Stat(repo); err == nil {
+			return nil, failf(409, "The folder %s already exists, so Bench cannot make a repository for %s there. Choose another slug, or give the project to put it in.", repo, c.Slug)
+		}
+		project = O("id", "", "name", c.Slug, "path", repo)
+	} else {
+		repo = project.Str("path")
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err == nil {
+			return nil, failf(409, "%s already exists in %s. Choose another slug.", rel, project.Str("name"))
+		}
 	}
 
 	var typ *UnitType
@@ -120,7 +137,8 @@ func (r *Registry) CreateUnit(c UnitCreate, act gateActor) (*Obj, error) {
 	}
 
 	runbookRel := ""
-	if typ != nil {
+	if typ != nil || managed {
+		// A managed repository always starts with a runbook: there is no other place for notes.
 		runbookRel = ".bench/runbooks/" + c.Slug + ".md"
 		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(runbookRel))); err == nil {
 			return nil, failf(409, "%s already exists in %s. Bench does not write over a runbook; move it or choose another slug.",
@@ -151,17 +169,37 @@ func (r *Registry) CreateUnit(c UnitCreate, act gateActor) (*Obj, error) {
 
 	files := map[string][]byte{rel: text}
 	if runbookRel != "" {
-		files[runbookRel] = runbookText(c.Name, typ.Outline)
+		var outline []string
+		if typ != nil {
+			outline = typ.Outline
+		}
+		files[runbookRel] = runbookText(c.Name, outline)
 	}
 	message := "Create " + c.Slug
 	if c.Type != "" {
 		message += " from " + c.Type
 	}
+	if managed {
+		if err := initManagedRepo(repo); err != nil {
+			return nil, err
+		}
+	}
 	commit, err := commitNewFiles(repo, files, act, message)
 	if err != nil {
+		if managed {
+			os.RemoveAll(repo)
+		}
 		return nil, err
 	}
-	r.IndexAll()
+	if managed {
+		p, err := r.svc.AddProject(O("name", c.Slug, "path", repo))
+		if err != nil {
+			return nil, fail("Made the repository at "+repo+" but could not add it as a project: "+err.Error(), 500)
+		}
+		project = p
+	} else {
+		r.IndexAll()
+	}
 
 	summary := "Created " + c.Name + " as a draft"
 	if c.Type != "" {
@@ -171,14 +209,36 @@ func (r *Registry) CreateUnit(c UnitCreate, act gateActor) (*Obj, error) {
 	if runbookRel != "" {
 		data.Set("runbook", runbookRel)
 	}
+	if managed {
+		summary += " in a new repository at " + repo
+		data.Set("managed", true).Set("repo", repo)
+	}
 	r.recordPartEvent(&livePart{unitID: c.ID, unitName: c.Name, slug: c.Slug}, "unit.created", act, summary+".", data)
 
 	out := O("unit", c.Name, "slug", c.Slug, "id", c.ID, "decision", "allow", "path", rel,
 		"runbook", runbookRel, "commit", commit)
+	if managed {
+		out.Set("project", O("id", project.Str("id"), "name", project.Str("name"), "path", repo, "managed", true))
+	}
 	if u, err := r.Unit(c.ID, ""); err == nil {
 		out.Set("registry", u)
 	}
 	return out, nil
+}
+
+// initManagedRepo makes the empty repository a Unit without code lives in. It commits as Bench,
+// so a machine with no git identity can still make one.
+func initManagedRepo(repo string) error {
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		return fail("Could not make the folder "+repo+": "+err.Error(), 500)
+	}
+	if _, err := Git(repo, []string{"init", "-q"}); err != nil {
+		os.RemoveAll(repo)
+		return fail("Could not make a git repository at "+repo+": "+GitError(err), 500)
+	}
+	Git(repo, []string{"config", "user.email", "bench@localhost"})
+	Git(repo, []string{"config", "user.name", "Bench"})
+	return nil
 }
 
 // createProject finds the project a Unit is made in, by id or by name.

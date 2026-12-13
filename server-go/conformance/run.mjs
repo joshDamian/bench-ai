@@ -556,6 +556,21 @@ async function scenario(srv, repo, root) {
   });
   await step('lab: create refuses a taken slug', () => api('POST', '/api/v1/units', { project: 'repo', slug: 'vault', name: 'Vault', kind: 'system' }));
   await step('lab: create refuses a missing input', () => api('POST', '/api/v1/units', { project: 'repo', slug: 'other-quotes', name: 'Other', type: 'fx-quote-node@1' }));
+  // A Unit with no code: Bench makes a repository for it under the projects folder.
+  await step('lab: create a unit with no code', async () => {
+    const r = await api('POST', '/api/v1/units', { slug: 'notes', name: 'Notes', kind: 'resource', purpose: 'Notes with no code.' });
+    const v = masked(r);
+    if (v.body) delete v.body.registry;
+    return v;
+  });
+  await step('lab: the managed repository', () => {
+    const dir = path.join(root, 'projects', 'notes');
+    const git2 = (...a) => { try { return execFileSync('git', ['-C', dir, ...a]).toString(); } catch (e) { return String(e.message); } };
+    return { commits: git2('rev-list', '--count', 'HEAD').trim(), files: git2('ls-tree', '-r', '--name-only', 'HEAD'), subject: git2('log', '-1', '--format=%s').trim() };
+  });
+  // The spend action, gated by the Unit's daily cap and the lab's unattended caps.
+  await step('lab: a spend by the person', () => api('POST', '/api/v1/units/vault/spend', { amount: 2.5, note: 'a test' }));
+  await step('lab: a spend of nothing', () => api('POST', '/api/v1/units/vault/spend', { amount: 0 }));
 
   return out;
 }

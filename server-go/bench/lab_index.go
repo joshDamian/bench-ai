@@ -40,6 +40,9 @@ type parsedType struct {
 // IndexAll reads every project and the person's own types, then makes the tables match git.
 // It is the only writer of the index, and it is safe to run at any time.
 func (r *Registry) IndexAll() {
+	// A changed `uses`, stage or Unit can start or end a degraded state; its events are
+	// written after the index lock is let go.
+	defer r.syncDegraded()
 	r.indexMu.Lock()
 	defer r.indexMu.Unlock()
 	started := isoNow()
