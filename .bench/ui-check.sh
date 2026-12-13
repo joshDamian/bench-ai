@@ -57,7 +57,8 @@ if [ -z "$UI_MAC_RESULT" ]; then
 elif [ ! -r "$UI_MAC_RESULT" ]; then
   record mac-specs blind "cannot read $UI_MAC_RESULT"
 else
-  LINE=$(grep -E 'Executed [0-9]+ tests?, with [0-9]+ failures?' "$UI_MAC_RESULT" | tail -1)
+  # xcodebuild prints one line per suite; the whole run is the one with the most tests.
+  LINE=$(grep -E 'Executed [0-9]+ tests?, with' "$UI_MAC_RESULT" | sed 's/, with [0-9]* tests\{0,1\} skipped and/, with/' | awk '{for(i=1;i<=NF;i++) if($i=="Executed") print $(i+1), $0}' | sort -n | tail -1 | cut -d' ' -f2-)
   N=$(printf '%s\n' "$LINE" | sed -n 's/.*Executed \([0-9][0-9]*\) tests\{0,1\}, with \([0-9][0-9]*\) failures\{0,1\}.*/\1/p')
   M=$(printf '%s\n' "$LINE" | sed -n 's/.*Executed \([0-9][0-9]*\) tests\{0,1\}, with \([0-9][0-9]*\) failures\{0,1\}.*/\2/p')
   if [ -z "$N" ]; then record mac-specs blind "no 'Executed N tests' line in $UI_MAC_RESULT"
