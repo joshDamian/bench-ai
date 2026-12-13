@@ -81,15 +81,20 @@ final class SessionModel {
             if !Task.isCancelled && self.pathQuery == q { self.paths = Array(found.paths.prefix(8)); self.noteTitles = found.titles }
         }
     }
-    var attachments: [Attachment] = []
+    /// Files for the next message: kept with the draft (in memory) when the view goes away.
+    var attachments: [Attachment] = [] {
+        didSet { ComposerDrafts.shared.setFiles(attachments, for: ComposerDrafts.session(sessionId)) }
+    }
     var busyApprovals: Set<String> = []
     /// When each event happened, by event id: for time dividers and hover times.
     private(set) var times: [Int: Date] = [:]
     /// Edit & resend: text for the composer to take.
     var editDraft: String?
-    /// What is typed in the composer and not sent yet. It lives here, not in the view,
-    /// so it is still there when you leave the tab and come back.
-    var draft = ""
+    /// What is typed in the composer and not sent yet. Kept in `ComposerDrafts` as it changes,
+    /// so it outlives this model (released when its page goes) and a relaunch.
+    var draft = "" {
+        didSet { if draft != oldValue { ComposerDrafts.shared.setText(draft, for: ComposerDrafts.session(sessionId)) } }
+    }
     var thinking: [String: String] = [:]
     var error: String?
 
@@ -105,6 +110,10 @@ final class SessionModel {
     init(sessionId: String, store: BenchStore) {
         self.sessionId = sessionId
         self.store = store
+        let place = ComposerDrafts.session(sessionId)
+        draft = ComposerDrafts.shared.text(place)
+        // Only files that finished uploading: one left half-sent has no one to finish it.
+        attachments = ComposerDrafts.shared.files(place, as: Attachment.self).filter { $0.ref != nil }
     }
 
     var session: Session? { store.session(sessionId) ?? seededSession }

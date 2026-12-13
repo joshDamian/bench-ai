@@ -150,8 +150,22 @@ fun ComposerSheet(
     val state by store.state.collectAsState()
     val units = lab.units.collectAsState().value.orEmpty()
     var target by remember { mutableStateOf(start) }
-    var field by remember { mutableStateOf(TextFieldValue(initialText, TextRange(initialText.length))) }
-    var files by remember { mutableStateOf(listOf<Picked>()) }
+    // What is typed and not sent is kept per place (Home, a System, a conversation), so closing the
+    // sheet and opening it again finds it. Sending clears it; the files are kept in memory only.
+    val drafts = ai.bench.app.data.ComposerDrafts.shared
+    val place = remember(start) {
+        when {
+            start.replyTo != null -> ai.bench.app.data.ComposerDrafts.session(start.replyTo)
+            start.unit != null -> ai.bench.app.data.ComposerDrafts.unit(start.unit.ref)
+            start.codeId != null -> "code:${start.codeId}"
+            else -> ai.bench.app.data.ComposerDrafts.HOME
+        }
+    }
+    val startText = initialText.ifBlank { drafts.text(place) }
+    var field by remember { mutableStateOf(TextFieldValue(startText, TextRange(startText.length))) }
+    var files by remember { mutableStateOf(drafts.files<Picked>(place)) }
+    LaunchedEffect(field.text) { if (field.text != initialText || initialText.isBlank()) drafts.setText(field.text, place) }
+    LaunchedEffect(files) { drafts.setFiles(files, place) }
     var panel by remember { mutableStateOf(Panel.None) }
     var providers by remember { mutableStateOf<List<ProviderInfo>?>(null) }
     var picked by remember { mutableStateOf<Pair<String, String?>?>(null) }
@@ -247,7 +261,7 @@ fun ComposerSheet(
                         else store.api.createSession(null, title = title, providerId = ch?.providerId, modelId = ch?.modelId).also { s -> store.api.send(s.id, t, upload(s.id), context = ctx) }.id
                     }
                 }
-            }.onSuccess { id -> onDismiss(); onOpen(id) }
+            }.onSuccess { id -> drafts.clear(place); onDismiss(); onOpen(id) }
                 .onFailure { failed = it.message ?: "Could not start." }
             busy = null
         }

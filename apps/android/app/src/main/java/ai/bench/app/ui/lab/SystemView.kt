@@ -87,6 +87,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -148,6 +149,7 @@ fun SystemView(
     var missing by remember(ref) { mutableStateOf(false) }
     val data = remember(ref) { SystemData() }
     var menu by remember { mutableStateOf(false) }
+    val pins by lab.pins.collectAsState()
     var pausing by remember { mutableStateOf(false) }
     var archiving by remember { mutableStateOf(false) }
     var file by remember { mutableStateOf(false) }
@@ -184,7 +186,7 @@ fun SystemView(
             return@Box
         }
         val app = u.links?.apps?.firstOrNull { it.found }?.let { l -> lab.find(l.id ?: l.slug ?: l.ref) }
-        val spec = systemSpec(SystemState(u, data.conversations, app, data.lastEvent, data.notesTitle, data.budget?.spent?.today?.cost, ServerClock.now(), appSlugs = ai.bench.app.data.lab.appSlugs(lab.units.value.orEmpty())))
+        val spec = systemSpec(SystemState(u, data.conversations, app, data.lastEvent, data.notesTitle, data.budget?.spent?.today?.cost, ServerClock.now(), appSlugs = ai.bench.app.data.lab.appSlugs(lab.units.value.orEmpty()), pinned = pins.any { it.kind == "unit" && it.id == u.ref }))
         val suggestions = systemSuggestions(u)
 
         fun run(e: SpecElement) {
@@ -206,6 +208,7 @@ fun SystemView(
                 Act.OpenNotes -> onNotes()
                 Act.OpenCost -> onCost()
                 Act.OpenJob, Act.OpenCheck -> sheet = e
+                Act.Pin -> scope.launch { runCatching { lab.setPin("unit", u.ref, pins.none { it.kind == "unit" && it.id == u.ref }) }.onFailure { error = it.message } }
                 Act.Back -> onBack()
                 else -> {}
             }

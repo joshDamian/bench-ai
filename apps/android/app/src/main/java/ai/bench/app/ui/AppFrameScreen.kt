@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -161,6 +162,20 @@ fun AppFrameScreen(
                 modifier = Modifier.size(44.dp),
             ) {
                 Icon(Icons.Default.OpenInBrowser, "Open in browser", tint = c.muted)
+            }
+            // The "…" menu: pin the App to Home, or take it off.
+            val pins by lab.pins.collectAsState()
+            val pinned = pins.any { it.kind == "unit" && it.id == (unit?.ref ?: ref) }
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp).testTag("app.menu")) {
+                    Icon(Icons.Default.MoreVert, "More", tint = c.muted)
+                }
+                androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = c.surface1) {
+                    androidx.compose.material3.DropdownMenuItem({ Text(ai.bench.app.data.lab.pinWords(pinned), fontSize = Type.md, color = c.text) },
+                        { menu = false; scope.launch { runCatching { lab.setPin("unit", unit?.ref ?: ref, !pinned) } } },
+                        modifier = Modifier.testTag("app.menu.pin"))
+                }
             }
         }
 

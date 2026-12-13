@@ -50,6 +50,9 @@ struct LabUnitView: View {
         let u = lab.find(ref)
         _unit = State(initialValue: u)
         if let u { _target = State(initialValue: .unit(ref: u.ref, name: u.name, health: autoHealth(u))) }
+        // The draft comes back when the page does (ComposerDrafts): the words also after a relaunch.
+        _text = State(initialValue: ComposerDrafts.shared.text(ComposerDrafts.unit(ref)))
+        _files = State(initialValue: ComposerDrafts.shared.files(ComposerDrafts.unit(ref)))
     }
 
     private var own: ComposerTarget {
@@ -95,6 +98,8 @@ struct LabUnitView: View {
         }
         .task(id: ref) { await loop() }
         .onAppear { takePause() }
+        .onChange(of: text) { _, t in ComposerDrafts.shared.setText(t, for: ComposerDrafts.unit(ref)) }
+        .onChange(of: files) { _, f in ComposerDrafts.shared.setFiles(f, for: ComposerDrafts.unit(ref)) }
         .onChange(of: model.pauseRequest) { _, _ in takePause() }
         .onChange(of: model.fakeConversations) { _, _ in Task { await readSessions() } }
     }
@@ -146,6 +151,7 @@ struct LabUnitView: View {
             .frame(maxWidth: .infinity)
             .background(theme.colors.bg)
         }
+        .holdsStillUnderMenus()
     }
 
     private func header(_ s: ScreenSpec) -> some View {
@@ -184,6 +190,7 @@ struct LabUnitView: View {
                         .uiCheck("system.primary", text: p.text)
                 }
                 Menu {
+                    if let u = unit { PinButton(lab: lab, kind: "unit", id: u.id); Divider() }
                     ForEach(s.all(.menuItem)) { m in
                         Button(m.text, role: m.tone == .bad ? .destructive : nil) { tap(m.target) }
                     }

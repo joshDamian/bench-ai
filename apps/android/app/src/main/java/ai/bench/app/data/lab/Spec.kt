@@ -21,6 +21,8 @@ enum class Role {
     Header, Greeting, Search, Settings, Notice,
     Needs, NeedLine, Primary, Secondary,
     Section, Empty, App, Row,
+    /** The last entry of a section: "All Apps · 12", "2 more need you", "3 not live yet". It opens the full view. */
+    Entry,
     Back, Menu, MenuItem, Name, StateLine, Cause, Quote, AppButton,
     Conversation, Check, Job, Tile, Setup, SetupStep, Footnote,
     TargetChip, Suggestion, Tool, ModelChip, Send, ModelLine,
@@ -46,7 +48,7 @@ fun typeOf(role: Role): TypeRole = when (role) {
     Role.Needs, Role.App, Role.Row, Role.Tile, Role.Conversation, Role.SetupStep -> TypeRole.Name
     Role.Primary, Role.Secondary, Role.Back, Role.MenuItem, Role.AppButton, Role.Choice -> TypeRole.Label
     Role.Section, Role.Setup -> TypeRole.Section
-    Role.Header, Role.Search, Role.Settings, Role.Notice, Role.NeedLine, Role.Empty, Role.Menu,
+    Role.Header, Role.Search, Role.Settings, Role.Notice, Role.NeedLine, Role.Empty, Role.Entry, Role.Menu,
     Role.StateLine, Role.Cause, Role.Quote, Role.Check, Role.Job, Role.Footnote,
     Role.TargetChip, Role.Suggestion, Role.Tool, Role.ModelChip, Role.Send, Role.ModelLine, Role.Composer, Role.Field -> TypeRole.Body
 }
@@ -67,6 +69,12 @@ enum class Act {
     Resume, Pause, ShowFile, Archive, Restore, Search, Settings, Compose, Reply, NewConversation,
     Allow, Deny, OpenConversations, OpenHistory, OpenNotes, OpenCost, OpenJob, OpenCheck, Back,
     Close, Reopen, Suggest, Attach, Commands, Talk, PickModel, Send,
+    /** Opens a full view from Home: the element's `target` says which ("needs", "apps", "automations", "automations:notlive", "projects"). */
+    OpenList,
+    /** Pins the thing to Home, or takes it off ("Pin to Home", "Unpin from Home"). */
+    Pin,
+    /** Picks a filter chip on a full view; `target` is the value. */
+    Filter,
 }
 
 /**
@@ -148,7 +156,7 @@ fun appPauseLine(a: LabUnit): String = when (appPause(a)) {
 
 // -- words about time -------------------------------------------------------------------------
 
-private fun millis(iso: String?): Long? = runCatching { Instant.parse(iso.orEmpty()).toEpochMilli() }.getOrNull()
+internal fun millis(iso: String?): Long? = runCatching { Instant.parse(iso.orEmpty()).toEpochMilli() }.getOrNull()
 
 /** "3 minutes", "5 hours", "13 days", or "" under a minute or in the future: no number is honest then. */
 fun durationWords(iso: String?, now: Long): String {

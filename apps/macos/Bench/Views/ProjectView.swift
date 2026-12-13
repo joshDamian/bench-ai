@@ -349,7 +349,8 @@ struct ProjectView: View {
                 HStack(spacing: Space.sm) {
                     HeaderToggle(icon: "terminal", help: "Terminal (⇧⌘T)", on: Binding(get: { app.showTerminal }, set: { app.showTerminal = $0 }))
                     Menu {
-                        Button("Fetch") { act("Fetching…") { try await store.api.projectAction(projectId, "fetch") } }
+                        if let lab = app.lab { PinButton(lab: lab, kind: "project", id: projectId) }
+                Button("Fetch") { act("Fetching…") { try await store.api.projectAction(projectId, "fetch") } }
                         Button("Rename…") { newName = project?.name ?? ""; renaming = true }
                         Divider()
                         Button("Remove from Bench…") { confirmRemove = true }
@@ -440,6 +441,7 @@ struct ProjectView: View {
                 .foregroundStyle(theme.colors.muted).padding(.horizontal, 8).help("Browse the project's files (⌃⇧F)")
             HeaderToggle(icon: "terminal", help: "Terminal (⇧⌘T)", on: Binding(get: { app.showTerminal }, set: { app.showTerminal = $0 }))
             Menu {
+                if let lab = app.lab { PinButton(lab: lab, kind: "project", id: projectId) }
                 Button("Fetch") { act("Fetching…") { try await store.api.projectAction(projectId, "fetch") } }
                 Button("Rename…") { newName = project?.name ?? ""; renaming = true }
                 Divider()

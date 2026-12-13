@@ -78,7 +78,7 @@ import kotlinx.coroutines.launch
 // Notes as written, and Cost and details. Same page, same cards, same type as the System page.
 
 @Composable
-private fun DetailPage(back: String, title: String, sub: String = "", onBack: () -> Unit, pill: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun DetailPage(back: String, title: String, sub: String = "", onBack: () -> Unit, pill: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val c = Bench.colors
     Box(Modifier.fillMaxSize().background(c.bg)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {

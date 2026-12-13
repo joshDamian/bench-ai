@@ -16,9 +16,10 @@ struct LabHomeView: View {
     /// Opens a System, an App, a Project or a session.
     var onOpen: (String) -> Void
 
-    @State private var text = ""
-    @State private var files: [HomeAttachment] = []
-    @State private var target: ComposerTarget = .home
+    /// The draft comes back when Home does (ComposerDrafts): the words also after a relaunch.
+    @State private var text = homeDraftText()
+    @State private var files: [HomeAttachment] = ComposerDrafts.shared.files(ComposerDrafts.home)
+    @State private var target: ComposerTarget = ComposerDrafts.shared.files(ComposerDrafts.home + ":target", as: ComposerTarget.self).first ?? .home
     @State private var seeded = false
     @FocusState private var typing: Bool
 
@@ -33,7 +34,7 @@ struct LabHomeView: View {
                         needs(spec)
                         apps(spec)
                         grid(spec, section: "section:automations", group: "automations", id: "home.automations")
-                        grid(spec, section: "section:notlive", group: "notlive", id: nil)
+                        if let line = spec.element("notlive:line") { MoreLink(element: line) { act(target: line.target) } }
                         grid(spec, section: "section:code", group: "code", id: nil)
                     }
                     .padding(.top, Space.xxl + Space.lg)
@@ -45,6 +46,7 @@ struct LabHomeView: View {
                 .frame(maxWidth: .infinity)
                 .background(theme.colors.bg)
             }
+            .holdsStillUnderMenus()
             .onChange(of: target) { _, _ in withAnimation(labMotion(Motion.base, reduce: reduce)) { proxy.scrollTo("top", anchor: .top) } }
         }
         .background(theme.colors.bg)
@@ -58,6 +60,10 @@ struct LabHomeView: View {
         .environment(\.appSlugs, lab.units.filter(\.isApp).map(\.slug))
         .task { await lab.load(quiet: lab.loaded) }
         .onAppear { seed(spec) }
+        // The empty lab's own fill is Bench's words, not the person's: never kept as a draft.
+        .onChange(of: text) { _, t in ComposerDrafts.shared.setText(t == HomeSpec.emptyFill ? "" : t, for: ComposerDrafts.home) }
+        .onChange(of: files) { _, f in ComposerDrafts.shared.setFiles(f, for: ComposerDrafts.home) }
+        .onChange(of: target) { _, t in ComposerDrafts.shared.setFiles(t == .home ? [] : [t], for: ComposerDrafts.home + ":target") }
         .onChange(of: lab.loaded) { _, _ in seed(HomeSpec.of(homeInput(store: store, lab: lab, now: Date()))) }
         .onKeyPress("/") {
             guard !typing else { return .ignored }
@@ -121,6 +127,7 @@ struct LabHomeView: View {
                     NeedsCard(element: e, actions: s.items("needs:\(e.id)")) { act(target: $0) }
                         .uiCheck("home.needs", text: e.text)
                 }
+                if let more = s.element("needs:more") { MoreLink(element: more) { act(target: more.target) } }
             }
         }
     }
@@ -135,7 +142,10 @@ struct LabHomeView: View {
                 Grid(horizontalSpacing: Space.lg, verticalSpacing: Space.lg) {
                     ForEach(Array(chunks(tiles, 4).enumerated()), id: \.offset) { _, row in
                         GridRow {
-                            ForEach(row) { e in AppCard(element: e) { act(target: e.target) } }
+                            ForEach(row) { e in
+                                if e.id == "apps:all" { AllAppsCard(element: e) { act(target: e.target) } }
+                                else { AppCard(element: e) { act(target: e.target) } }
+                            }
                             ForEach(0..<(4 - row.count), id: \.self) { _ in Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
                         }
                     }
@@ -159,8 +169,12 @@ struct LabHomeView: View {
                     ForEach(Array(chunks(cards, 3).enumerated()), id: \.offset) { _, row in
                         GridRow {
                             ForEach(row) { e in
-                                AutomationCard(element: e, onOpen: { act(target: e.target) },
-                                               onAsk: e.glyph == .notLive || e.group == "code" ? nil : { act(target: "ask:" + (e.target ?? "").replacingOccurrences(of: "unit:", with: "")) })
+                                if e.id == "code:all" || e.id == "autos:all" {
+                                    AllCodeCard(element: e) { act(target: e.target) }
+                                } else {
+                                    AutomationCard(element: e, onOpen: { act(target: e.target) },
+                                                   onAsk: e.glyph == .notLive || e.group == "code" ? nil : { act(target: "ask:" + (e.target ?? "").replacingOccurrences(of: "unit:", with: "")) })
+                                }
                             }
                             ForEach(0..<(3 - row.count), id: \.self) { _ in Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
                         }
@@ -232,6 +246,12 @@ struct LabHomeView: View {
     }
 }
 
+/// Home's kept draft, unless it is only the empty lab's fill.
+private func homeDraftText() -> String {
+    let t = ComposerDrafts.shared.text(ComposerDrafts.home)
+    return t == HomeSpec.emptyFill ? "" : t
+}
+
 func chunks<T>(_ a: [T], _ n: Int) -> [[T]] {
     stride(from: 0, to: a.count, by: n).map { Array(a[$0..<min($0 + n, a.count)]) }
 }
@@ -247,10 +267,25 @@ func homeInput(store: BenchStore, lab: LabStore, now: Date) -> HomeInput {
         HomeAsk(id: s.id, title: conversationTitle(s), unitName: s.unit_id.flatMap { lab.find($0)?.name },
                 unitRef: s.unit_id, at: s.updated_at)
     }
-    let projects = store.projects.map { p in HomeProject(id: p.id, name: p.name, line: trimDot(ProjectPulse.of(p, store: store).line)) }
+    let projects = store.projects.map { p in homeProject(p, store: store, lab: lab) }
     return HomeInput(units: lab.units, gate: lab.approvals, asks: asks, projects: projects,
                      choice: startChoice(providers: store.providers, defaults: store.defaults, picked: nil),
-                     loaded: lab.loaded, failed: lab.error, now: now)
+                     loaded: lab.loaded, failed: lab.error, now: now, pins: lab.pins, appOpened: AppOpened.all())
+}
+
+/// A codebase as Home weighs it: its open changes, the conversations working in it now, when
+/// any of them last changed, and what runs from it.
+@MainActor
+func homeProject(_ p: Project, store: BenchStore, lab: LabStore) -> HomeProject {
+    let tasks = store.tasks.filter { $0.project_id == p.id && $0.state == "active" }
+    let sessions = store.sessions.filter { $0.project_id == p.id && $0.archived_at == nil && $0.unit_id == nil }
+    let times = tasks.compactMap(\.updated_at) + sessions.compactMap(\.updated_at) + [p.last_used_at].compactMap { $0 }
+    let last = times.max { (LabDate.parse($0) ?? .distantPast) < (LabDate.parse($1) ?? .distantPast) }
+    return HomeProject(id: p.id, name: p.name, active: tasks.count,
+                       review: tasks.filter { $0.check_status == "passed" }.count,
+                       failed: tasks.filter { $0.check_status == "failed" }.count,
+                       running: sessions.filter { $0.status == "running" }.count,
+                       lastAt: last, runs: lab.ships(project: p.id).map(\.name))
 }
 
 /// Files dragged over Home: how many, for the veil, and where they go when dropped.
@@ -314,7 +349,7 @@ struct NeedsCard: View {
 }
 
 /// An App on Home: a 48pt icon, its name and what it belongs to.
-private struct AppCard: View {
+struct AppCard: View {
     @Environment(\.theme) private var theme
     let element: SpecElement
     let open: () -> Void
@@ -403,6 +438,80 @@ struct AutomationCard: View {
         .accessibilityLabel([e.text, LabGlyph(glyph: e.glyph ?? .unknown).label, e.badge].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onOpen() }
+    }
+}
+
+/// The last card of Code and knowledge: "All code · 14", which opens every project.
+struct AllCodeCard: View {
+    @Environment(\.theme) private var theme
+    let element: SpecElement
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    if element.glyph == .code { LabGlyph(glyph: .code) }
+                    else { Image(systemName: "square.grid.2x2").font(.bench(TypeScale.md)).foregroundStyle(theme.colors.muted) }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.muted)
+                }
+                .frame(height: LabSize.chip)
+                Text(element.text).font(.bench(TypeScale.lg, element.type.weight)).foregroundStyle(theme.colors.text)
+                    .lineLimit(1).padding(.top, Space.sm)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: LabSize.card - Space.xl * 2, alignment: .topLeading)
+            .labSurface(interactive: true, padding: Space.lg + Space.half)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(element.text)
+    }
+}
+
+/// The last App card: "All Apps · 12", the size of an App card.
+struct AllAppsCard: View {
+    @Environment(\.theme) private var theme
+    let element: SpecElement
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Space.md + Space.half) {
+                Image(systemName: "square.grid.2x2").font(.bench(TypeScale.xl, .regular)).foregroundStyle(theme.colors.muted)
+                    .frame(width: LabSize.appIcon, height: LabSize.appIcon)
+                    .background(theme.colors.fill(0.06), in: RoundedRectangle(cornerRadius: theme.radius, style: .continuous))
+                Text(element.text).font(.bench(TypeScale.md, element.type.weight)).foregroundStyle(theme.colors.text).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.muted)
+            }
+            .labSurface(interactive: true, padding: Space.md + Space.half)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(element.text)
+    }
+}
+
+/// A quiet line that opens a full view: "2 more need you", "3 not live yet".
+struct MoreLink: View {
+    @Environment(\.theme) private var theme
+    let element: SpecElement
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Space.sm) {
+                if let g = element.glyph { LabGlyph(glyph: g, size: LabSize.glyphSmall) }
+                Text(element.text).font(.bench(TypeScale.md, element.type.weight))
+                Image(systemName: "chevron.right").font(.bench(TypeScale.xs, .medium))
+            }
+            .foregroundStyle(element.tone == .muted ? theme.colors.muted : theme.colors.accent)
+            .padding(.vertical, Space.xs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(element.text)
     }
 }
 

@@ -17,6 +17,8 @@ class LabStore(val api: BenchApi) {
         @Volatile var previewEvents: ((String, List<LabEvent>) -> List<LabEvent>)? = null
         /** Debug builds only: a whole made-up lab, used when the server cannot be read. */
         @Volatile var previewLab: (() -> List<LabUnit>)? = null
+        /** Debug builds only: made-up pins, used when the server has none to give. */
+        @Volatile var previewPins: (() -> List<Pin>)? = null
     }
     private fun shown(u: LabUnit) = preview?.invoke(u) ?: u
 
@@ -36,6 +38,11 @@ class LabStore(val api: BenchApi) {
     private val _spend = MutableStateFlow(LabSpend())
     val spend: StateFlow<LabSpend> = _spend
 
+    private val _pins = MutableStateFlow<List<Pin>>(emptyList())
+    /** What is pinned to Home. A server that cannot say (no pins yet) has none. */
+    val pins: StateFlow<List<Pin>> = _pins
+
+    private var madePins = false
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
 
@@ -62,6 +69,9 @@ class LabStore(val api: BenchApi) {
                     else _error.value = (e as? BenchError)?.message ?: e.message ?: "Can't read the lab"
                 }
             runCatching { api.labApprovals() }.onSuccess { list -> _approvals.value = list.sortedBy { it.id } }
+            runCatching { api.pins() }
+                .onSuccess { _pins.value = it }
+                .onFailure { e -> if ((e as? BenchError)?.status == 404) _pins.value = emptyList(); if (!madePins) previewPins?.invoke()?.let { _pins.value = it; madePins = true } }
             runCatching { api.labWorkers() }.onSuccess { _workers.value = it }
         } finally {
             _loading.value = false
@@ -84,6 +94,19 @@ class LabStore(val api: BenchApi) {
         _units.value = _units.value?.map { if (it.ref == u.ref) u.copy(manifest = null) else it }
         load(quiet = true)
         return u
+    }
+
+    fun isPinned(kind: String, id: String) = _pins.value.any { it.kind == kind && it.id == id }
+
+    /** Pins or unpins one thing and takes the server's list. Made-up pins change here only. */
+    suspend fun setPin(kind: String, id: String, pinned: Boolean) {
+        runCatching { api.setPin(kind, id, pinned) }
+            .onSuccess { _pins.value = it }
+            .onFailure { e ->
+                if (previewPins == null) throw e
+                val rest = _pins.value.filterNot { it.kind == kind && it.id == id }
+                _pins.value = if (pinned) rest + Pin(kind, id, java.time.Instant.now().toString()) else rest
+            }
     }
 
     /** Answers one of the gate's questions and takes it off the list at once. */

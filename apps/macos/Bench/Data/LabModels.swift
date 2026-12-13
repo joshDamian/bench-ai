@@ -304,6 +304,7 @@ struct LabPromise: Decodable, Hashable, Identifiable {
 struct LabProjectRef: Decodable, Hashable {
     var id = ""
     var name = ""
+    init(id: String = "", name: String = "") { self.id = id; self.name = name }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = c.value(.id, "")

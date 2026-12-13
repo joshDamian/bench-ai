@@ -193,11 +193,69 @@ struct HomeAsk: Hashable {
     var at: String?
 }
 
-/// A codebase for Code and knowledge.
+/// A codebase for Code and knowledge, with what is going on in it (the phone has the same).
 struct HomeProject: Hashable {
     var id: String
     var name: String
-    var line: String
+    /// Open changes (active tasks), and of those: failing their checks, waiting for review.
+    var active = 0
+    var review = 0
+    var failed = 0
+    /// Conversations working in it now.
+    var running = 0
+    /// The newest change to any of its conversations or tasks (their `updated_at`).
+    var lastAt: String? = nil
+    /// The automations and Apps that run from it, by name.
+    var runs: [String] = []
+}
+
+/// Home's code list (Design-brief.md, "Code and knowledge", 2026-12-13): only the projects
+/// doing something, busiest first, then "All code · N". The phone has the same words.
+enum HomeCode {
+    /// At most this many busy projects on Home: two rows of three.
+    static let limit = 6
+    /// Worked on within this long counts as doing something.
+    static let recent: TimeInterval = 7 * 24 * 3600
+
+    /// "1 change fails its checks", "Bench is changing it now", "Worked on 3h ago", or nil when quiet.
+    static func activity(_ p: HomeProject, now: Date) -> String? {
+        if p.failed > 0 { return p.failed == 1 ? "1 change fails its checks" : "\(p.failed) changes fail their checks" }
+        if p.review > 0 { return p.review == 1 ? "1 change waits for your review" : "\(p.review) changes wait for your review" }
+        if p.running > 0 { return "Bench is changing it now" }
+        if p.active > 0 { return p.active == 1 ? "1 change in progress" : "\(p.active) changes in progress" }
+        if let t = LabDate.parse(p.lastAt), now.timeIntervalSince(t) < recent {
+            return now.timeIntervalSince(t) < 60 ? "Worked on a minute ago" : "Worked on \(sinceWords(p.lastAt, now: now)) ago"
+        }
+        return nil
+    }
+
+    /// Busiest first: failing, waiting for review, being changed, open changes, then worked on lately.
+    static func rank(_ p: HomeProject) -> Int {
+        p.failed > 0 ? 0 : p.review > 0 ? 1 : p.running > 0 ? 2 : p.active > 0 ? 3 : 4
+    }
+
+    /// The busy projects, busiest first, then the newest, then by name; at most `limit`.
+    static func busy(_ ps: [HomeProject], now: Date, limit: Int = HomeCode.limit) -> [HomeProject] {
+        let on = ps.filter { activity($0, now: now) != nil }.sorted { a, b in
+            if rank(a) != rank(b) { return rank(a) < rank(b) }
+            let ta = LabDate.parse(a.lastAt) ?? .distantPast, tb = LabDate.parse(b.lastAt) ?? .distantPast
+            if ta != tb { return ta > tb }
+            return a.name.localizedCompare(b.name) == .orderedAscending
+        }
+        return Array(on.prefix(limit))
+    }
+
+    /// "Runs Meme hunter", "Runs Meme hunter and Meme dashboard", "Runs Meme hunter, Vault and 2 more", or nil.
+    static func runs(_ names: [String]) -> String? {
+        switch names.count {
+        case 0: return nil
+        case 1: return "Runs \(names[0])"
+        case 2: return "Runs \(names[0]) and \(names[1])"
+        default: return "Runs \(names[0]), \(names[1]) and \(names.count - 2) more"
+        }
+    }
+
+    static func allLabel(_ count: Int) -> String { "All code · \(count)" }
 }
 
 struct HomeInput {
@@ -209,6 +267,10 @@ struct HomeInput {
     var loaded = true
     var failed: String?
     var now: Date
+    /// Pinned to Home, oldest pin first: "unit:<id>" (an App or an automation), "project:<id>".
+    var pins: [String] = []
+    /// When this device last opened each App, by the App's id (seconds since 1970).
+    var appOpened: [String: Double] = [:]
 }
 
 /// What the composer can be set to.
@@ -222,11 +284,28 @@ enum ComposerTarget: Hashable {
 }
 
 enum HomeSpec {
-    static func of(_ s: HomeInput) -> ScreenSpec {
+    /// Home's limits on the Mac (Design-brief.md, "One rule for every section"); pinned items
+    /// come on top of them.
+    /// What an empty lab puts in the composer and offers first.
+    static let emptyFill = "Find what already runs on this machine and add it"
+    static let needsLimit = 3
+    static let appsLimit = 8
+    static let automationsLimit = 6
+
+    /// An automation that is not live yet and waits only for the person's approval: it needs them.
+    static func readyToGoLive(_ u: LabUnit) -> Bool { u.isDraft && u.kind != "app" && draftLine(u) == "Waiting for your approval" }
+
+    /// `full`: no limits, for the full views (Needs you, Apps).
+    static func of(_ s: HomeInput, full: Bool = false) -> ScreenSpec {
         var out: [SpecElement] = []
         let live = s.units.filter { !$0.isArchived }
         let automations = live.filter { $0.kind == "system" && !$0.isDraft }
+        let ready = live.filter(readyToGoLive).sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        // Every automation not live yet, as the list the line opens shows them; one that waits
+        // only for the person's approval is also in Needs you, where they act on it.
         let notLive = live.filter { $0.isDraft && $0.kind != "app" }
+        let pinOrder = Dictionary(s.pins.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        func pin(_ u: LabUnit) -> Int? { pinOrder["unit:\(u.id)"] }
         let apps = live.filter { $0.isApp && !$0.isDraft }
         let knowledge = live.filter { $0.kind == "resource" }
         let empty = s.loaded && live.isEmpty
@@ -269,7 +348,8 @@ enum HomeSpec {
             out.append(SpecElement(id: "loading", role: .notice, text: "Reading what runs…", fact: "loading", tone: .muted))
         }
 
-        // Needs you: one card per problem (one System, one card), then questions, then waits.
+        // Needs you: one card per problem (one System, one card), then questions, then waits,
+        // then what is ready to go live. Each card is followed by its actions.
         var needs: [SpecElement] = []
         for (u, p) in problems {
             var lines: [String] = []
@@ -299,9 +379,22 @@ enum HomeSpec {
                                      fact: "conversation:\(a.id)", target: "session:\(a.id)", tone: .accent, glyph: .waiting, group: "needs"))
             needs.append(SpecElement(id: "wait:\(a.id):open", role: .action, text: "Open", target: "session:\(a.id)", tone: .accent, group: "needs:wait:\(a.id)"))
         }
-        if needs.contains(where: { $0.role == .needs }) {
+        for u in ready {
+            needs.append(SpecElement(id: "ready:\(u.ref)", ui: "home.needs", role: .needs, text: "\(u.name) is ready to go live",
+                                     secondary: ["Waiting for your approval"], fact: "ready:\(u.ref)", target: "unit:\(u.ref)",
+                                     tone: .accent, glyph: .notLive, group: "needs"))
+            needs.append(SpecElement(id: "ready:\(u.ref):setup", role: .action, text: "Set it up", target: "unit:\(u.ref)", tone: .accent, group: "needs:ready:\(u.ref)"))
+        }
+        let cards = needs.filter { $0.role == .needs }
+        if !cards.isEmpty {
             out.append(SpecElement(id: "section:needs", role: .section, text: "Needs you"))
-            out += needs
+            let shown = Set(cards.prefix(full ? cards.count : needsLimit).map(\.id))
+            out += needs.filter { e in e.role == .needs ? shown.contains(e.id) : shown.contains(String((e.group ?? "").dropFirst("needs:".count))) }
+            let more = cards.count - shown.count
+            if more > 0 {
+                out.append(SpecElement(id: "needs:more", role: .action, text: more == 1 ? "1 more needs you" : "\(more) more need you",
+                                       fact: "needs:more", target: "all:needs", group: "needs-more"))
+            }
         }
 
         // Apps.
@@ -309,7 +402,19 @@ enum HomeSpec {
         if apps.isEmpty {
             out.append(SpecElement(id: "apps:none", role: .meta, text: "No apps yet. An automation that has a page shows it here.", group: "apps"))
         }
-        for a in apps {
+        // Pinned first, then the most recently opened here, then by name; paused ones last.
+        let orderedApps = apps.sorted { a, b in
+            let pa = pin(a), pb = pin(b)
+            if (pa != nil) != (pb != nil) { return pa != nil }
+            if let pa, let pb, pa != pb { return pa < pb }
+            let qa = appPause(a) != .none, qb = appPause(b) != .none
+            if qa != qb { return !qa }
+            let ta = s.appOpened[a.id] ?? 0, tb = s.appOpened[b.id] ?? 0
+            if ta != tb { return ta > tb }
+            return a.name.localizedCompare(b.name) == .orderedAscending
+        }
+        let shownApps = full ? orderedApps : orderedApps.filter { pin($0) != nil } + orderedApps.filter { pin($0) == nil }.prefix(appsLimit)
+        for a in shownApps {
             // No owner is no owner: an empty one must not match a Unit whose key is empty too.
             let owner = a.owner.isEmpty ? nil : live.first { $0.slug == a.owner || $0.id == a.owner || $0.key == a.owner }
             // An App whose automation is paused carries the pause mark and says so, in place of
@@ -320,48 +425,41 @@ enum HomeSpec {
                                    tone: pause == .stoppedWith || pause == .paused ? .muted : .plain,
                                    glyph: pause == .none ? .app : .paused, group: "apps", slug: a.slug))
         }
+        if !apps.isEmpty && !full {
+            out.append(SpecElement(id: "apps:all", role: .action, text: "All Apps · \(apps.count)", fact: "apps:all", target: "all:apps", glyph: .app, group: "apps"))
+        }
 
         // Automations: one grid, worst first.
         out.append(SpecElement(id: "section:automations", ui: "home.automations", role: .section, text: "Automations"))
-        // The server's attention order: failing, then waiting on something that fails, then the rest.
-        let order: [AutoHealth: Int] = [.failing: 0, .waiting: 1, .unknown: 2, .paused: 3, .ok: 4]
-        let sorted = automations.sorted {
-            let a = order[autoHealth($0)] ?? 4, b = order[autoHealth($1)] ?? 4
-            return a != b ? a < b : $0.name.localizedCompare($1.name) == .orderedAscending
+        // Pinned first, then failing, then waiting on something that fails, then the most
+        // recently active, then paused.
+        let order: [AutoHealth: Int] = [.failing: 0, .waiting: 1, .unknown: 2, .ok: 2, .notLive: 2, .paused: 3]
+        let ordered = automations.sorted { a, b in
+            let pa = pin(a), pb = pin(b)
+            if (pa != nil) != (pb != nil) { return pa != nil }
+            if let pa, let pb, pa != pb { return pa < pb }
+            let ha = order[autoHealth(a)] ?? 2, hb = order[autoHealth(b)] ?? 2
+            if ha != hb { return ha < hb }
+            let ta = activeAt(a) ?? .distantPast, tb = activeAt(b) ?? .distantPast
+            if ta != tb { return ta > tb }
+            return a.name.localizedCompare(b.name) == .orderedAscending
         }
+        let sorted = full ? ordered : ordered.filter { pin($0) != nil } + ordered.filter { pin($0) == nil }.prefix(automationsLimit)
         if sorted.isEmpty {
             out.append(SpecElement(id: "automations:none", role: .meta,
                                    text: empty ? "Nothing runs here yet. Tell Bench what you want, or ask it to find what already runs."
                                                : "Nothing is live yet.", group: "automations"))
         }
-        for u in sorted {
-            let h = autoHealth(u)
-            let pulse: String
-            switch h {
-            case .paused: pulse = u.paused?.reason.isEmpty == false ? "Paused: \(trimDot(u.paused!.reason))" : "Paused"
-            case .waiting: pulse = waitingWords(u)
-            default:
-                // A waiting automation with a fault of its own says that fault, as the phone does.
-                let own = u.isWaiting ? u.parts.first(where: \.isStopped).map { "\(jobTitle($0)) stopped" } : nil
-                pulse = own ?? pulseWords(u.pulse, now: s.now) ?? (h == .failing ? "Failing" : "Not checked yet")
-            }
-            out.append(SpecElement(id: "auto:\(u.ref)", role: .row, text: u.name,
-                                   secondary: u.purpose.isEmpty ? [] : [u.purpose],
-                                   fact: "pulse:\(u.ref)", target: "unit:\(u.ref)",
-                                   tone: h == .failing ? .bad : h == .waiting ? .warn : h == .paused ? .muted : .plain,
-                                   glyph: glyph(h), trailing: u.area.isEmpty ? nil : u.area, group: "automations", badge: pulse))
+        for u in sorted { out.append(autoRow(u, now: s.now)) }
+        if !automations.isEmpty && !full {
+            out.append(SpecElement(id: "autos:all", role: .action, text: "All automations · \(automations.count)", fact: "autos:all",
+                                   target: "all:automations", group: "automations"))
         }
 
-        // Not live yet.
-        out.append(SpecElement(id: "section:notlive", role: .section, text: "Not live yet", place: .deeper))
-        if notLive.isEmpty {
-            out.append(SpecElement(id: "notlive:none", role: .meta, text: "Nothing waiting to go live.", place: .deeper, group: "notlive"))
-        }
-        for u in notLive.sorted(by: { $0.name.localizedCompare($1.name) == .orderedAscending }) {
-            out.append(SpecElement(id: "draft:\(u.ref)", role: .row, text: u.name, secondary: u.purpose.isEmpty ? [] : [u.purpose],
-                                   fact: "notlive:\(u.ref)", place: .deeper, target: "unit:\(u.ref)", tone: .muted, glyph: .notLive,
-                                   trailing: u.area.isEmpty ? nil : u.area, group: "notlive",
-                                   badge: draftLine(u)))
+        // Not live yet: one quiet line that opens them in Automations.
+        if !notLive.isEmpty {
+            out.append(SpecElement(id: "notlive:line", role: .action, text: "\(notLive.count) not live yet", fact: "notlive", place: .deeper,
+                                   target: "all:automations?state=notlive", tone: .muted, glyph: .notLive, group: "notlive"))
         }
 
         // Code and knowledge.
@@ -369,9 +467,12 @@ enum HomeSpec {
         if s.projects.isEmpty && knowledge.isEmpty {
             out.append(SpecElement(id: "code:none", role: .meta, text: "No code or knowledge yet.", place: .deeper, group: "code"))
         }
-        for p in s.projects {
-            out.append(SpecElement(id: "project:\(p.id)", role: .row, text: p.name, secondary: ["The code your automations and apps come from."],
-                                   fact: "code:\(p.id)", place: .deeper, target: "project:\(p.id)", glyph: .code, group: "code", badge: p.line))
+        // Only the code doing something, busiest first; the rest is one tap away in All code.
+        let pinnedCode = s.projects.filter { pinOrder["project:\($0.id)"] != nil }.sorted { pinOrder["project:\($0.id)"]! < pinOrder["project:\($1.id)"]! }
+        for p in pinnedCode + HomeCode.busy(s.projects.filter { pinOrder["project:\($0.id)"] == nil }, now: s.now) {
+            out.append(SpecElement(id: "project:\(p.id)", role: .row, text: p.name, secondary: HomeCode.runs(p.runs).map { [$0] } ?? [],
+                                   fact: "code:\(p.id)", place: .deeper, target: "project:\(p.id)", glyph: .code, group: "code",
+                                   badge: HomeCode.activity(p, now: s.now)))
         }
         for k in knowledge {
             let users = live.filter { u in u.links?.uses.contains { $0.found && ($0.id == k.id || $0.slug == k.slug) } == true }.count
@@ -379,7 +480,40 @@ enum HomeSpec {
                                    fact: "knowledge:\(k.ref)", place: .deeper, target: "unit:\(k.ref)", glyph: .knowledge, group: "code",
                                    badge: users == 0 ? "Not used yet" : users == 1 ? "Used by 1 of your automations" : "Used by \(users) of your automations"))
         }
+        if !s.projects.isEmpty {
+            out.append(SpecElement(id: "code:all", role: .row, text: HomeCode.allLabel(s.projects.count), fact: "code:all", place: .deeper,
+                                   target: "projects", glyph: .code, group: "code"))
+        }
         return ScreenSpec(screen: "home", elements: out)
+    }
+
+    /// When an automation last did something: its pulse's time.
+    static func activeAt(_ u: LabUnit) -> Date? { LabDate.parse(u.pulse?.at) ?? LabDate.parse(u.pulse?.since) }
+
+    /// An automation's card or row: its name, purpose, pulse and area (Home and Automations).
+    static func autoRow(_ u: LabUnit, now: Date) -> SpecElement {
+        let h = autoHealth(u)
+        let pulse: String
+        switch h {
+        case .paused: pulse = u.paused?.reason.isEmpty == false ? "Paused: \(trimDot(u.paused!.reason))" : "Paused"
+        case .waiting: pulse = waitingWords(u)
+        default:
+            // A waiting automation with a fault of its own says that fault, as the phone does.
+            let own = u.isWaiting ? u.parts.first(where: \.isStopped).map { "\(jobTitle($0)) stopped" } : nil
+            pulse = own ?? pulseWords(u.pulse, now: now) ?? (h == .failing ? "Failing" : "Not checked yet")
+        }
+        return SpecElement(id: "auto:\(u.ref)", role: .row, text: u.name,
+                           secondary: u.purpose.isEmpty ? [] : [u.purpose],
+                           fact: "pulse:\(u.ref)", target: "unit:\(u.ref)",
+                           tone: h == .failing ? .bad : h == .waiting ? .warn : h == .paused ? .muted : .plain,
+                           glyph: glyph(h), trailing: u.area.isEmpty ? nil : u.area, group: "automations", badge: pulse)
+    }
+
+    /// A not-live automation's card (Automations, under Not live yet).
+    static func draftRow(_ u: LabUnit) -> SpecElement {
+        SpecElement(id: "draft:\(u.ref)", role: .row, text: u.name, secondary: u.purpose.isEmpty ? [] : [u.purpose],
+                    fact: "notlive:\(u.ref)", place: .deeper, target: "unit:\(u.ref)", tone: .muted, glyph: .notLive,
+                    trailing: u.area.isEmpty ? nil : u.area, group: "notlive", badge: draftLine(u))
     }
 
     static func glyph(_ h: AutoHealth) -> SpecGlyph {
@@ -405,6 +539,68 @@ enum HomeSpec {
         let who = unitName.isEmpty ? "Bench" : unitName
         let what = a.part.isEmpty ? "" : " a job"
         return "\(who) asks to \(action)\(what)"
+    }
+}
+
+// MARK: - Automations, the full view (Design-brief.md, "One rule for every section")
+
+/// The state filter of Automations.
+enum AutoFilter: String, CaseIterable {
+    case any, failing, waiting, passing, paused, notLive = "notlive"
+    var label: String {
+        switch self {
+        case .any: "Any state"
+        case .failing: "Failing"
+        case .waiting: "Waiting"
+        case .passing: "Passing"
+        case .paused: "Paused"
+        case .notLive: "Not live yet"
+        }
+    }
+    func holds(_ u: LabUnit) -> Bool {
+        if u.isDraft { return self == .any || self == .notLive }
+        switch self {
+        case .any: return true
+        case .failing: return autoHealth(u) == .failing
+        case .waiting: return autoHealth(u) == .waiting
+        case .passing: return autoHealth(u) == .ok
+        case .paused: return autoHealth(u) == .paused
+        case .notLive: return false
+        }
+    }
+}
+
+/// Every automation, live and not, grouped by area, with chips for the area and the state.
+enum AutomationsSpec {
+    static let allAreas = "All areas"
+
+    static func of(units: [LabUnit], area: String?, state: AutoFilter, now: Date) -> ScreenSpec {
+        let all = units.filter { !$0.isArchived && $0.kind == "system" }
+        var out: [SpecElement] = [SpecElement(id: "title", role: .header, text: "Automations", fact: "title")]
+        let areas = Array(Set(all.map { $0.area.isEmpty ? "Other" : $0.area })).sorted()
+        out.append(SpecElement(id: "chip:area:all", role: .menuItem, text: allAreas, target: "area:", tone: area == nil ? .accent : .plain, group: "chips:area"))
+        for a in areas {
+            out.append(SpecElement(id: "chip:area:\(a)", role: .menuItem, text: a, target: "area:\(a)", tone: area == a ? .accent : .plain, group: "chips:area"))
+        }
+        for f in AutoFilter.allCases {
+            out.append(SpecElement(id: "chip:state:\(f.rawValue)", role: .menuItem, text: f.label, target: "state:\(f.rawValue)",
+                                   tone: state == f ? .accent : .plain, group: "chips:state"))
+        }
+        let shown = all.filter { u in (area == nil || (u.area.isEmpty ? "Other" : u.area) == area) && state.holds(u) }
+        if shown.isEmpty {
+            out.append(SpecElement(id: "none", role: .meta, text: "Nothing matches these filters.", fact: "none", group: "list"))
+        }
+        for a in areas {
+            let here = shown.filter { ($0.area.isEmpty ? "Other" : $0.area) == a }
+            guard !here.isEmpty else { continue }
+            out.append(SpecElement(id: "area:\(a)", role: .section, text: a, group: "list"))
+            let live = here.filter { !$0.isDraft }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            let drafts = here.filter(\.isDraft).sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            // The area is the heading: the cards under it do not say it again (R3).
+            for u in live { var e = HomeSpec.autoRow(u, now: now); e.group = "area:\(a)"; e.trailing = nil; out.append(e) }
+            for u in drafts { var e = HomeSpec.draftRow(u); e.group = "area:\(a)"; e.trailing = nil; out.append(e) }
+        }
+        return ScreenSpec(screen: "automations", elements: out)
     }
 }
 
