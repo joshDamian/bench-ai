@@ -83,6 +83,15 @@ struct MainView: View {
         // `open "bench://snapshot?file=/tmp/x.png"` saves a picture of it. Proof for UI
         // changes without asking for the screen-recording permission (verify-ui).
         .onOpenURL { url in DebugLinks.handle(url, model: model) }
+        // The same links from BENCH_DEBUG_LINKS ("link | link | …", one every 4 seconds) when
+        // the binary is started directly, for a Mac where `open` cannot reach this build.
+        .task {
+            guard model.primary, let list = ProcessInfo.processInfo.environment["BENCH_DEBUG_LINKS"] else { return }
+            for s in list.split(separator: "|") {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if let u = URL(string: s.trimmingCharacters(in: .whitespaces)) { DebugLinks.handle(u, model: model) }
+            }
+        }
         #endif
         // A session picked in Spotlight.
         .onContinueUserActivity(CSSearchableItemActionType) { a in

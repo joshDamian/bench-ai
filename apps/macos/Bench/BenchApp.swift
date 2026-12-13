@@ -160,13 +160,26 @@ final class AppModel {
     var approveRequest = 0
     var stopRequest = 0
 
+    /// True when XCTest launched the app to host its tests.
+    static let isTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     /// The first window's model, which loads the saved server.
     init() {
         core = AppCore()
         primary = true
         tabs = UserDefaults.standard.stringArray(forKey: "tabs") ?? []
         rail = UserDefaults.standard.string(forKey: "rail") ?? "inbox"
-        if let c = SavedServer.load() { use(c) }
+        // As a test host the app must not read the person's keychain or reach their server:
+        // a new build's signature makes macOS ask first, and no one is there to answer.
+        #if DEBUG
+        // Debug builds: BENCH_DEBUG_SERVER names a server without the keychain, for pictures.
+        if let s = ProcessInfo.processInfo.environment["BENCH_DEBUG_SERVER"] {
+            use(ServerConfig(baseURL: s, token: "debug"))
+            AppModel.shared = self
+            return
+        }
+        #endif
+        if !AppModel.isTestHost, let c = SavedServer.load() { use(c) }
         AppModel.shared = self
     }
 

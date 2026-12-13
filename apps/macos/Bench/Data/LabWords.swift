@@ -95,7 +95,7 @@ func autoHealth(_ u: LabUnit) -> AutoHealth {
     if u.isDraft { return .notLive }
     // Waiting on a failing automation it uses, unless it has a fault of its own to show first.
     if u.isWaiting && !u.parts.contains(where: \.isStopped) && !u.problems.contains(where: { $0.level != "warning" }) { return .waiting }
-    if u.pulse?.failing == true || u.state == "broken" || u.state == "at_risk" || u.problems.contains(where: { $0.level != "warning" }) { return .failing }
+    if u.parts.contains(where: \.isStopped) || u.pulse?.failing == true || u.state == "broken" || u.state == "at_risk" || u.problems.contains(where: { $0.level != "warning" }) { return .failing }
     if u.pulse?.state == "ok" || u.state == "kept" { return .ok }
     return .unknown
 }

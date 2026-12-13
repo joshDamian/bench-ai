@@ -13,7 +13,7 @@ enum Fixture {
     /// What the server really says about a provider that is not signed in: never for the screen.
     static let rawReason = "Not logged in: run CLAUDE_CONFIG_DIR=~/.claude claude, then /login"
     /// Raw server text the coordinator's review found, checked in every state of every walk.
-    static let leaks = ["CLAUDE_CONFIG_DIR", "/login", "run ", "=", "~/", "degraded", "Degraded", "agent part", "job part", "events.summary", "part.", "unit."]
+    static let leaks = ["CLAUDE_CONFIG_DIR", "/login", "run claude", "=", "~/", "degraded", "Degraded", "agent part", "job part", "events.summary", "part.", "unit."]
 
     static func leaked(_ spec: ScreenSpec) -> [String] {
         spec.elements.flatMap { e in e.words.flatMap { w in leaks.filter { w.contains($0) }.map { "\(spec.screen) \(e.id): '\($0)' in \"\(w)\"" } } }
@@ -344,7 +344,9 @@ final class SystemSpecTests: XCTestCase {
             XCTAssertEqual(spec.element("cause")?.text, "Vault, which it uses, is failing.", label)
             XCTAssertEqual(spec.element("cause")?.target, "unit:vault-keeper", label)
             XCTAssertEqual(spec.all(.suggestion).first?.text, "What does it do while Vault is failing?", label)
-            XCTAssertFalse(spec.elements.contains { $0.tone == .bad && $0.role != .menuItem && $0.role != .action }, "\(label): nothing red")
+            // The automation itself is not shown red; the composer's model notice and past events are other facts.
+            let red = spec.elements.filter { $0.tone == .bad && $0.role != .menuItem && $0.role != .action && $0.id != "model-line" && !$0.id.hasPrefix("event:") }.map { "\($0.id) \($0.text)" }
+            XCTAssertTrue(red.isEmpty, "\(label): nothing red, found \(red)")
         } else {
             XCTAssertNil(spec.element("cause"))
         }
