@@ -16,9 +16,10 @@ struct LabHomeView: View {
     /// Opens a System, an App, a Project or a session.
     var onOpen: (String) -> Void
 
-    @State private var text = ""
-    @State private var files: [HomeAttachment] = []
-    @State private var target: ComposerTarget = .home
+    /// The draft comes back when Home does (ComposerDrafts): the words also after a relaunch.
+    @State private var text = ComposerDrafts.shared.text(ComposerDrafts.home)
+    @State private var files: [HomeAttachment] = ComposerDrafts.shared.files(ComposerDrafts.home)
+    @State private var target: ComposerTarget = ComposerDrafts.shared.files(ComposerDrafts.home + ":target", as: ComposerTarget.self).first ?? .home
     @State private var seeded = false
     @FocusState private var typing: Bool
 
@@ -45,6 +46,7 @@ struct LabHomeView: View {
                 .frame(maxWidth: .infinity)
                 .background(theme.colors.bg)
             }
+            .holdsStillUnderMenus()
             .onChange(of: target) { _, _ in withAnimation(labMotion(Motion.base, reduce: reduce)) { proxy.scrollTo("top", anchor: .top) } }
         }
         .background(theme.colors.bg)
@@ -58,6 +60,9 @@ struct LabHomeView: View {
         .environment(\.appSlugs, lab.units.filter(\.isApp).map(\.slug))
         .task { await lab.load(quiet: lab.loaded) }
         .onAppear { seed(spec) }
+        .onChange(of: text) { _, t in ComposerDrafts.shared.setText(t, for: ComposerDrafts.home) }
+        .onChange(of: files) { _, f in ComposerDrafts.shared.setFiles(f, for: ComposerDrafts.home) }
+        .onChange(of: target) { _, t in ComposerDrafts.shared.setFiles(t == .home ? [] : [t], for: ComposerDrafts.home + ":target") }
         .onChange(of: lab.loaded) { _, _ in seed(HomeSpec.of(homeInput(store: store, lab: lab, now: Date()))) }
         .onKeyPress("/") {
             guard !typing else { return .ignored }
@@ -159,8 +164,12 @@ struct LabHomeView: View {
                     ForEach(Array(chunks(cards, 3).enumerated()), id: \.offset) { _, row in
                         GridRow {
                             ForEach(row) { e in
-                                AutomationCard(element: e, onOpen: { act(target: e.target) },
-                                               onAsk: e.glyph == .notLive || e.group == "code" ? nil : { act(target: "ask:" + (e.target ?? "").replacingOccurrences(of: "unit:", with: "")) })
+                                if e.id == "code:all" {
+                                    AllCodeCard(element: e) { act(target: e.target) }
+                                } else {
+                                    AutomationCard(element: e, onOpen: { act(target: e.target) },
+                                                   onAsk: e.glyph == .notLive || e.group == "code" ? nil : { act(target: "ask:" + (e.target ?? "").replacingOccurrences(of: "unit:", with: "")) })
+                                }
                             }
                             ForEach(0..<(3 - row.count), id: \.self) { _ in Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
                         }
@@ -247,10 +256,25 @@ func homeInput(store: BenchStore, lab: LabStore, now: Date) -> HomeInput {
         HomeAsk(id: s.id, title: conversationTitle(s), unitName: s.unit_id.flatMap { lab.find($0)?.name },
                 unitRef: s.unit_id, at: s.updated_at)
     }
-    let projects = store.projects.map { p in HomeProject(id: p.id, name: p.name, line: trimDot(ProjectPulse.of(p, store: store).line)) }
+    let projects = store.projects.map { p in homeProject(p, store: store, lab: lab) }
     return HomeInput(units: lab.units, gate: lab.approvals, asks: asks, projects: projects,
                      choice: startChoice(providers: store.providers, defaults: store.defaults, picked: nil),
                      loaded: lab.loaded, failed: lab.error, now: now)
+}
+
+/// A codebase as Home weighs it: its open changes, the conversations working in it now, when
+/// any of them last changed, and what runs from it.
+@MainActor
+func homeProject(_ p: Project, store: BenchStore, lab: LabStore) -> HomeProject {
+    let tasks = store.tasks.filter { $0.project_id == p.id && $0.state == "active" }
+    let sessions = store.sessions.filter { $0.project_id == p.id && $0.archived_at == nil && $0.unit_id == nil }
+    let times = tasks.compactMap(\.updated_at) + sessions.compactMap(\.updated_at) + [p.last_used_at].compactMap { $0 }
+    let last = times.max { (LabDate.parse($0) ?? .distantPast) < (LabDate.parse($1) ?? .distantPast) }
+    return HomeProject(id: p.id, name: p.name, active: tasks.count,
+                       review: tasks.filter { $0.check_status == "passed" }.count,
+                       failed: tasks.filter { $0.check_status == "failed" }.count,
+                       running: sessions.filter { $0.status == "running" }.count,
+                       lastAt: last, runs: lab.ships(project: p.id).map(\.name))
 }
 
 /// Files dragged over Home: how many, for the veil, and where they go when dropped.
@@ -403,6 +427,34 @@ struct AutomationCard: View {
         .accessibilityLabel([e.text, LabGlyph(glyph: e.glyph ?? .unknown).label, e.badge].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onOpen() }
+    }
+}
+
+/// The last card of Code and knowledge: "All code · 14", which opens every project.
+struct AllCodeCard: View {
+    @Environment(\.theme) private var theme
+    let element: SpecElement
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    LabGlyph(glyph: .code)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.muted)
+                }
+                .frame(height: LabSize.chip)
+                Text(element.text).font(.bench(TypeScale.lg, element.type.weight)).foregroundStyle(theme.colors.text)
+                    .lineLimit(1).padding(.top, Space.sm)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: LabSize.card - Space.xl * 2, alignment: .topLeading)
+            .labSurface(interactive: true, padding: Space.lg + Space.half)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(element.text)
     }
 }
 

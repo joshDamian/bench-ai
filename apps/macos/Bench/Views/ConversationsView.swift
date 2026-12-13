@@ -98,19 +98,23 @@ struct ConversationsView: View {
     @ViewBuilder private func pane(_ s: ScreenSpec, _ chosen: Session?) -> some View {
         if let c = chosen, let st = s.element("pane:state") {
             VStack(spacing: 0) {
-                HStack(alignment: .top, spacing: Space.lg) {
-                    VStack(alignment: .leading, spacing: Space.sm) {
-                        HStack(spacing: Space.sm) {
-                            LabGlyph(glyph: st.glyph ?? .done, size: LabSize.glyphSmall)
-                            Text(st.text).font(.bench(TypeScale.md, st.type.weight)).foregroundStyle(st.tone.color(theme))
-                            if let m = st.secondary.first { Text(m).font(.bench(TypeScale.md)).foregroundStyle(theme.colors.muted) }
+                // The state line and Close (or Reopen) share one row; the conversation's name
+                // under them is a name, not the page's title (R15): xl, medium, at most two lines.
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    HStack(spacing: Space.sm) {
+                        LabGlyph(glyph: st.glyph ?? .done, size: LabSize.glyphSmall)
+                        Text(st.text).font(.bench(TypeScale.md, st.type.weight)).foregroundStyle(st.tone.color(theme))
+                        if let m = st.secondary.first { Text(m).font(.bench(TypeScale.md)).foregroundStyle(theme.colors.muted) }
+                        Spacer(minLength: Space.md)
+                        if let b = s.element("pane:reopen") ?? s.element("pane:close") {
+                            Button(b.text) { tap(b.target) }.buttonStyle(TonalButton(height: LabSize.controlLarge))
                         }
-                        Text(s.element("pane:title")?.text ?? "").font(.benchTitle).foregroundStyle(theme.colors.text)
-                            .lineLimit(2)
                     }
-                    Spacer(minLength: Space.md)
-                    if let b = s.element("pane:reopen") ?? s.element("pane:close") {
-                        Button(b.text) { tap(b.target) }.buttonStyle(TonalButton(height: LabSize.controlLarge))
+                    if let t = s.element("pane:title") {
+                        Text(t.text).font(.bench(TypeScale.xl, t.type.weight)).foregroundStyle(theme.colors.text)
+                            .lineLimit(2).truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 // The session thread's own column (680 inside the composer's 720), so the
@@ -240,7 +244,7 @@ enum FakeConversations {
             ["id": "fake-wait", "title": "Why is the launch stream silent?", "status": "waiting", "created_at": iso(38), "updated_at": iso(30),
              "model_id": "claude-opus-5-5", "unit_context": ["notes": true, "checks": 3, "events": 20],
              "last_said": "I can make the stream retry on that error and start it again. May I?"],
-            ["id": "fake-done", "title": "How did it do this week?", "status": "idle", "created_at": iso(60 * 14), "updated_at": iso(60 * 13),
+            ["id": "fake-done", "title": "What has the state of the node been today? Did we get any fills overnight, and is the reserve still above ten dollars?", "status": "idle", "created_at": iso(60 * 14), "updated_at": iso(60 * 13),
              "model_id": "claude-opus-5-5", "unit_context": ["notes": true, "checks": 3, "events": 20],
              "last_said": "A quiet week: 41 signals, 6 paper trades, up a little."],
             ["id": "fake-closed", "title": "Change the max position to $20", "status": "idle", "created_at": iso(60 * 24 * 10), "updated_at": iso(60 * 24 * 10),
@@ -288,7 +292,7 @@ enum FakeConversations {
                     "The scanner and the trader still run on their 2-minute schedule. Only the live launch feed is missing.",
                     "I can make the stream retry on that code and start it again. That changes a job, so I need your approval."]
         case "fake-done":
-            ask = "How did it do this week?"
+            ask = "What has the state of the node been today? Did we get any fills overnight, and is the reserve still above ten dollars?"
             said = ["A quiet week: 41 signals, 6 paper trades, up a little. The stream gap is the only problem."]
         default:
             ask = "Change the max position to $20"

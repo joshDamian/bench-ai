@@ -121,6 +121,10 @@ enum LabSize {
     /// A command list and the model menu.
     static let menu: CGFloat = 420
     static let modelMenu: CGFloat = 340
+    /// The model menu's tallest: past it the list scrolls inside the menu, never the page.
+    static let modelMenuHeight: CGFloat = 360
+    /// The fade at the top and bottom of a list that scrolls inside a menu.
+    static let menuFade: CGFloat = 14
     /// An automation card's least height, so a row of cards lines up.
     static let card: CGFloat = 164
     /// A Needs-you card's least height.

@@ -48,13 +48,14 @@ Approved in session 12fd90fb (`home-options-v2.html`, `system-page-v2.html`, and
 **Content, every state (R5):** Needs you (when anything does), Apps, every live automation grouped by area, Not live yet, Code and knowledge, search, settings, the composer. No summary sentence, no counts on visible lists, no machine chip (machines appear only when there are workers, by their real names).
 **An automation's row or card:** the health glyph (a filled circle with a check, a filled circle with a cross, a dashed circle for not live), the name, and its pulse from the API (`pulse`): "Book reconciled 3m ago" when well, "Nothing new for 13 days" in the failing colour when not. Nothing else: no area on a row inside its area group, no part counts.
 **A Needs-you card:** the problem as a headline ("Launch stream is silent"), "<name> · since <time>", one line per fact in plain words, then **Ask <name>** (primary) and **Details**. Two problems with one cause are one card.
+**Code and knowledge (2026-12-13):** knowledge shows every item, each saying what uses it. Code shows only the projects doing something: a change that fails its checks, waits for review or is in progress, Bench working in it now, or worked on in the last 7 days. Busiest first, at most 6 on the Mac (two rows of three) and 4 on the phone. A code card's line says what runs from it ("Runs Meme hunter"), or nothing; its footer says its activity ("1 change waits for your review", "Worked on 3h ago"). No sentence is the same on every card. The last entry is **All code · N** (N is every project), which opens the all-code list. When no project is doing anything, only that entry shows (with the knowledge).
 **An App whose automation is paused (2026-12-13):** kept open, its tile carries a small pause mark on its icon and the line "Meme hunter is paused" (in place of what it belongs to); it opens as usual. Stopped with its automation, the tile is quieter (icon and name faded), carries the same pause mark and says "Paused with Meme hunter". The words are the same on both devices; on the phone the line sits under the name in small muted text.
 
 **Phone (390 × 844): Pulse.**
 1. Header: the date in small muted text over the greeting ("Good morning", 30pt bold); Search and Settings as 38pt round icon buttons on the right.
 2. The Needs-you card(s), full width.
 3. **Apps**: a row of 56pt app icons with their names under them.
-4. One inset group per area (heading in small muted text, rows 62pt with a chevron), then **Not live yet**, then **Code and knowledge** (the project row and the knowledge row).
+4. One inset group per area (heading in small muted text, rows 62pt with a chevron), then **Not live yet**, then **Code and knowledge** (up to 4 busy project rows, the knowledge rows, then the "All code · N" row).
 5. The composer is a floating pill above the content (56pt, "Tell Bench what you need…", a microphone at its right end while empty). Tapping it raises the composer sheet (below). Content scrolls under it with a fade.
 
 **Mac (1280 × 800): Gallery.**
@@ -62,7 +63,7 @@ Approved in session 12fd90fb (`home-options-v2.html`, `system-page-v2.html`, and
 2. **Needs you**: one wide card per problem, the actions on the right.
 3. **Apps**: four cards in a row, each a 48pt icon, the name and what it belongs to.
 4. **Automations**: one grid of three columns, worst first. A card: the glyph (and **Ask** on hover), the name (16.5pt semibold), its purpose in two muted lines, and a footer with the pulse on the left and the area on the right. Hover lifts the card.
-5. **Not live yet** (dashed cards) and **Code and knowledge**, in the same grid.
+5. **Not live yet** (dashed cards) and **Code and knowledge** (up to 6 busy project cards, the knowledge cards, then the "All code · N" card), in the same grid.
 6. Dropping files anywhere on Home attaches them to the composer ("Drop to start a request with 2 files").
 
 **States:** loading paints the last snapshot; empty lab says so and fills the composer with "Find what already runs on this machine and add it"; all well removes Needs you and changes the suggestions; a failed read keeps the snapshot with a notice.

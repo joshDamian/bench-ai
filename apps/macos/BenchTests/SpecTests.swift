@@ -22,6 +22,33 @@ enum Fixture {
     enum Health: CaseIterable { case ok, failing, unknown, waiting }
     enum Conversation: CaseIterable { case none, running, waiting, done, closed }
     enum Provider: CaseIterable { case ready, fallback, none }
+    /// Home's code: none at all, only quiet projects, a few busy ones among quiet ones, more busy ones than fit.
+    enum Code: CaseIterable { case none, quiet, few, many }
+
+    static func code(_ c: Code) -> [HomeProject] {
+        let quiet = [HomeProject(id: "q1", name: "amebo-archive", lastAt: ago(60 * 24 * 30)),
+                     HomeProject(id: "q2", name: "throwaway"),
+                     HomeProject(id: "q3", name: "postcard-gallery", lastAt: ago(60 * 24 * 8))]
+        switch c {
+        case .none: return []
+        case .quiet: return quiet
+        case .few:
+            return quiet + [HomeProject(id: "p2", name: "kron", lastAt: ago(180)),
+                            HomeProject(id: "p1", name: "Research code", active: 1, review: 1, lastAt: ago(20), runs: ["Meme hunter"])]
+        case .many:
+            return quiet + [
+                HomeProject(id: "m1", name: "kron", lastAt: ago(180)),
+                HomeProject(id: "m2", name: "moments", lastAt: ago(60 * 24 * 2)),
+                HomeProject(id: "m3", name: "js-runner", active: 2, lastAt: ago(60)),
+                HomeProject(id: "m4", name: "bench-ai", running: 1, lastAt: ago(1), runs: ["Bench"]),
+                HomeProject(id: "m5", name: "trading", active: 1, failed: 1, lastAt: ago(30), runs: ["Meme hunter", "Book keeper", "Trader board"]),
+                HomeProject(id: "m6", name: "Research code", active: 1, review: 1, lastAt: ago(20), runs: ["Meme hunter"]),
+                HomeProject(id: "m7", name: "novara-mobileapp", lastAt: ago(60 * 24 * 6)),
+                HomeProject(id: "m8", name: "josh-portfolio", lastAt: ago(60 * 5)),
+                HomeProject(id: "m9", name: "azza-whatsapp-bot", active: 1, lastAt: ago(60 * 24)),
+            ]
+        }
+    }
 
     static func unit(_ name: String, slug: String, health: Health, live: Bool = true, paused: Bool = false, area: String = "Money") -> LabUnit {
         var u = LabUnit()
@@ -155,13 +182,13 @@ final class HomeSpecTests: XCTestCase {
                         for gate in [false, true] {
                             for ask in [false, true] {
                                 for provider in Fixture.Provider.allCases {
-                                    for projects in [false, true] {
+                                    for code in Fixture.Code.allCases {
                                         for loaded in [true, false] {
                                             // stop: at the pause, the person chose to stop its App too (else it stayed open).
                                             for stop in [false, true] {
                                                 states += 1
                                                 check(health: health, live: live, paused: paused, full: full, gate: gate, ask: ask,
-                                                      provider: provider, projects: projects, loaded: loaded, stop: stop)
+                                                      provider: provider, code: code, loaded: loaded, stop: stop)
                                             }
                                         }
                                     }
@@ -172,12 +199,12 @@ final class HomeSpecTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(states, 4 * 2 * 2 * 2 * 2 * 2 * 3 * 2 * 2 * 2)
+        XCTAssertEqual(states, 4 * 2 * 2 * 2 * 2 * 2 * 3 * 4 * 2 * 2)
     }
 
     private func check(health: Fixture.Health, live: Bool, paused: Bool, full: Bool, gate: Bool, ask: Bool,
-                       provider: Fixture.Provider, projects: Bool, loaded: Bool, stop: Bool) {
-        let label = "\(health) live=\(live) paused=\(paused) full=\(full) gate=\(gate) ask=\(ask) \(provider) projects=\(projects) loaded=\(loaded) stop=\(stop)"
+                       provider: Fixture.Provider, code: Fixture.Code, loaded: Bool, stop: Bool) {
+        let label = "\(health) live=\(live) paused=\(paused) full=\(full) gate=\(gate) ask=\(ask) \(provider) code=\(code) loaded=\(loaded) stop=\(stop)"
         let subject = Fixture.unit("Meme hunter", slug: "meme", health: health, live: live, paused: paused)
         // Its App: kept open or stopped with it while it is paused.
         let board = Fixture.memeBoard(paused ? (stop ? .stoppedWith : .systemPaused) : AppPause.none, system: subject)
@@ -189,7 +216,7 @@ final class HomeSpecTests: XCTestCase {
             gates = [a]
         }
         let asks = ask ? [HomeAsk(id: "s1", title: "Why is the launch stream silent?", unitName: subject.name, unitRef: subject.ref, at: ago(4))] : []
-        let ps = projects ? [HomeProject(id: "p1", name: "Research code", line: "Nothing in flight")] : []
+        let ps = Fixture.code(code)
         let spec = HomeSpec.of(HomeInput(units: units, gate: gates, asks: asks, projects: ps, choice: Fixture.choice(provider), loaded: loaded, now: now))
 
         // R1, R2 (with the server's raw forms), R3.
@@ -232,7 +259,38 @@ final class HomeSpecTests: XCTestCase {
             XCTAssertEqual(spec.element("app:board")?.secondary, ["Book keeper"], "an App says what it belongs to")
             XCTAssertEqual(spec.element("auto:book")?.badge, "Scanner ran 3m ago")
         }
-        if projects { XCTAssertNotNil(spec.element("project:p1")) }
+        // Code: only the busy projects, busiest first, at most six, then "All code · N" last.
+        let codeCards = spec.items("code").filter { $0.id.hasPrefix("project:") }
+        let all = spec.element("code:all")
+        switch code {
+        case .none:
+            XCTAssertTrue(codeCards.isEmpty, label); XCTAssertNil(all, label)
+        case .quiet:
+            XCTAssertTrue(codeCards.isEmpty, "\(label): nothing busy, no project card")
+            XCTAssertEqual(all?.text, "All code · 3", label)
+        case .few:
+            XCTAssertEqual(codeCards.map(\.id), ["project:p1", "project:p2"], "\(label): busiest first")
+            XCTAssertEqual(spec.element("project:p1")?.badge, "1 change waits for your review", label)
+            XCTAssertEqual(spec.element("project:p1")?.secondary, ["Runs Meme hunter"], label)
+            XCTAssertEqual(spec.element("project:p2")?.badge, "Worked on 3h ago", label)
+            XCTAssertEqual(spec.element("project:p2")?.secondary, [], "\(label): nothing runs from it, so no line")
+            XCTAssertEqual(all?.text, "All code · 5", label)
+        case .many:
+            XCTAssertEqual(codeCards.map(\.id), ["project:m5", "project:m6", "project:m4", "project:m3", "project:m9", "project:m1"], "\(label): six, busiest first")
+            XCTAssertEqual(spec.element("project:m5")?.badge, "1 change fails its checks", label)
+            XCTAssertEqual(spec.element("project:m5")?.secondary, ["Runs Meme hunter, Book keeper and 1 more"], label)
+            XCTAssertEqual(spec.element("project:m4")?.badge, "Bench is changing it now", label)
+            XCTAssertEqual(spec.element("project:m3")?.badge, "2 changes in progress", label)
+            XCTAssertEqual(all?.text, "All code · 12", label)
+        }
+        if let all {
+            XCTAssertEqual(spec.items("code").last?.id, "code:all", "\(label): All code is the last entry")
+            XCTAssertEqual(all.target, "projects", label)
+        }
+        // R3: no line is the same on two code cards.
+        let lines = codeCards.flatMap(\.secondary)
+        XCTAssertEqual(lines.count, Set(lines).count, "\(label): a line repeated across code cards: \(lines)")
+        if full { XCTAssertEqual(spec.items("code").filter { $0.id.hasPrefix("knowledge:") }.count, 1, "\(label): knowledge stays") }
         // An App whose automation is paused: the pause mark and its line; stopped, quieter.
         if full {
             let tile = spec.element("app:meme-board")
@@ -268,6 +326,17 @@ final class HomeSpecTests: XCTestCase {
             XCTAssertEqual(spec.element("start")?.tone, .muted)
         }
         XCTAssertEqual(spec.element("loading") != nil, !loaded)
+    }
+
+    func testCodeActivityWords() {
+        XCTAssertNil(HomeCode.activity(HomeProject(id: "a", name: "a"), now: now), "never worked on: quiet")
+        XCTAssertNil(HomeCode.activity(HomeProject(id: "a", name: "a", lastAt: ago(60 * 24 * 8)), now: now), "older than a week: quiet")
+        XCTAssertEqual(HomeCode.activity(HomeProject(id: "a", name: "a", lastAt: ago(0.2)), now: now), "Worked on a minute ago")
+        XCTAssertEqual(HomeCode.activity(HomeProject(id: "a", name: "a", lastAt: ago(60 * 24 * 3)), now: now), "Worked on 3 days ago")
+        XCTAssertEqual(HomeCode.activity(HomeProject(id: "a", name: "a", active: 3, review: 2), now: now), "2 changes wait for your review")
+        XCTAssertEqual(HomeCode.activity(HomeProject(id: "a", name: "a", active: 3, failed: 2), now: now), "2 changes fail their checks")
+        XCTAssertEqual(HomeCode.runs([]), nil)
+        XCTAssertEqual(HomeCode.runs(["Meme hunter", "Meme dashboard"]), "Runs Meme hunter and Meme dashboard")
     }
 
     func testAnEmptyLabSaysSoAndFillsTheComposer() {

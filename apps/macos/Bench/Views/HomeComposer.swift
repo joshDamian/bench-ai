@@ -180,6 +180,27 @@ func commandList(_ text: String, units: [LabUnit], projects: [(id: String, name:
 
 // MARK: - The composer
 
+/// Set while a composer's model menu is open: the page holding it stops scrolling, so the wheel
+/// over the menu moves the menu's own list and never the page behind it.
+struct ComposerMenuOpen: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+extension View {
+    /// The page's scroll, held still while a composer's model menu inside it is open.
+    func holdsStillUnderMenus() -> some View { modifier(HoldStill()) }
+}
+
+private struct HoldStill: ViewModifier {
+    @State private var menu = false
+    func body(content: Content) -> some View {
+        content
+            .scrollDisabled(menu)
+            .onPreferenceChange(ComposerMenuOpen.self) { menu = $0 }
+    }
+}
+
 /// What the composer asks its page to do.
 enum ComposerAction {
     case open(String)
@@ -439,7 +460,44 @@ struct LabComposer: View {
         .accessibilityLabel(blocked ? "Model: no model is ready" : "Model: \(c.label)")
     }
 
+    /// The model menu: its own scrolling list, no taller than `LabSize.modelMenuHeight`, opened
+    /// on the chosen model. While it is open the page behind it does not scroll (ComposerMenuOpen).
     private var modelPanel: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                modelList.padding(.vertical, Space.xs)
+            }
+            .scrollDisabled(false)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: LabSize.modelMenuHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            // Rows scrolled past the edges fade out rather than being sliced, as in a session's menu.
+            .mask(VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: LabSize.menuFade)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: LabSize.menuFade)
+            })
+            .onAppear { if let id = chosenRow { proxy.scrollTo(id, anchor: .center) } }
+        }
+        .padding(Space.sm - Space.half)
+        .frame(width: LabSize.modelMenu)
+        .background(theme.colors.surface1, in: RoundedRectangle(cornerRadius: theme.radius, style: .continuous)) // ui-lint: allow button-shape the model menu is a card of rows, not a control
+        .overlay(RoundedRectangle(cornerRadius: theme.radius, style: .continuous).strokeBorder(theme.colors.fill(0.12))) // ui-lint: allow button-shape the model menu is a card of rows, not a control
+        .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.14), radius: LabSize.shadowLift + Space.sm, y: LabSize.shadowYLift + Space.xs)
+        .transition(.opacity)
+        .preference(key: ComposerMenuOpen.self, value: true)
+    }
+
+    /// The row id of the model the chip names, to open the menu on it.
+    private var chosenRow: String? {
+        let c = choice
+        if let p = picked { return "\(p.provider)/\(p.model ?? "")" }
+        if let pid = c.providerId { return "\(pid)/\(c.modelId ?? store.providers.first { $0.id == pid }?.models.first?.id ?? "")" }
+        guard let d = store.defaults.providerId, let m = store.defaults.modelId else { return nil }
+        return "\(d)/\(m)"
+    }
+
+    private var modelList: some View {
         let c = choice
         return VStack(alignment: .leading, spacing: Space.half) {
             ForEach(store.providers.filter(\.enabled)) { p in
@@ -457,6 +515,7 @@ struct LabComposer: View {
                             picked = isDefault && m.id == store.defaults.modelId ? nil : (provider: p.id, model: m.id)
                             choosing = false
                         }
+                        .id("\(p.id)/\(m.id)")
                     }
                     if p.models.filter(\.enabled).isEmpty {
                         modelRow("\(p.name) default", on: picked?.provider == p.id) { picked = (provider: p.id, model: nil); choosing = false }
@@ -480,12 +539,6 @@ struct LabComposer: View {
                 Text("No model is set up. Add one in Settings.").font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).padding(Space.md)
             }
         }
-        .padding(Space.sm - Space.half)
-        .frame(width: LabSize.modelMenu)
-        .background(theme.colors.surface1, in: RoundedRectangle(cornerRadius: theme.radius, style: .continuous)) // ui-lint: allow button-shape the model menu is a card of rows, not a control
-        .overlay(RoundedRectangle(cornerRadius: theme.radius, style: .continuous).strokeBorder(theme.colors.fill(0.12))) // ui-lint: allow button-shape the model menu is a card of rows, not a control
-        .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.14), radius: LabSize.shadowLift + Space.sm, y: LabSize.shadowYLift + Space.xs)
-        .transition(.opacity)
     }
 
     private func modelRow(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {

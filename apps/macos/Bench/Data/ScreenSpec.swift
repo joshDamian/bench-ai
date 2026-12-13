@@ -193,11 +193,69 @@ struct HomeAsk: Hashable {
     var at: String?
 }
 
-/// A codebase for Code and knowledge.
+/// A codebase for Code and knowledge, with what is going on in it (the phone has the same).
 struct HomeProject: Hashable {
     var id: String
     var name: String
-    var line: String
+    /// Open changes (active tasks), and of those: failing their checks, waiting for review.
+    var active = 0
+    var review = 0
+    var failed = 0
+    /// Conversations working in it now.
+    var running = 0
+    /// The newest change to any of its conversations or tasks (their `updated_at`).
+    var lastAt: String? = nil
+    /// The automations and Apps that run from it, by name.
+    var runs: [String] = []
+}
+
+/// Home's code list (Design-brief.md, "Code and knowledge", 2026-12-13): only the projects
+/// doing something, busiest first, then "All code · N". The phone has the same words.
+enum HomeCode {
+    /// At most this many busy projects on Home: two rows of three.
+    static let limit = 6
+    /// Worked on within this long counts as doing something.
+    static let recent: TimeInterval = 7 * 24 * 3600
+
+    /// "1 change fails its checks", "Bench is changing it now", "Worked on 3h ago", or nil when quiet.
+    static func activity(_ p: HomeProject, now: Date) -> String? {
+        if p.failed > 0 { return p.failed == 1 ? "1 change fails its checks" : "\(p.failed) changes fail their checks" }
+        if p.review > 0 { return p.review == 1 ? "1 change waits for your review" : "\(p.review) changes wait for your review" }
+        if p.running > 0 { return "Bench is changing it now" }
+        if p.active > 0 { return p.active == 1 ? "1 change in progress" : "\(p.active) changes in progress" }
+        if let t = LabDate.parse(p.lastAt), now.timeIntervalSince(t) < recent {
+            return now.timeIntervalSince(t) < 60 ? "Worked on a minute ago" : "Worked on \(sinceWords(p.lastAt, now: now)) ago"
+        }
+        return nil
+    }
+
+    /// Busiest first: failing, waiting for review, being changed, open changes, then worked on lately.
+    static func rank(_ p: HomeProject) -> Int {
+        p.failed > 0 ? 0 : p.review > 0 ? 1 : p.running > 0 ? 2 : p.active > 0 ? 3 : 4
+    }
+
+    /// The busy projects, busiest first, then the newest, then by name; at most `limit`.
+    static func busy(_ ps: [HomeProject], now: Date, limit: Int = HomeCode.limit) -> [HomeProject] {
+        let on = ps.filter { activity($0, now: now) != nil }.sorted { a, b in
+            if rank(a) != rank(b) { return rank(a) < rank(b) }
+            let ta = LabDate.parse(a.lastAt) ?? .distantPast, tb = LabDate.parse(b.lastAt) ?? .distantPast
+            if ta != tb { return ta > tb }
+            return a.name.localizedCompare(b.name) == .orderedAscending
+        }
+        return Array(on.prefix(limit))
+    }
+
+    /// "Runs Meme hunter", "Runs Meme hunter and Meme dashboard", "Runs Meme hunter, Vault and 2 more", or nil.
+    static func runs(_ names: [String]) -> String? {
+        switch names.count {
+        case 0: return nil
+        case 1: return "Runs \(names[0])"
+        case 2: return "Runs \(names[0]) and \(names[1])"
+        default: return "Runs \(names[0]), \(names[1]) and \(names.count - 2) more"
+        }
+    }
+
+    static func allLabel(_ count: Int) -> String { "All code · \(count)" }
 }
 
 struct HomeInput {
@@ -369,15 +427,21 @@ enum HomeSpec {
         if s.projects.isEmpty && knowledge.isEmpty {
             out.append(SpecElement(id: "code:none", role: .meta, text: "No code or knowledge yet.", place: .deeper, group: "code"))
         }
-        for p in s.projects {
-            out.append(SpecElement(id: "project:\(p.id)", role: .row, text: p.name, secondary: ["The code your automations and apps come from."],
-                                   fact: "code:\(p.id)", place: .deeper, target: "project:\(p.id)", glyph: .code, group: "code", badge: p.line))
+        // Only the code doing something, busiest first; the rest is one tap away in All code.
+        for p in HomeCode.busy(s.projects, now: s.now) {
+            out.append(SpecElement(id: "project:\(p.id)", role: .row, text: p.name, secondary: HomeCode.runs(p.runs).map { [$0] } ?? [],
+                                   fact: "code:\(p.id)", place: .deeper, target: "project:\(p.id)", glyph: .code, group: "code",
+                                   badge: HomeCode.activity(p, now: s.now)))
         }
         for k in knowledge {
             let users = live.filter { u in u.links?.uses.contains { $0.found && ($0.id == k.id || $0.slug == k.slug) } == true }.count
             out.append(SpecElement(id: "knowledge:\(k.ref)", role: .row, text: k.name, secondary: k.purpose.isEmpty ? [] : [k.purpose],
                                    fact: "knowledge:\(k.ref)", place: .deeper, target: "unit:\(k.ref)", glyph: .knowledge, group: "code",
                                    badge: users == 0 ? "Not used yet" : users == 1 ? "Used by 1 of your automations" : "Used by \(users) of your automations"))
+        }
+        if !s.projects.isEmpty {
+            out.append(SpecElement(id: "code:all", role: .row, text: HomeCode.allLabel(s.projects.count), fact: "code:all", place: .deeper,
+                                   target: "projects", glyph: .code, group: "code"))
         }
         return ScreenSpec(screen: "home", elements: out)
     }
