@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
         // Debug builds: made-up conversations on a System, for screenshots (ui/lab/Preview.kt).
         if (intent.hasExtra("lab_preview")) {
             ai.bench.app.ui.lab.LabPreview.on = intent.getBooleanExtra("lab_preview", false)
+            ai.bench.app.ui.lab.LabPreview.appsPaused = intent.getIntExtra("lab_preview_paused", 2)
             ai.bench.app.ui.lab.LabPreview.install(this)
         }
         if (intent.getBooleanExtra(Notifier.EXTRA_WATCH, false)) BenchApp.instance.requestWatch.value = true

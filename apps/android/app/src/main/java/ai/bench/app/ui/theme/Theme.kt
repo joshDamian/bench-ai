@@ -92,6 +92,8 @@ object Size {
     val appIcon = 56.dp
     val appIconLabel = 76.dp
     val appIconSm = 22.dp
+    /** An App's icon in a Home row (option D). */
+    val appIconRow = 32.dp
     val row = 62.dp
     val rowDense = 56.dp
     val button = 36.dp

@@ -102,6 +102,8 @@ data class SpecElement(
      *  Choice is `selected`. */
     val quiet: Boolean = false,
     val selected: Boolean = false,
+    /** Pinned to Home: an App's row carries the pin mark. */
+    val pinned: Boolean = false,
 ) {
     /** How its text is set: its weight comes from this (R15). */
     val type: TypeRole get() = typeOf(role)

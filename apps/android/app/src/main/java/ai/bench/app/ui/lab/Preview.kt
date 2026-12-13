@@ -39,6 +39,8 @@ object LabPreview {
     fun active(context: Context) = on && (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     fun isPreview(id: String) = id.startsWith(PREFIX)
     const val PREFIX = "preview-"
+    /** How many of the made-up Apps a pause reaches (2, 1 or 0), for photographing Home's Apps: `--ei lab_preview_paused 1`. */
+    @Volatile var appsPaused: Int = 2
 
     /** Lays the made-up states over the lab while preview is on (and only in a debug build). */
     fun install(context: Context) {
@@ -85,7 +87,13 @@ fun previewUnit(u: LabUnit): LabUnit {
 }
 
 /** A whole made-up lab, shaped like the test server's, for a device that cannot reach it. */
-fun previewLab(): List<LabUnit> {
+fun previewLab(): List<LabUnit> = previewLabAll().let { all ->
+    // Fewer paused: Textile Stitch bot (and Stitch board) stays paused at 1; nothing is at 0.
+    val unpause = when (LabPreview.appsPaused) { 0 -> setOf("hyperfx-simplex-node", "hyperfx-portal", "textile-stitch-bot", "stitch-board"); 1 -> setOf("hyperfx-simplex-node", "hyperfx-portal"); else -> emptySet() }
+    all.map { u -> if (u.slug !in unpause) u else u.copy(paused = null, system_paused = null, state = "kept") }
+}
+
+private fun previewLabAll(): List<LabUnit> {
     fun check(name: String, says: String, state: String, since: Long) = ai.bench.app.data.LabPromise(name = name, says = says, severity = "high",
         state = ai.bench.app.data.LabPromiseState(state = state, since = ago(since), checked_at = ago(1)))
     fun part(name: String, title: String?, status: String, every: String? = null, kind: String = "observed") =
@@ -136,8 +144,9 @@ fun previewLab(): List<LabUnit> {
         LabUnit(id = "stitch-board", slug = "stitch-board", kind = "app", stage = "live", name = "Stitch board", owner = "textile-stitch-bot", state = "paused",
             paused = LabPause(at = ago(45), by = "person", reason = "Paused with Textile Stitch bot.", with = LabPauseWith(id = "textile-stitch-bot", slug = "textile-stitch-bot", name = "Textile Stitch bot"))),
         LabUnit(id = "vault", slug = "vault", kind = "app", stage = "live", name = "Vault", state = "kept"),
-        *listOf("Atlas", "Charts", "Journal", "Mailroom", "Notes", "Photos", "Recipes", "Tickets").map { n ->
-            LabUnit(id = n.lowercase(), slug = n.lowercase(), kind = "app", stage = "live", name = n, state = "kept")
+        *listOf("Atlas", "Charts", "Journal", "Mailroom", "Research notes and reading list", "Photos", "Recipes", "Tickets").map { n ->
+            val slug = n.lowercase().substringBefore(' ')
+            LabUnit(id = slug, slug = slug, kind = "app", stage = "live", name = n, state = "kept")
         }.toTypedArray(),
         LabUnit(id = "meme-dashboard", slug = "meme-dashboard", kind = "app", stage = "live", name = "Meme dashboard", owner = "meme-hunter", state = "kept"),
         LabUnit(id = "trading-kb", slug = "trading-kb", kind = "resource", stage = "live", name = "Trading knowledge base", state = "unknown"),

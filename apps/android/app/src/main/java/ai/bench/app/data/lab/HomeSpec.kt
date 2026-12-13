@@ -32,12 +32,16 @@ data class HomeProject(
     val lastAt: String? = null,
 )
 
-/** How much Home shows of each kind, besides what is pinned. */
+/**
+ * How much Home shows of each kind, the same on the Mac (Design-brief.md, "One rule for every
+ * section"). Pinned items come first and count against the limit; each section then ends with its
+ * "All … · N" entry. `code` counts code and knowledge together.
+ */
 object HomeLimits {
     const val needs = 3
-    const val apps = 8
+    const val apps = 4
     const val automations = 5
-    const val code = 4
+    const val code = 5
 }
 
 data class HomeState(
@@ -114,10 +118,10 @@ object HomeCode {
         ps.filter { activity(it, now) != null }
             .sortedWith(compareBy<HomeProject> { rank(it) }.thenByDescending { millis(it.lastAt) ?: 0L }.thenBy { it.name.lowercase() })
 
-    /** What Home lists: every pinned project in pin order, then the busy ones that are not pinned, at most `limit`. */
+    /** What Home lists: the pinned projects in pin order, then the busy ones that are not pinned, at most `limit` in all. */
     fun shown(ps: List<HomeProject>, pins: List<Pin>, now: Long, limit: Int = HomeLimits.code): List<HomeProject> {
-        val pinned = pins.ofKind("project").mapNotNull { id -> ps.firstOrNull { it.id == id } }
-        return pinned + busy(ps, now).filter { b -> pinned.none { it.id == b.id } }.take(limit)
+        val pinned = pins.ofKind("project").distinct().mapNotNull { id -> ps.firstOrNull { it.id == id } }
+        return (pinned + busy(ps, now).filter { b -> pinned.none { it.id == b.id } }).take(limit)
     }
 
     fun allLabel(count: Int) = "All code · $count"
@@ -129,34 +133,56 @@ private fun pinId(u: LabUnit) = u.id.ifBlank { u.ref }
 /** Every App, in Home's order: pinned first (oldest pin first), then the most recently opened on this device, then by name; paused ones last. */
 fun orderedApps(units: List<LabUnit>, pins: List<Pin>, opened: Map<String, Long>): List<LabUnit> {
     val apps = units.filter { it.isApp && !it.isDraft && !it.isArchived }
-    val pinned = pins.ofKind("unit").mapNotNull { id -> apps.firstOrNull { pinId(it) == id } }
+    val pinned = pins.ofKind("unit").distinct().mapNotNull { id -> apps.firstOrNull { pinId(it) == id } }
     val rest = apps.filter { a -> pinned.none { it.ref == a.ref } }.sortedWith(
         compareBy<LabUnit> { if (appPause(it) == AppPause.None) 0 else 1 }.thenByDescending { opened[it.ref] ?: 0L }.thenBy { it.name.lowercase() })
     return pinned + rest
 }
 
-/** How many of `orderedApps` Home shows: the pinned ones and at most HomeLimits.apps more. */
+/** Whether a pause reaches an App: kept open while its automation is paused, stopped with it, or paused on its own. */
+fun isPausedApp(a: LabUnit) = appPause(a) != AppPause.None
+
+/**
+ * The Apps Home shows (Design-brief.md, "Apps", option D): `orderedApps` without the paused ones
+ * that are not pinned (the All Apps entry says those once), at most HomeLimits.apps, pins included.
+ */
 fun shownApps(units: List<LabUnit>, pins: List<Pin>, opened: Map<String, Long>): List<LabUnit> {
-    val all = orderedApps(units, pins, opened)
-    val pinned = pins.ofKind("unit").count { id -> all.any { pinId(it) == id } }
-    return all.take(pinned + HomeLimits.apps)
+    val pinned = pins.ofKind("unit").toSet()
+    return orderedApps(units, pins, opened).filter { !isPausedApp(it) || pinId(it) in pinned }.take(HomeLimits.apps)
+}
+
+/** What an App belongs to (the Mac says the same): its automation's name, else its area, else "On its own". */
+fun appBelongs(a: LabUnit, units: List<LabUnit>): String {
+    val owner = if (a.owner.isBlank()) null else units.firstOrNull { !it.isArchived && it.ref != a.ref && (it.slug == a.owner || it.id == a.owner || it.key == a.owner) }
+    return owner?.name?.takeIf { it.isNotBlank() } ?: a.area.trim().ifBlank { "On its own" }
+}
+
+/**
+ * The All Apps entry's second line (the Mac says the same): "Meme dashboard is paused",
+ * "Meme dashboard and Stitch board are paused", "4 Apps are paused", or "" when none is.
+ */
+fun pausedAppsLine(units: List<LabUnit>): String {
+    val names = units.filter { it.isApp && !it.isDraft && !it.isArchived && isPausedApp(it) }.map { it.name }.sortedBy { it.lowercase() }
+    return when (names.size) {
+        0 -> ""
+        1 -> "${names[0]} is paused"
+        2 -> "${names[0]} and ${names[1]} are paused"
+        else -> "${names.size} Apps are paused"
+    }
 }
 
 /** Every live automation in Home's order: pinned first, then failing, waiting on a failing one, the most recently active, and paused last. */
 fun orderedAutomations(units: List<LabUnit>, pins: List<Pin>): List<LabUnit> {
     val live = automations(units)
-    val pinned = pins.ofKind("unit").mapNotNull { id -> live.firstOrNull { pinId(it) == id } }
+    val pinned = pins.ofKind("unit").distinct().mapNotNull { id -> live.firstOrNull { pinId(it) == id } }
     fun rank(u: LabUnit) = when (unitTone(u)) { Tone.Bad -> 0; Tone.WaitingOn -> 1; Tone.Paused -> 3; else -> 2 }
     val rest = live.filter { u -> pinned.none { it.ref == u.ref } }.sortedWith(
         compareBy<LabUnit> { rank(it) }.thenByDescending { millis(pulseOf(it)?.at) ?: 0L }.thenBy { it.name.lowercase() })
     return pinned + rest
 }
 
-fun shownAutomations(units: List<LabUnit>, pins: List<Pin>): List<LabUnit> {
-    val all = orderedAutomations(units, pins)
-    val pinned = pins.ofKind("unit").count { id -> all.any { pinId(it) == id } }
-    return all.take(pinned + HomeLimits.automations)
-}
+/** The automations Home shows: `orderedAutomations`, at most HomeLimits.automations, pins included. */
+fun shownAutomations(units: List<LabUnit>, pins: List<Pin>): List<LabUnit> = orderedAutomations(units, pins).take(HomeLimits.automations)
 
 /** "2 more need you", "1 more needs you". */
 fun moreNeedWords(n: Int) = if (n == 1) "1 more needs you" else "$n more need you"
@@ -248,7 +274,17 @@ fun needCards(s: HomeState): List<List<SpecElement>> {
     return cards
 }
 
-/** An App's tile: its icon, its name, and its pause line. */
+/**
+ * An App's row on Home: its icon (with the pause mark when a pause reaches it), its name, what it
+ * belongs to, and the pin mark. A paused App is said once in the All Apps entry, so the row has
+ * no pause line and is not faded.
+ */
+private fun homeAppElement(u: LabUnit, units: List<LabUnit>, pinned: Boolean): SpecElement =
+    SpecElement(Role.App, text = u.name, fact = "app:${u.ref}", group = "apps", target = u.ref, act = Act.OpenApp,
+        tint = appTintIndex(u.slug.ifBlank { u.name }, appSlugs(units)), detail = appBelongs(u, units),
+        tone = if (isPausedApp(u)) Tone.Paused else Tone.Plain, pinned = pinned)
+
+/** An App's tile in the Apps view: its icon, its name, and its pause line. */
 private fun appElement(u: LabUnit, units: List<LabUnit>, group: String, fact: String = "app:${u.ref}"): SpecElement {
     val pause = appPause(u)
     return SpecElement(Role.App, text = u.name, fact = fact, group = group, target = u.ref, act = Act.OpenApp,
@@ -279,12 +315,14 @@ fun homeSpec(s: HomeState): Spec {
     cards.take(HomeLimits.needs).forEach { out += it }
     if (cards.size > HomeLimits.needs) out += entry(moreNeedWords(cards.size - HomeLimits.needs), "needs:more", "needs", "needs")
 
-    // Apps: pinned, then lately opened, then by name; the ones a pause reaches last.
+    // Apps: pinned, then lately opened, then by name; a paused one only when pinned. The entry
+    // says once which Apps are paused.
     val allApps = orderedApps(units, s.pins, s.opened)
+    val appPins = s.pins.ofKind("unit").toSet()
     out += SpecElement(Role.Section, text = "Apps", fact = "section:apps")
     if (allApps.isEmpty()) out += SpecElement(Role.Empty, text = "No apps yet", fact = "apps:none", group = "apps", tone = Tone.Muted)
-    shownApps(units, s.pins, s.opened).forEach { out += appElement(it, units, "apps") }
-    if (allApps.isNotEmpty()) out += entry("All Apps · ${allApps.size}", "apps:all", "apps", "apps")
+    shownApps(units, s.pins, s.opened).forEach { out += homeAppElement(it, units, pinId(it) in appPins) }
+    if (allApps.isNotEmpty()) out += entry("All Apps · ${allApps.size}", "apps:all", "apps", "apps").copy(detail = pausedAppsLine(units))
 
     // Automations: pinned, then failing, waiting, the most recently active, paused last.
     val live = automations(units)
@@ -305,11 +343,13 @@ fun homeSpec(s: HomeState): Spec {
     val knowledge = units.filter { it.isResource && !it.isArchived }.sortedBy { it.name.lowercase() }
     out += SpecElement(Role.Section, text = "Code and knowledge", fact = "section:code", place = Place.Deeper)
     if (s.projects.isEmpty() && knowledge.isEmpty()) out += SpecElement(Role.Empty, text = "No code or knowledge yet", fact = "code:none", place = Place.Deeper, group = "code", tone = Tone.Muted)
-    HomeCode.shown(s.projects, s.pins, s.now).forEach { p ->
+    // At most HomeLimits.code rows in all: the pinned and busy code first, then the knowledge.
+    val code = HomeCode.shown(s.projects, s.pins, s.now)
+    code.forEach { p ->
         out += SpecElement(Role.Row, text = p.name, fact = "project:${p.id}", place = Place.Deeper, detail = HomeCode.activity(p, s.now).orEmpty(), caption = "Code",
             group = "code", target = p.id, act = Act.OpenProject)
     }
-    knowledge.forEach { k ->
+    knowledge.take((HomeLimits.code - code.size).coerceAtLeast(0)).forEach { k ->
         out += SpecElement(Role.Row, text = k.name, fact = "knowledge:${k.ref}", place = Place.Deeper, detail = knowledgeLine(k, units), caption = "Knowledge",
             group = "code", target = k.ref, act = Act.OpenUnit)
     }

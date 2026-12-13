@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -195,13 +196,8 @@ fun HomeView(
                 if (e.role != Role.Section) { i++; continue }
                 val items = els.drop(i + 1).takeWhile { it.role in setOf(Role.App, Role.Row, Role.Empty, Role.Entry) && it.group != "not-live" }
                 Spacer(Modifier.height(Space.section))
-                if (e.fact == "section:apps") {
-                    Column(Modifier.testTag("home.apps")) {
-                        SectionLabel(e.text)
-                        if (items.any { it.role == Role.App }) AppsRow(items.filter { it.role == Role.App }, items.firstOrNull { it.role == Role.Entry }, ::act)
-                        else EmptyLine(items.first().text)
-                    }
-                } else {
+                if (e.fact == "section:apps") HomeApps(e.text, items, ::act)
+                else {
                     SectionLabel(e.text)
                     val rows = items.filter { it.role == Role.Row }
                     val all = items.firstOrNull { it.role == Role.Entry }
@@ -309,21 +305,53 @@ internal fun NeedCard(head: SpecElement, group: List<SpecElement>, act: (SpecEle
     }
 }
 
+/** Home's Apps (Design-brief.md, option D): one group of App rows, then the All Apps row with its paused line. */
 @Composable
-internal fun AppsRow(apps: List<SpecElement>, all: SpecElement?, act: (SpecElement) -> Unit) {
-    val c = Bench.colors
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.s20), horizontalArrangement = Arrangement.spacedBy(Space.s14)) {
-        apps.forEach { a -> AppTile(a) { act(a) } }
-        if (all != null) Column(
-            Modifier.width(Size.appIconLabel).clip(RoundedCornerShape(Bench.spec.radius.dp)).clickable { act(all) }.padding(vertical = Space.xxs).testTag("home.all.apps"),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(Modifier.size(Size.appIcon).clip(RoundedCornerShape(Bench.spec.radius.dp)).background(c.surface3), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = c.text, modifier = Modifier.size(Size.icon))
+private fun HomeApps(title: String, items: List<SpecElement>, act: (SpecElement) -> Unit) {
+    Column(Modifier.testTag("home.apps")) {
+        SectionLabel(title)
+        val apps = items.filter { it.role == Role.App }
+        val all = items.firstOrNull { it.role == Role.Entry }
+        if (apps.isEmpty() && all == null) EmptyLine(items.firstOrNull()?.text.orEmpty())
+        else InsetGroup {
+            apps.forEachIndexed { k, a ->
+                if (k > 0) RowDivider()
+                AppRow(a) { act(a) }
             }
-            Text(all.text, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = weightOf(all.type), color = c.accent, textAlign = TextAlign.Center, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s6 + Space.hair))
+            if (all != null) {
+                if (apps.isNotEmpty()) RowDivider()
+                AllRow(all.text, Modifier.testTag("home.all.apps"), line = all.detail) { act(all) }
+            }
         }
+    }
+}
+
+/** One App on Home: its 32pt icon (the pause mark on it when a pause reaches it), its name, what it belongs to, the pin mark, a chevron. */
+@Composable
+private fun AppRow(a: SpecElement, onClick: () -> Unit) {
+    val c = Bench.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = Size.row).clickable(onClick = onClick).padding(start = Space.lg, end = Space.s14, top = Space.md, bottom = Space.md).testTag("home.app"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            AppIcon(a.text, a.tint, Size.appIconRow, letter = Type.md)
+            if (a.tone == Tone.Paused) Box(Modifier.align(Alignment.TopEnd).offset(x = Space.xs, y = -Space.xs).clip(CircleShape).background(c.bg).padding(Space.hair)) {
+                Glyph(Tone.Paused, Size.iconXs)
+            }
+        }
+        Spacer(Modifier.width(Space.md))
+        Column(Modifier.weight(1f)) {
+            Text(a.text, fontSize = Type.lg, lineHeight = Leading.lg, fontWeight = weightOf(a.type), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (a.detail.isNotBlank()) Text(a.detail, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = Weight.regular, color = c.muted, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.hair))
+        }
+        if (a.pinned) {
+            Spacer(Modifier.width(Space.sm))
+            Icon(Icons.Outlined.PushPin, "Pinned", tint = c.muted, modifier = Modifier.size(Size.iconSm).testTag("home.app.pin"))
+        }
+        Spacer(Modifier.width(Space.sm))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = c.dotIdle, modifier = Modifier.size(Size.icon))
     }
 }
 
@@ -350,12 +378,16 @@ internal fun AppTile(a: SpecElement, onClick: () -> Unit) {
     }
 }
 
-/** The last row of a group: "All automations · 12", with a chevron. */
+/** The last row of a group: "All automations · 12", with a chevron; "All Apps · 12" may carry a line under it. */
 @Composable
-internal fun AllRow(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun AllRow(text: String, modifier: Modifier = Modifier, line: String = "", onClick: () -> Unit) {
     val c = Bench.colors
     Row(modifier.fillMaxWidth().heightIn(min = Size.button).clickable(onClick = onClick).padding(start = Space.lg, end = Space.s14, top = Space.md, bottom = Space.md), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, fontSize = Type.md, fontWeight = Weight.medium, color = c.accent, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(text, fontSize = Type.md, fontWeight = Weight.medium, color = c.accent)
+            if (line.isNotBlank()) Text(line, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = Weight.regular, color = c.muted, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.hair).testTag("home.apps.paused"))
+        }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = c.dotIdle, modifier = Modifier.size(Size.icon))
     }
 }
