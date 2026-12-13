@@ -8,6 +8,7 @@
 //   node server-go/conformance/run.mjs --update     # a change is meant: record Go's answers
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -567,7 +568,13 @@ const root = path.join(base, 'go', 'data');
 const repo = path.join(base, 'go', 'repo');
 fs.mkdirSync(root, { recursive: true });
 makeRepo(repo);
-const srv = await start('go', root, 5522);
+// A free port of its own, so two runs at once (two worktrees) never reach each other's server.
+const port = await new Promise((resolve, reject) => {
+  const probe = net.createServer();
+  probe.once('error', reject);
+  probe.listen(0, '127.0.0.1', () => { const p = probe.address().port; probe.close(() => resolve(p)); });
+});
+const srv = await start('go', root, port);
 let got;
 try {
   const steps = await scenario(srv, repo, root);
