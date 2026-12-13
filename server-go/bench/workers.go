@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"bench/server-go/tunnel"
 )
 
 const workerReadLimit = 32 * 1024 * 1024
@@ -39,6 +41,7 @@ type worker struct {
 	writeMu sync.Mutex
 	jobs    map[string]*jobWait
 	asks    map[string]chan *Obj // questions sent to the worker, waiting for its reply
+	tun     *tunnel.Mux          // byte tunnels to addresses on the worker (lab_tunnel.go)
 }
 
 // serviceInfo is a long-lived thing a worker holds for the pool: a booted simulator, an
@@ -302,6 +305,8 @@ func (w *Workers) Link(ws *websocket.Conn, row *Obj) {
 	defer cancel()
 	id := row.Str("id")
 	wk := &worker{id: id, info: O("name", row.Str("name"), "version", nil, "platform", row.Str("platform"), "labels", storedLabels(row), "slots", row.Num("slots")), conn: ws, ctx: ctx, jobs: map[string]*jobWait{}, asks: map[string]chan *Obj{}}
+	wk.tun = tunnel.NewMux(workerLink{wk})
+	defer wk.tun.Close() // a link that ends takes its tunnels with it
 	w.mu.Lock()
 	if old := w.live[id]; old != nil {
 		old.conn.Close(websocket.StatusNormalClosure, "Linked again")
@@ -336,9 +341,13 @@ func (w *Workers) Link(ws *websocket.Conn, row *Obj) {
 		w.svc.Emit("workers", nil)
 	}()
 	for {
-		_, raw, err := ws.Read(ctx)
+		typ, raw, err := ws.Read(ctx)
 		if err != nil {
 			return
+		}
+		if typ == websocket.MessageBinary {
+			wk.tun.HandleBinary(raw) // tunnel data; it never waits
+			continue
 		}
 		msg, ok := ParseJSON(string(raw)).(*Obj)
 		if !ok {
@@ -404,6 +413,8 @@ func (w *Workers) Link(ws *websocket.Conn, row *Obj) {
 			}
 			jw.done <- msg
 			close(jw.done)
+		case "tunnel_ready", "tunnel_error", "tunnel_close", "tunnel_ack":
+			wk.tun.HandleControl(msg.Str("type"), uint32(msg.Num("id")), int64(msg.Num("n")), msg.Str("error"))
 		case "ping":
 			wk.send(O("type", "pong"))
 		}
@@ -411,12 +422,24 @@ func (w *Workers) Link(ws *websocket.Conn, row *Obj) {
 }
 
 func (wk *worker) send(o *Obj) error {
+	return wk.write(websocket.MessageText, ToJSON(o))
+}
+
+// write sends one message on the link. Tunnel data comes here one frame at a time, so any
+// other message waits for at most one frame.
+func (wk *worker) write(typ websocket.MessageType, raw []byte) error {
 	wk.writeMu.Lock()
 	defer wk.writeMu.Unlock()
 	ctx, cancel := context.WithTimeout(wk.ctx, 10*time.Second)
 	defer cancel()
-	return wk.conn.Write(ctx, websocket.MessageText, ToJSON(o))
+	return wk.conn.Write(ctx, typ, raw)
 }
+
+// workerLink is the link as the tunnels see it.
+type workerLink struct{ wk *worker }
+
+func (l workerLink) Text(raw []byte) error     { return l.wk.write(websocket.MessageText, raw) }
+func (l workerLink) Binary(frame []byte) error { return l.wk.write(websocket.MessageBinary, frame) }
 
 // Send writes one message to a connected worker.
 func (w *Workers) Send(id string, msg *Obj) error {

@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"bench/server-go/tunnel"
 )
 
 // Version is what the worker tells the server it runs.
@@ -99,6 +101,7 @@ type Conn struct {
 	running map[string]*job
 	log     func(string, ...any)
 	parts   *Parts
+	tun     *tunnel.Mux // byte tunnels the server opens to parts on this machine (tunnel.go)
 }
 
 type job struct {
@@ -128,6 +131,7 @@ func DialWith(ctx context.Context, cfg Config, parts *Parts) (*Conn, error) {
 	}
 	ws.SetReadLimit(32 * 1024 * 1024)
 	c := &Conn{cfg: cfg, ws: ws, running: map[string]*job{}, log: func(string, ...any) {}, parts: parts}
+	c.tun = tunnel.NewMux(linkWriter{c})
 	parts.attach(c.send)
 	if err := c.send(map[string]any{"type": "hello", "name": cfg.Name, "version": Version,
 		"platform": cfg.Platform, "labels": cfg.Labels, "kinds": cfg.Kinds, "slots": cfg.Slots,
@@ -153,12 +157,24 @@ func (c *Conn) send(v any) error {
 	if err != nil {
 		return err
 	}
+	return c.write(websocket.MessageText, raw)
+}
+
+// write sends one message on the link. Tunnel data comes here one frame at a time, so any
+// other message waits for at most one frame.
+func (c *Conn) write(typ websocket.MessageType, raw []byte) error {
 	c.writeM.Lock()
 	defer c.writeM.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return c.ws.Write(ctx, websocket.MessageText, raw)
+	return c.ws.Write(ctx, typ, raw)
 }
+
+// linkWriter is the link as the tunnels see it.
+type linkWriter struct{ c *Conn }
+
+func (l linkWriter) Text(raw []byte) error     { return l.c.write(websocket.MessageText, raw) }
+func (l linkWriter) Binary(frame []byte) error { return l.c.write(websocket.MessageBinary, frame) }
 
 // Serve reads the server's messages until the link closes. Jobs run in their own goroutines,
 // so several may run at once when the slots allow.
@@ -175,10 +191,15 @@ func (c *Conn) Serve(ctx context.Context) error {
 			j.cancel()
 		}
 	}()
+	defer c.tun.Close() // a link that ends closes every tunnel and the connections behind them
 	for {
-		_, raw, err := c.ws.Read(ctx)
+		typ, raw, err := c.ws.Read(ctx)
 		if err != nil {
 			return err
+		}
+		if typ == websocket.MessageBinary {
+			c.tun.HandleBinary(raw)
+			continue
 		}
 		var msg map[string]any
 		if err := json.Unmarshal(raw, &msg); err != nil {
@@ -207,6 +228,12 @@ func (c *Conn) Serve(ctx context.Context) error {
 					c.send(reply)
 				}(msg)
 			}
+		case "tunnel_open":
+			go c.openTunnel(ctx, msg)
+		case "tunnel_close", "tunnel_ack", "tunnel_ready", "tunnel_error":
+			n, _ := msg["n"].(float64)
+			id, _ := msg["id"].(float64)
+			c.tun.HandleControl(str(msg["type"]), uint32(id), int64(n), str(msg["error"]))
 		case "ping":
 			c.send(map[string]any{"type": "pong"})
 		case "pong":
@@ -216,6 +243,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 
 // Close ends the link.
 func (c *Conn) Close() {
+	c.tun.Close()
 	c.ws.Close(websocket.StatusNormalClosure, "")
 }
 
