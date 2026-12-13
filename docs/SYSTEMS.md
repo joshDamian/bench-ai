@@ -414,6 +414,33 @@ Each phase ships on its own and leaves the lab working.
 5. Operators, types and workers. Operator agents that wake on events and write what they learn back into the runbook, the type library, and the native and launchd runners for workers and the Mac.
 6. Money Systems take-over. The Hyperliquid trader, the meme hunter and both FX nodes, each after its promises have held for 7 days under observation.
 
+## 14a. Phase 5 design (2026-12-13)
+
+Decisions that turn phase 5 into code. Three pieces, built separately: operators, types, and runners on workers.
+
+### Operators
+
+- **Waking.** An operator wakes on the events its manifest lists in `operator.wake`: `promise_broken`, `promise_at_risk`, `part_crashed`, `part_failed`, `takeover_failed` and `dependency_broken` (a Unit it `uses` broke a promise). With `operator.on: true` and no list, it wakes on `promise_broken` and `part_crashed`. It wakes only for a live Unit that is not paused or archived.
+- **One at a time.** A Unit has at most one open operator session. An event that arrives while one is open is sent into it as a new message, not a new session. Events within 60 seconds of each other wake one session.
+- **Limits.** The Unit's `budget` (money and tokens a day) is the hard cap. With no budget, an operator wakes at most once in 30 minutes and six times a day per Unit. A wake that is refused records `operator.skipped` with why, and so does a wake with no model ready.
+- **The session.** It is a normal session linked to the Unit (`unitId`), so it starts from the Unit's runbook, promises and events (section 12), with `started_by` = `operator` and a title from what woke it. Its first message says what happened, links the event (`caused_by`), and gives the rules: read the runbook first, act through the tools, record what you learn.
+- **Authority.** Tools in an operator session act as actor kind `operator`, id = the Unit's id. The gate treats an operator like an agent: restart and manifest changes follow the Unit's policy, and a part that spends always asks.
+- **Writing back.** A tool, `runbook_note`, and `POST /api/v1/units/:id/runbook/notes` append a dated entry to the Unit's runbook under `## Log`, committed with the operator as author. A Unit whose manifest names no runbook uses `.bench/runbooks/<slug>.md` in its repository, and reading the runbook falls back to the same path. A note is not a manifest change, so it needs no approval.
+- **Bench enforces it.** When an operator session stops working and it acted through the gate, or was woken by a broken promise, without writing a note, Bench sends it one more message asking for the note. If it still writes none, Bench records `operator.unrecorded`, which notifies the person.
+- **Events.** `operator.woke` (caused by the waking event), `operator.acted`, `operator.noted`, `operator.skipped`, `operator.unrecorded`.
+
+### Types
+
+- **Creating from a type.** `POST /api/v1/units` and the `unit_create` tool take a project, a slug, a name, a kind, an area, a type (`name@version`) and its inputs. They write a draft manifest at `.bench/units/<slug>.yaml` with the type's promises and parts layout, the inputs filled in, and a runbook at `.bench/runbooks/<slug>.md` made from the type's outline. The write goes through the gate as `unit_create` and is committed.
+- **Inheriting.** A Unit with a type has the type's promises unless it declares a promise with the same key, which replaces it. The type's version is pinned, so a new version changes nothing until a Unit names it.
+
+### Runners on workers
+
+- **Native runner.** A built-in supervisor for machines without an init system: it starts each part in its own process group, restarts it with backoff from 1 second to 60 seconds, writes its output to a log file, and keeps a pid file, so it takes the process back after a restart of Bench or the worker.
+- **launchd runner.** On a Mac, a part is a generated plist in `~/Library/LaunchAgents/bench.<unit>.<part>.plist`, loaded with `launchctl bootstrap gui/<uid>`; schedules use `StartInterval` or `StartCalendarInterval`; logs go to `~/Library/Logs/Bench/`.
+- **Placement.** A part pinned with `on:` runs on that machine; a part with `needs:` runs on a connected worker that has every label; anything else runs on the server. A placed part stays where it is; it moves only when `move_after` is set and the machine has been gone that long.
+- **The worker's supervisor.** The server sends each worker the specs of the parts placed on it over the worker link; the worker reconciles them with its runner (launchd on a Mac, systemd where it has one, native otherwise) and reports each part's state back, which the server records as it does for its own parts. Checks of a placed part (`up`, `http`, `fresh`, `silence`, `metric`, `script`) run on that worker, and their results come back the same way.
+
 ## 15. Decisions on the open questions (Joshua, 2026-12-12)
 
 1. Secrets: files now, a store later. Keys stay as files with mode 0600, and a manifest names them with `secret_files:`. An encrypted Bench store comes in a later phase. Services can start even when Bench is down.
