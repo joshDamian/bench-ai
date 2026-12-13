@@ -36,6 +36,15 @@ data class LabPartState(
     val pid: Long? = null,
     val since: String? = null,
     val checked_at: String? = null,
+    /** A job's last run: its exit code, the end of its output when it failed, when it began and ended. */
+    val last_exit: Int? = null,
+    val tail: String? = null,
+    val started_at: String? = null,
+    val ended_at: String? = null,
+    /** An agent's runs: when the last began, how it ended ("ok" or "failed"), when the next is due. */
+    val last_run: String? = null,
+    val last_result: String? = null,
+    val next_run: String? = null,
 )
 
 @Serializable
@@ -51,11 +60,24 @@ data class LabPart(
     val state: LabPartState? = null,
     /** A human name for the job, from its file; the key is the fallback. */
     val title: String? = null,
+    /** An agent's: what it is asked each run, the event that starts it, the model it names. */
+    val prompt: String? = null,
+    val wake: String? = null,
+    val model: String? = null,
 ) {
     /** The job's name on screen: its title, else its key with a capital. */
     val label get() = title?.trim()?.takeIf { it.isNotEmpty() } ?: name.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
     val isUp get() = state?.status == "up"
-    val isDown get() = state?.status == "down"
+    /** A job that should run and does not. An agent that is down is held, which is not a fault. */
+    val isDown get() = state?.status == "down" && !isAgent
+    /** A Claude run the automation owns, on a schedule or an event. */
+    val isAgent get() = kind == "agent"
+    /** A one-off command that ends on its own: done or failed. */
+    val isOneOff get() = kind == "job"
+    /** An agent held by the person or by a pause: no new run starts. */
+    val isHeld get() = isAgent && state?.status == "down"
+    /** A one-off that ended with an error, or an agent whose last run failed. */
+    val isFailed get() = state?.status == "failed" || (isAgent && state?.status == "idle" && state.last_result == "failed")
     /** Bench only watches it: it runs outside Bench and Bench cannot restart it. */
     val isWatched get() = kind == "observed"
     val spendsMoney get() = spends == "money"
@@ -140,6 +162,8 @@ data class LabUnit(
     val paused: LabPause? = null,
     /** One line beside the name, made by the server: the latest sign of work, or what is wrong. */
     val pulse: LabPulse? = null,
+    /** Set while it is fine itself but something it uses is failing: who it waits on. */
+    val waiting_on: List<LabWaitRef> = emptyList(),
 ) {
     /** The exact address the API takes: the id when it has one, else the slug. */
     val ref get() = id.ifBlank { slug }
@@ -149,6 +173,14 @@ data class LabUnit(
     val isArchived get() = stage == "archived"
     val isResource get() = kind == "resource"
     val isSystem get() = kind == "system"
+    /** Fine itself, but a live automation it uses is failing (the server's "degraded"). */
+    val isWaiting get() = state == "degraded" && !isPaused && !isDraft && !isArchived
+}
+
+/** An automation another one waits on while it is failing. */
+@Serializable
+data class LabWaitRef(val id: String = "", val slug: String = "", val name: String = "") {
+    val ref get() = id.ifBlank { slug }
 }
 
 /** GET /api/v1/units: "Book reconciled" at a time, or "Nothing new" since a time, with the

@@ -1,7 +1,17 @@
 package ai.bench.app.ui.lab
 
+import ai.bench.app.data.LabEvent
+import ai.bench.app.data.LabPart
+import ai.bench.app.data.LabPartState
+import ai.bench.app.data.LabPulse
+import ai.bench.app.data.LabStore
+import ai.bench.app.data.LabUnit
+import ai.bench.app.data.LabWaitRef
 import ai.bench.app.data.ServerClock
 import ai.bench.app.data.Session
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import ai.bench.app.data.UnitContextSummary
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -18,6 +28,102 @@ object LabPreview {
     fun active(context: Context) = on && (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     fun isPreview(id: String) = id.startsWith(PREFIX)
     const val PREFIX = "preview-"
+
+    /** Lays the made-up states over the lab while preview is on (and only in a debug build). */
+    fun install(context: Context) {
+        val on = active(context)
+        LabStore.preview = if (on) ::previewUnit else null
+        LabStore.previewEvents = if (on) ::previewEvents else null
+        LabStore.previewLab = if (on) ::previewLab else null
+    }
+}
+
+/** The automation the preview turns into one that waits: it uses the really failing Meme hunter. */
+const val PREVIEW_WAITER = "hyperliquid-trader"
+
+/**
+ * The same made-up states as the Mac's (DevPreview.swift): Hyperliquid trader waits on Meme
+ * hunter, and has an agent that runs every 15 minutes, one that runs when something it uses
+ * fails, and a one-off that failed with exit code 3.
+ */
+fun previewUnit(u: LabUnit): LabUnit {
+    if (u.slug != PREVIEW_WAITER || u.isPaused || u.isDraft) return u
+    val tail = listOf(
+        "Backfilling prices from 2026-11-01",
+        "Fetched 2,880 candles for BTC",
+        "Fetched 2,880 candles for ETH",
+        "Fetching candles for SOL",
+        "Error: the exchange answered 429 Too Many Requests",
+        "Gave up after 5 tries",
+    ).joinToString("\n")
+    val made = listOf(
+        LabPart(name = "review", kind = "agent", title = "Morning review", every = "15m", prompt = "Look over the book and say what changed.",
+            state = LabPartState(status = "idle", detail = "", last_run = ago(3), last_result = "ok", ended_at = ago(1), next_run = ago(-12))),
+        LabPart(name = "fixer", kind = "agent", title = "Fixer", wake = "dependency_broken", prompt = "Find out what broke and say what to do.",
+            state = LabPartState(status = "idle", detail = "")),
+        LabPart(name = "backfill", kind = "job", title = "Backfill prices",
+            state = LabPartState(status = "failed", detail = "", last_exit = 3, tail = tail, started_at = ago(46), ended_at = ago(40))),
+    )
+    return u.copy(
+        state = "degraded", attention = 2,
+        waiting_on = listOf(LabWaitRef(slug = "meme-hunter", name = "Meme hunter")),
+        pulse = LabPulse("failing", "Waiting on Meme hunter", since = ago(60 * 24 * 13)),
+        parts = u.parts.filter { p -> made.none { it.name == p.name } } + made,
+    )
+}
+
+/** A whole made-up lab, shaped like the test server's, for a device that cannot reach it. */
+fun previewLab(): List<LabUnit> {
+    fun check(name: String, says: String, state: String, since: Long) = ai.bench.app.data.LabPromise(name = name, says = says, severity = "high",
+        state = ai.bench.app.data.LabPromiseState(state = state, since = ago(since), checked_at = ago(1)))
+    fun part(name: String, title: String?, status: String, every: String? = null, kind: String = "observed") =
+        LabPart(name = name, kind = kind, title = title, every = every, state = LabPartState(status = status, since = ago(60 * 30)))
+    fun sys(slug: String, name: String, area: String, purpose: String, pulse: LabPulse?, state: String, promises: List<ai.bench.app.data.LabPromise>, parts: List<LabPart>, stage: String = "live") =
+        LabUnit(id = slug, slug = slug, kind = "system", stage = stage, name = name, area = area, purpose = purpose, state = state, pulse = pulse, promises = promises, parts = parts)
+    val stream = "The launch stream wrote to its log in the last 15 minutes"
+    return listOf(
+        sys("meme-hunter", "Meme hunter", "Money", "Scans meme launches, grades public callers and trades small under written rules.",
+            LabPulse("failing", "Nothing new", at = ago(60 * 24 * 13), promise = stream), "broken",
+            listOf(check("stream-alive", stream, "broken", 60 * 24 * 13), check("scanning", "The scanner ran in the last 10 minutes", "kept", 60 * 16)),
+            listOf(part("tick", "Scanner", "up", "2m"), part("stream", null, "down"))),
+        sys("hyperliquid-trader", "Hyperliquid trader", "Money", "Trades the Hyperliquid book under written limits and reconciles it every few minutes.",
+            LabPulse("ok", "Book reconciled", at = ago(2)), "kept",
+            listOf(check("book", "The book was reconciled in the last 15 minutes", "kept", 60 * 20)), listOf(part("trader", "Trader", "up", "5m"))),
+        sys("research-manager", "Research manager", "Work", "Keeps the research goals moving.", LabPulse("ok", "Goals checked", at = ago(8)), "kept",
+            listOf(check("goals", "The goals were checked in the last hour", "kept", 60 * 5)), listOf(part("goals", "Goals", "up", "1h"))),
+        sys("melee-farm", "Melee farm", "Work", "Runs the melee rounds.", LabPulse("ok", "Round ran", at = ago(50)), "kept",
+            listOf(check("round", "A round ran in the last 2 hours", "kept", 60 * 9)), listOf(part("round", "Round", "up", "1h"))),
+        sys("delphi-agent", "Delphi agent", "Work", "Answers forecasting questions.", null, "unknown", emptyList(), emptyList(), stage = "draft"),
+        LabUnit(id = "vault", slug = "vault", kind = "app", stage = "live", name = "Vault", state = "kept"),
+        LabUnit(id = "meme-dashboard", slug = "meme-dashboard", kind = "app", stage = "live", name = "Meme dashboard", owner = "meme-hunter", state = "kept"),
+        LabUnit(id = "trading-kb", slug = "trading-kb", kind = "resource", stage = "live", name = "Trading knowledge base", state = "unknown"),
+    )
+}
+
+/** Made-up history for the waiting automation: a skipped run, the wait, a failed one-off, a quiet day. */
+fun previewEvents(ref: String, list: List<LabEvent>): List<LabEvent> {
+    if (ref != PREVIEW_WAITER && list.none { it.unit_id.contains(PREVIEW_WAITER) }) return list
+    fun ev(id: Long, min: Long, kind: String, part: String = "", actor: String = "supervisor", data: Map<String, Any> = emptyMap()) = LabEvent(
+        id = -id, at = ago(min), kind = kind, part = part, actor_kind = actor,
+        data = buildJsonObject {
+            data.forEach { (k, v) ->
+                when (v) {
+                    is Number -> put(k, JsonPrimitive(v))
+                    is String -> put(k, JsonPrimitive(v))
+                    is List<*> -> put(k, JsonArray(v.map { n -> buildJsonObject { put("name", JsonPrimitive(n.toString())) } }))
+                    is Map<*, *> -> put(k, buildJsonObject { v.forEach { (a, b) -> put(a.toString(), JsonPrimitive(b as Number)) } })
+                }
+            }
+        })
+    val made = listOf(
+        ev(1, 3, "part.done", "review", "schedule"),
+        ev(2, 18, "part.skipped", "review", "schedule", mapOf("reason" to "Hyperliquid trader has spent \$5 of its \$5 daily cap today.")),
+        ev(3, 40, "part.failed", "backfill", data = mapOf("exit_code" to 3)),
+        ev(4, 60 * 5, "unit.degraded", data = mapOf("waiting_on" to listOf("Meme hunter"))),
+        ev(5, 60 * 24 * 190, "events.summary", data = mapOf("total" to 12, "counts" to mapOf("part.started" to 8, "promise.kept" to 4))),
+        ev(6, 60 * 24 * 191, "events.summary", data = mapOf("total" to 40, "counts" to mapOf("part.started" to 30, "promise.broken" to 2, "promise.kept" to 8))),
+    )
+    return (made + list).sortedByDescending { it.at }
 }
 
 private fun ago(min: Long) = Instant.ofEpochMilli(ServerClock.now() - min * 60_000).toString()

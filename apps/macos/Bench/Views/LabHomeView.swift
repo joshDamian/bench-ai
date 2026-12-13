@@ -374,7 +374,7 @@ struct AutomationCard: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                 Text(e.badge ?? "")
                     .font(.bench(TypeScale.sm, .regular))
-                    .foregroundStyle(e.tone == .bad ? theme.colors.bad : theme.colors.text.opacity(0.88))
+                    .foregroundStyle(e.tone == .bad ? theme.colors.bad : e.tone == .warn ? theme.colors.warn : theme.colors.text.opacity(0.88))
                     .lineLimit(1)
                 Spacer(minLength: Space.sm)
                 if let t = e.trailing { Text(t).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).fixedSize() }

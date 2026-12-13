@@ -77,13 +77,26 @@ struct LabPartState: Decodable, Hashable {
     var pid: Int64?
     var since: String?
     var checkedAt: String?
+    /// A one-off's last run: its exit code, the end of its output when it failed, when it began and ended.
+    var lastExit: Int?
+    var tail: String?
+    var startedAt: String?
+    var endedAt: String?
+    /// An agent's runs: when the last began, how it ended ("ok" or "failed"), when the next is due.
+    var lastRun: String?
+    var lastResult: String?
+    var nextRun: String?
 
-    init(status: String = "unknown", detail: String = "", pid: Int64? = nil, since: String? = nil, checkedAt: String? = nil) {
+    init(status: String = "unknown", detail: String = "", pid: Int64? = nil, since: String? = nil, checkedAt: String? = nil,
+         lastExit: Int? = nil, tail: String? = nil, startedAt: String? = nil, endedAt: String? = nil,
+         lastRun: String? = nil, lastResult: String? = nil, nextRun: String? = nil) {
         self.status = status
         self.detail = detail
         self.pid = pid
         self.since = since
         self.checkedAt = checkedAt
+        self.lastExit = lastExit; self.tail = tail; self.startedAt = startedAt; self.endedAt = endedAt
+        self.lastRun = lastRun; self.lastResult = lastResult; self.nextRun = nextRun
     }
 
     init(from d: Decoder) throws {
@@ -93,8 +106,18 @@ struct LabPartState: Decodable, Hashable {
         pid = try? c.decodeIfPresent(Int64.self, forKey: .pid)
         since = try? c.decodeIfPresent(String.self, forKey: .since)
         checkedAt = try? c.decodeIfPresent(String.self, forKey: .checkedAt)
+        lastExit = (try? c.decodeIfPresent(Double.self, forKey: .lastExit)).map { Int($0) }
+        tail = try? c.decodeIfPresent(String.self, forKey: .tail)
+        startedAt = try? c.decodeIfPresent(String.self, forKey: .startedAt)
+        endedAt = try? c.decodeIfPresent(String.self, forKey: .endedAt)
+        lastRun = try? c.decodeIfPresent(String.self, forKey: .lastRun)
+        lastResult = try? c.decodeIfPresent(String.self, forKey: .lastResult)
+        nextRun = try? c.decodeIfPresent(String.self, forKey: .nextRun)
     }
-    enum CodingKeys: String, CodingKey { case status, detail, pid, since, checkedAt = "checked_at" }
+    enum CodingKeys: String, CodingKey {
+        case status, detail, pid, since, tail, checkedAt = "checked_at", lastExit = "last_exit", startedAt = "started_at", endedAt = "ended_at"
+        case lastRun = "last_run", lastResult = "last_result", nextRun = "next_run"
+    }
 }
 
 struct LabPart: Decodable, Hashable, Identifiable {
@@ -109,11 +132,17 @@ struct LabPart: Decodable, Hashable, Identifiable {
     var state: LabPartState?
     /// A human job name from the manifest, when it has one.
     var title: String?
+    /// An agent's: what it is asked each run, the event that starts it, the model it names.
+    var prompt: String?
+    var wake: String?
+    var model: String?
     var id: String { name }
 
     init(name: String = "", kind: String = "", says: String = "", every: String? = nil, cron: String? = nil,
-         listen: String? = nil, port: Int? = nil, spends: String? = nil, state: LabPartState? = nil, title: String? = nil) {
+         listen: String? = nil, port: Int? = nil, spends: String? = nil, state: LabPartState? = nil, title: String? = nil,
+         prompt: String? = nil, wake: String? = nil, model: String? = nil) {
         self.title = title
+        self.prompt = prompt; self.wake = wake; self.model = model
         self.name = name
         self.kind = kind
         self.says = says
@@ -125,7 +154,7 @@ struct LabPart: Decodable, Hashable, Identifiable {
         self.state = state
     }
 
-    enum CodingKeys: String, CodingKey { case name, kind, says, every, cron, listen, port, spends, state, title }
+    enum CodingKeys: String, CodingKey { case name, kind, says, every, cron, listen, port, spends, state, title, prompt, wake, model }
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -139,6 +168,34 @@ struct LabPart: Decodable, Hashable, Identifiable {
         spends = try? c.decodeIfPresent(String.self, forKey: .spends)
         state = try? c.decodeIfPresent(LabPartState.self, forKey: .state)
         title = try? c.decodeIfPresent(String.self, forKey: .title)
+        prompt = try? c.decodeIfPresent(String.self, forKey: .prompt)
+        wake = try? c.decodeIfPresent(String.self, forKey: .wake)
+        model = try? c.decodeIfPresent(String.self, forKey: .model)
+    }
+
+    /// A Claude run the automation owns, on a schedule or an event.
+    var isAgent: Bool { kind == "agent" }
+    /// A one-off command that ends on its own: done or failed.
+    var isOneOff: Bool { kind == "job" }
+    /// An agent held by the person or by a pause: no new run starts. Not a fault.
+    var isHeld: Bool { isAgent && state?.status == "down" }
+    /// A job that should run and does not. A held agent is not one.
+    var isStopped: Bool { state?.status == "down" && !isAgent }
+    /// A one-off that ended with an error, or an agent whose last run failed.
+    var isFailed: Bool { state?.status == "failed" || (isAgent && state?.status == "idle" && state?.lastResult == "failed") }
+}
+
+/// An automation another waits on while it is failing (`waiting_on`).
+struct LabWaitRef: Decodable, Hashable {
+    var id = ""
+    var slug = ""
+    var name = ""
+    var ref: String { id.isEmpty ? slug : id }
+    init(id: String = "", slug: String = "", name: String = "") { self.id = id; self.slug = slug; self.name = name }
+    enum CodingKeys: String, CodingKey { case id, slug, name }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = c.value(.id, ""); slug = c.value(.slug, ""); name = c.value(.name, "")
     }
 }
 
@@ -345,6 +402,8 @@ struct LabUnit: Decodable, Hashable, Identifiable {
     var pulse: LabPulse?
     /// When the manifest was first indexed, for "Created" on a page.
     var createdAt = ""
+    /// Set while it is fine itself but something it uses is failing: who it waits on.
+    var waitingOn: [LabWaitRef] = []
 
     /// The exact address the API takes: the id when it has one, else the slug.
     var ref: String { id.isEmpty ? slug : id }
@@ -355,6 +414,7 @@ struct LabUnit: Decodable, Hashable, Identifiable {
         case id, slug, key, kind, stage, name, purpose, type, area, owner, root, project, path,
              commit, state, valid, attention, problems, counts, declared, manifest, parts, promises, links, paused, pulse
         case gitHash = "git_hash"
+        case waitingOn = "waiting_on"
         case createdAt = "created_at"
         case indexedAt = "indexed_at"
     }
@@ -390,9 +450,12 @@ struct LabUnit: Decodable, Hashable, Identifiable {
         paused = try? c.decodeIfPresent(LabPause.self, forKey: .paused)
         pulse = try? c.decodeIfPresent(LabPulse.self, forKey: .pulse)
         createdAt = c.value(.createdAt, "")
+        waitingOn = c.value(.waitingOn, [])
     }
 
     var isPaused: Bool { paused != nil }
+    /// Fine itself, but a live automation it uses is failing (the server's "degraded").
+    var isWaiting: Bool { state == "degraded" && !isPaused && !isDraft && !isArchived }
     var isArchived: Bool { stage == "archived" }
 
     /// A list entry has no manifest; the detail does. Used to paint a page before the read.
@@ -488,6 +551,8 @@ struct LabEvents: Decodable {
     var nextBefore: Int64?
 
     enum CodingKeys: String, CodingKey { case events, nextBefore = "next_before" }
+
+    init(events: [LabEvent] = [], nextBefore: Int64? = nil) { self.events = events; self.nextBefore = nextBefore }
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)

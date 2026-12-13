@@ -13,12 +13,13 @@ enum Fixture {
     /// What the server really says about a provider that is not signed in: never for the screen.
     static let rawReason = "Not logged in: run CLAUDE_CONFIG_DIR=~/.claude claude, then /login"
     /// Raw server text the coordinator's review found, checked in every state of every walk.
-    static let leaks = ["CLAUDE_CONFIG_DIR", "/login", "run ", "=", "~/"]
+    static let leaks = ["CLAUDE_CONFIG_DIR", "/login", "run ", "=", "~/", "degraded", "Degraded", "agent part", "job part", "events.summary", "part.", "unit."]
 
     static func leaked(_ spec: ScreenSpec) -> [String] {
         spec.elements.flatMap { e in e.words.flatMap { w in leaks.filter { w.contains($0) }.map { "\(spec.screen) \(e.id): '\($0)' in \"\(w)\"" } } }
     }
-    enum Health: CaseIterable { case ok, failing, unknown }
+    /// `waiting`: its own checks pass, but an automation it uses (Vault) is failing (the server's "degraded").
+    enum Health: CaseIterable { case ok, failing, unknown, waiting }
     enum Conversation: CaseIterable { case none, running, waiting, done, closed }
     enum Provider: CaseIterable { case ready, fallback, none }
 
@@ -39,7 +40,7 @@ enum Fixture {
         u.parts = [scan, trade, stream]
         let st: String
         switch health {
-        case .ok: st = "kept"
+        case .ok, .waiting: st = "kept"
         case .failing: st = "broken"
         case .unknown: st = "unknown"
         }
@@ -51,6 +52,13 @@ enum Fixture {
         ]
         u.state = st
         switch health {
+        case .waiting:
+            // The server marks only a live, unpaused automation as waiting.
+            if live && !paused {
+                u.state = "degraded"
+                u.waitingOn = [LabWaitRef(id: "vault-keeper", slug: "vault-keeper", name: "Vault")]
+                u.pulse = LabPulse(state: "failing", text: "Waiting on Vault", since: ago(60 * 5))
+            }
         case .ok: u.pulse = LabPulse(state: "ok", text: "Scanner ran", at: ago(3))
         case .failing: u.pulse = LabPulse(state: "failing", text: "Nothing new", at: ago(60 * 24 * 13), promise: u.promises[0].says)
         case .unknown: u.pulse = nil
@@ -142,7 +150,7 @@ final class HomeSpecTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(states, 3 * 2 * 2 * 2 * 2 * 2 * 3 * 2 * 2)
+        XCTAssertEqual(states, 4 * 2 * 2 * 2 * 2 * 2 * 3 * 2 * 2)
     }
 
     private func check(health: Fixture.Health, live: Bool, paused: Bool, full: Bool, gate: Bool, ask: Bool,
@@ -205,6 +213,16 @@ final class HomeSpecTests: XCTestCase {
         let autos = spec.items("automations").filter { $0.role == .row }
         if full && failing { XCTAssertEqual(autos.first?.id, "auto:meme", "\(label): worst first") }
         if live && paused { XCTAssertEqual(spec.element("auto:meme")?.glyph, .paused) }
+        // Waiting: no card of its own (the failing one has it); its row says what it waits on, in attention order.
+        if health == .waiting && live && !paused {
+            XCTAssertNil(spec.element("need:meme"), label)
+            XCTAssertEqual(spec.element("auto:meme")?.badge, "Waiting on Vault", label)
+            XCTAssertEqual(spec.element("auto:meme")?.tone, .warn, label)
+            XCTAssertEqual(spec.element("auto:meme")?.glyph, .linked, label)
+            if full { XCTAssertEqual(autos.first?.id, "auto:meme", "\(label): before the passing ones") }
+        } else {
+            XCTAssertFalse(spec.elements.contains { $0.glyph == .linked }, label)
+        }
 
         // R6: one primary action, Start; Start is off when nothing can run.
         XCTAssertEqual(spec.primary.map(\.text), ["Start"], label)
@@ -244,7 +262,7 @@ final class SystemSpecTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(states, 3 * 2 * 2 * 5 * 2 * 3)
+        XCTAssertEqual(states, 4 * 2 * 2 * 5 * 2 * 3)
     }
 
     private func check(health: Fixture.Health, live: Bool, paused: Bool, convo: Fixture.Conversation, full: Bool, provider: Fixture.Provider) {
@@ -318,6 +336,15 @@ final class SystemSpecTests: XCTestCase {
             XCTAssertEqual(spec.element("cause")?.text, "Its launch stream job has stopped. The job runs outside Bench, so Bench cannot restart it.")
             XCTAssertEqual(spec.element("check:stream-alive")?.secondary, ["Nothing new for 13 days"], "the evidence, on the check")
             XCTAssertEqual(spec.all(.suggestion).first?.text, "Why is the launch stream silent?")
+        } else if h == .waiting {
+            // Calm, said once, with the way to the fix.
+            XCTAssertEqual(spec.element("state")?.text, "Waiting on Vault", label)
+            XCTAssertEqual(spec.element("state")?.tone, .warn, label)
+            XCTAssertEqual(spec.element("state")?.glyph, .linked, label)
+            XCTAssertEqual(spec.element("cause")?.text, "Vault, which it uses, is failing.", label)
+            XCTAssertEqual(spec.element("cause")?.target, "unit:vault-keeper", label)
+            XCTAssertEqual(spec.all(.suggestion).first?.text, "What does it do while Vault is failing?", label)
+            XCTAssertFalse(spec.elements.contains { $0.tone == .bad && $0.role != .menuItem && $0.role != .action }, "\(label): nothing red")
         } else {
             XCTAssertNil(spec.element("cause"))
         }
@@ -594,5 +621,115 @@ final class ReviewFixesTests: XCTestCase {
         let obj = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
         let forms = (obj?["r2_runtime"] as? [String: Any])?["forms"] as? [String] ?? []
         XCTAssertEqual(Set(forms), Set(SpecRules.runtimeForms), "SpecRules.runtimeForms is out of date with .bench/ui-terms.json")
+    }
+}
+
+
+final class NewStatesTests: XCTestCase {
+    private func agent(_ status: String, _ result: String? = nil, ran: Double? = 3, every: String? = "15m", cron: String? = nil, wake: String? = nil) -> LabPart {
+        LabPart(name: "review", kind: "agent", every: every, cron: cron,
+                state: LabPartState(status: status, detail: "Last ran at 09:38; it ended well.", lastRun: ran.map { ago($0) }, lastResult: result, nextRun: ago(-12)),
+                title: "Morning review", prompt: "Look over the book.", wake: wake, model: "sonnet")
+    }
+    private func oneOff(_ status: String, _ exit: Int? = nil) -> LabPart {
+        LabPart(name: "backfill", kind: "job",
+                state: LabPartState(status: status, lastExit: exit, tail: status == "failed" ? "Error: trading/logs/x.log\nGave up" : nil, startedAt: ago(46), endedAt: ago(40)),
+                title: "Backfill prices")
+    }
+
+    /// Every kind of job in each of its states: the same words as the phone (ScreenSpecTest.kt), the tone, and the rules.
+    func testEveryJobKindAndStateIsSaidPlainly() {
+        let cases: [(LabPart, String, String, SpecTone, Bool)] = [
+            (agent("idle", "ok"), "Runs every 15 minutes", "Last ran 3m ago, ended well", .plain, false),
+            (agent("idle", "failed"), "Runs every 15 minutes", "Last ran 3m ago, failed", .bad, false),
+            (agent("idle", nil, ran: nil), "Runs every 15 minutes", "Not run yet", .plain, false),
+            (agent("up", "ok"), "Runs every 15 minutes", "Running now", .plain, false),
+            (agent("down", "ok"), "Runs every 15 minutes", "Held", .muted, false),
+            (agent("idle", "ok", every: nil, wake: "promise_broken"), "Runs when a check fails", "Last ran 3m ago, ended well", .plain, false),
+            (agent("idle", "ok", every: nil, wake: "dependency_broken"), "Runs when something it uses fails", "Last ran 3m ago, ended well", .plain, false),
+            (agent("idle", "ok", every: nil, cron: "0 6 * * *"), "Runs daily at 06:00", "Last ran 3m ago, ended well", .plain, false),
+            (agent("idle", "ok", every: "1h"), "Runs every hour", "Last ran 3m ago, ended well", .plain, false),
+            (oneOff("up"), "Runs once", "Running", .plain, false),
+            (oneOff("done", 0), "Runs once", "Done", .plain, false),
+            (oneOff("failed", 3), "Runs once", "Failed (exit 3)", .bad, false),
+            (oneOff("failed"), "Runs once", "Failed", .bad, false),
+            (LabPart(name: "stream", kind: "service", state: LabPartState(status: "up")), "Always on", "Running", .plain, false),
+            (LabPart(name: "stream", kind: "service", state: LabPartState(status: "down")), "Always on", "Stopped", .bad, true),
+        ]
+        var walked = 0
+        for (p, rhythm, status, tone, problem) in cases {
+            for paused in [false, true] {
+                for health in [Fixture.Health.ok, .waiting] {
+                    var u = Fixture.unit("Meme hunter", slug: "meme", health: health, paused: paused)
+                    u.parts = u.parts.filter { $0.name != "stream" } + [p]
+                    let label = "\(p.kind) \(p.state?.status ?? "") \(status) paused=\(paused) \(health)"
+                    XCTAssertEqual(partRhythm(p), rhythm, label)
+                    XCTAssertEqual(partStatus(p, now: now), status, label)
+                    let spec = SystemSpec.of(SystemInput(unit: u, choice: Fixture.choice(.ready), now: now))
+                    let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
+                    XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
+                    let row = spec.element("job:\(p.name)")
+                    XCTAssertEqual(row?.text, jobTitle(p), label)
+                    XCTAssertEqual(row?.trailing, status, label)
+                    XCTAssertEqual(row?.secondary.first, rhythm, label)
+                    XCTAssertEqual(row?.tone, tone, label)
+                    // Only a failed one-off opens its output, and the output is never in the spec.
+                    XCTAssertEqual(row?.target != nil, p.isOneOff && p.state?.status == "failed", label)
+                    XCTAssertFalse(spec.elements.flatMap(\.words).contains { $0.contains("Gave up") }, label)
+                    // A held agent or a failed run is not the automation failing; a stopped service is.
+                    let failingNow = !paused && problem
+                    XCTAssertEqual(autoHealth(u) == .failing, failingNow, label)
+                    if !paused && health == .waiting && !problem { XCTAssertEqual(spec.element("state")?.text, "Waiting on Vault", label) }
+                    walked += 1
+                }
+            }
+        }
+        XCTAssertEqual(walked, 15 * 2 * 2)
+        XCTAssertEqual(jobTail(oneOff("failed", 3)), "Error: trading/logs/x.log\nGave up")
+        XCTAssertNil(jobTail(oneOff("done", 0)))
+    }
+
+    func testHomeSortsFailingThenWaitingThenTheRest() {
+        let units = [Fixture.unit("Alpha", slug: "alpha", health: .ok), Fixture.unit("Beta", slug: "beta", health: .waiting),
+                     Fixture.unit("Gamma", slug: "gamma", health: .failing), Fixture.unit("Delta", slug: "delta", health: .unknown)]
+        let spec = HomeSpec.of(HomeInput(units: units, choice: Fixture.choice(.ready), now: now))
+        XCTAssertEqual(spec.items("automations").filter { $0.role == .row }.map(\.text), ["Gamma", "Beta", "Delta", "Alpha"])
+        XCTAssertEqual(spec.all(.needs).map(\.id), ["need:gamma"])
+    }
+
+    /// The newer events, in the same words as the phone (ScreenSpecTest.kt, theNewEventsAreSaidInPlainWords).
+    func testTheNewEventsAreSaidInPlainWords() {
+        var u = Fixture.unit("Meme hunter", slug: "meme", health: .ok)
+        u.parts += [agent("idle", "ok"), oneOff("failed", 3)]
+        func ev(_ kind: String, _ part: String = "", _ actor: String = "supervisor", _ data: [String: JSONValue] = [:]) -> LabEvent {
+            LabEvent(id: 1, at: ago(5), unitId: u.id, part: part, kind: kind, actorKind: actor, data: .object(data))
+        }
+        func names(_ n: String...) -> JSONValue { .array(n.map { .object(["name": .string($0), "slug": .string($0.lowercased())]) }) }
+        let cases: [(LabEvent, String)] = [
+            (ev("part.done", "review", "schedule"), "Morning review ran and ended well"),
+            (ev("part.done", "backfill", "supervisor", ["exit_code": .number(0)]), "Backfill prices finished"),
+            (ev("part.failed", "backfill", "supervisor", ["exit_code": .number(3), "log": .string("Error: trading/logs/x.log")]), "Backfill prices failed (exit 3)"),
+            (ev("part.failed", "review", "schedule", ["detail": .string("Its session ended in an error.")]), "Morning review failed"),
+            (ev("part.failed", "stream"), "Launch stream could not start"),
+            (ev("part.skipped", "review", "schedule", ["reason": .string("Meme hunter has spent $5 of its $5 daily cap today.")]), "Morning review did not run: Meme hunter has spent $5 of its $5 daily cap today"),
+            (ev("part.skipped", "review", "schedule", ["reason": .string("Not logged in: run CLAUDE_CONFIG_DIR=~/.claude claude /login")]), "Morning review did not run"),
+            (ev("part.skipped", "review", "schedule", ["reason": .string("The unit's budget is spent.")]), "Morning review did not run"),
+            (ev("part.skipped", "review", "schedule", ["reason": .string("Its sessions have spent $1.20 today, and its budget is $1.00 a day.")]), "Morning review did not run: its sessions have spent $1.20 today, and its budget is $1.00 a day"),
+            (ev("unit.degraded", "", "supervisor", ["waiting_on": names("Vault")]), "Waiting on Vault, which is failing"),
+            (ev("unit.degraded", "", "supervisor", ["waiting_on": names("Vault", "Feed")]), "Waiting on Vault and Feed, which are failing"),
+            (ev("unit.recovered", "", "supervisor", ["waited_on": .array([.string("Vault")])]), "No longer waiting on Vault"),
+            (ev("unit.spent", "", "supervisor", ["amount": .number(0.42)]), "Spent $0.42"),
+            (ev("unit.spend_denied", "", "supervisor", ["amount": .number(12)]), "Bench refused to spend $12.00: over its limit"),
+            (ev("operator.woke", "", "operator"), "Its manager started looking into it"),
+            (ev("operator.noted", "", "operator"), "Its manager wrote in its notes"),
+            (ev("events.summary", "", "supervisor", ["total": .number(12), "counts": .object(["part.started": .number(8), "promise.kept": .number(4)])]), "Quiet day: 12 events"),
+            (ev("events.summary", "", "supervisor", ["total": .number(40), "counts": .object(["part.started": .number(30), "promise.broken": .number(2), "part.crashed": .number(1)])]), "Day with 3 problems: 40 events"),
+            (ev("events.summary", "", "supervisor", ["total": .number(1), "counts": .object(["unit.indexed": .number(1)])]), "Quiet day: 1 event"),
+        ]
+        for (e, want) in cases { XCTAssertEqual(SystemSpec.eventWords(e, unit: u), want, e.kind) }
+        // On the page, held to the rules with the rest of its history.
+        let spec = SystemSpec.of(SystemInput(unit: u, events: cases.enumerated().map { i, c in var e = c.0; e.id = Int64(i + 1); return e }, choice: Fixture.choice(.ready), now: now))
+        let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
+        XCTAssertTrue(defects.isEmpty, defects.joined(separator: "; "))
     }
 }

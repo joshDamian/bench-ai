@@ -75,11 +75,13 @@ func agoShort(_ iso: String?, now: Date) -> String {
 
 /// How an automation is doing, as its glyph says it.
 enum AutoHealth: String, CaseIterable {
-    case failing, ok, unknown, paused, notLive
+    /// `waiting`: fine itself, but an automation it uses is failing (the server's "degraded").
+    case failing, waiting, ok, unknown, paused, notLive
 
     var label: String {
         switch self {
         case .failing: "Failing"
+        case .waiting: "Waiting on something it uses"
         case .ok: "Working"
         case .unknown: "Not checked yet"
         case .paused: "Paused"
@@ -91,6 +93,8 @@ enum AutoHealth: String, CaseIterable {
 func autoHealth(_ u: LabUnit) -> AutoHealth {
     if u.isPaused { return .paused }
     if u.isDraft { return .notLive }
+    // Waiting on a failing automation it uses, unless it has a fault of its own to show first.
+    if u.isWaiting && !u.parts.contains(where: \.isStopped) && !u.problems.contains(where: { $0.level != "warning" }) { return .waiting }
     if u.pulse?.failing == true || u.state == "broken" || u.state == "at_risk" || u.problems.contains(where: { $0.level != "warning" }) { return .failing }
     if u.pulse?.state == "ok" || u.state == "kept" { return .ok }
     return .unknown
@@ -106,6 +110,43 @@ func pulseWords(_ p: LabPulse?, now: Date) -> String? {
     }
     if let at = p.at, LabDate.parse(at) != nil { return "\(p.text) \(agoShort(at, now: now))" }
     return p.text
+}
+
+// MARK: - Waiting on something it uses
+
+/// "Vault", "Vault and Feed", "Vault, Feed and Mail".
+func plainList(_ names: [String]) -> String {
+    switch names.count {
+    case 0: return ""
+    case 1: return names[0]
+    default: return names.dropLast().joined(separator: ", ") + " and " + names.last!
+    }
+}
+
+private func waitNames(_ u: LabUnit) -> [String] {
+    u.waitingOn.map { $0.name.isEmpty ? $0.slug : $0.name }.filter { !$0.isEmpty }
+}
+
+/// "Waiting on Vault": the state line and the row's pulse. The phone says the same (Spec.kt).
+func waitingWords(_ u: LabUnit) -> String {
+    let n = waitNames(u)
+    return n.isEmpty ? "Waiting on something it uses" : "Waiting on \(plainList(n))"
+}
+
+/// "Vault, which it uses, is failing.": the cause on its page.
+func waitingCause(_ u: LabUnit) -> String {
+    let n = waitNames(u)
+    switch n.count {
+    case 0: return "Something it uses is failing."
+    case 1: return "\(n[0]), which it uses, is failing."
+    default: return "\(plainList(n)), which it uses, are failing."
+    }
+}
+
+/// The first suggestion on a waiting automation's page.
+func waitingQuestion(_ u: LabUnit) -> String {
+    let n = plainList(waitNames(u))
+    return "What does it do while \(n.isEmpty ? "the other automation" : n) is failing?"
 }
 
 // MARK: - A problem, said once
@@ -155,19 +196,21 @@ private func plural(_ s: String) -> Bool { s.hasSuffix("s") && !s.hasSuffix("ss"
 /// The problem with a System, or nil when nothing fails (or it is paused or not live).
 func problemOf(_ u: LabUnit, now: Date) -> SystemProblem? {
     guard autoHealth(u) == .failing else { return nil }
+    // A waiting automation's pulse speaks of the one it waits on; its own fault is what to say here.
+    let pulse = u.isWaiting ? nil : u.pulse
     let failing = u.promises.first { ["broken", "at_risk"].contains($0.state?.state ?? "") }
-    let says = u.pulse?.promise ?? failing?.says
+    let says = pulse?.promise ?? failing?.says
     // When it went silent (the pulse's `at`), not when Bench first saw it fail (the check's `since`).
-    let since: String? = (u.pulse?.failing == true ? u.pulse?.at : nil) ?? failing?.state?.since ?? u.pulse?.since
+    let since: String? = (pulse?.failing == true ? pulse?.at : nil) ?? failing?.state?.since ?? pulse?.since
     let subject = says.flatMap(checkSubject)
     let predicate: String
-    switch u.pulse?.text {
+    switch pulse?.text {
     case "Nothing new": predicate = "silent"
     case "Not running": predicate = "not running"
     case "Not answering": predicate = "not answering"
     default: predicate = "failing"
     }
-    let down = u.parts.filter { $0.state?.status == "down" }
+    let down = u.parts.filter(\.isStopped)
     var cause: String?
     if let d = down.first {
         let name = jobTitle(d).lowercased()
@@ -249,13 +292,89 @@ func cronWords(_ c: String) -> String {
     return "On a schedule"
 }
 
-/// "Running", "Stopped", or "Not known yet".
+/// "Running", "Stopped", or "Not known yet"; a held agent is "Held".
 func jobState(_ p: LabPart) -> String {
     switch p.state?.status {
     case "up": "Running"
-    case "down": "Stopped"
+    case "down": p.isAgent ? "Held" : "Stopped"
     default: "Not known yet"
     }
+}
+
+/// What starts an agent's run, as the end of "Runs when …".
+func wakeWords(_ w: String) -> String {
+    switch w {
+    case "promise_broken": "a check fails"
+    case "promise_at_risk": "a check is close to failing"
+    case "part_crashed": "a job stops"
+    case "part_failed": "a job fails"
+    case "takeover_failed": "Bench cannot take over a job"
+    case "dependency_broken": "something it uses fails"
+    default: "something happens"
+    }
+}
+
+/// How a job runs: "Every 2 minutes", "Always on"; an agent's "Runs every 15 minutes", "Runs
+/// daily at 06:00", "Runs when a check fails"; a one-off's "Runs once". The phone says the same.
+func partRhythm(_ p: LabPart) -> String {
+    if p.isAgent, let w = p.wake, !w.isEmpty { return "Runs when \(wakeWords(w))" }
+    if p.isAgent { return "Runs " + lowerFirst(jobCadence(p)) }
+    if p.isOneOff { return "Runs once" }
+    return jobCadence(p)
+}
+
+/// Where a job stands. An agent: "Running now", "Held", "Last ran 3m ago, ended well", "Last
+/// ran 3m ago, failed", "Not run yet". A one-off: "Running", "Done", "Failed (exit 3)". Any
+/// other job: "Running", "Stopped", "Not seen yet".
+func partStatus(_ p: LabPart, now: Date) -> String {
+    let st = p.state
+    if p.isAgent {
+        switch st?.status {
+        case "up": return "Running now"
+        case "down": return "Held"
+        case "idle":
+            let ago = agoShort(st?.lastRun, now: now)
+            let end = st?.lastResult == "ok" ? ", ended well" : st?.lastResult == "failed" ? ", failed" : ""
+            return ago.isEmpty ? "Not run yet" : "Last ran \(ago)\(end)"
+        default: return "Not seen yet"
+        }
+    }
+    if p.isOneOff {
+        switch st?.status {
+        case "up", "running": return "Running"
+        case "done": return "Done"
+        case "failed": return st?.lastExit.map { "Failed (exit \($0))" } ?? "Failed"
+        default: return "Not run yet"
+        }
+    }
+    switch st?.status {
+    case "up": return "Running"
+    case "down": return "Stopped"
+    default: return "Not seen yet"
+    }
+}
+
+/// A job's state as a glyph and tone: red when it stopped or failed, green while it runs or
+/// after it ended well, quiet otherwise.
+func partLooks(_ p: LabPart) -> (SpecTone, SpecGlyph) {
+    if p.isStopped || p.isFailed { return (.bad, .failing) }
+    if p.isHeld { return (.muted, .paused) }
+    let s = p.state?.status ?? ""
+    if s == "up" || s == "running" { return (.plain, p.isAgent || p.isOneOff ? .running : .ok) }
+    if s == "done" || (p.isAgent && p.state?.lastResult == "ok") { return (.plain, .ok) }
+    return (.plain, .unknown)
+}
+
+/// The end of a failed one-off's output: behind a click, the only place it is shown.
+func jobTail(_ p: LabPart) -> String? {
+    guard p.isFailed, let t = p.state?.tail?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+    return t
+}
+
+/// A reason after a colon: its first word lowercased only when it is a plain word, never a name.
+func reasonTail(_ r: String) -> String {
+    let first = r.split(separator: " ").first.map(String.init) ?? ""
+    return ["Its", "It", "The", "A", "An", "No", "There", "This", "That", "Nothing", "Not"].contains(first) ? lowerFirst(r) : r
 }
 
 /// Whether a job runs outside Bench (Bench only watches it).

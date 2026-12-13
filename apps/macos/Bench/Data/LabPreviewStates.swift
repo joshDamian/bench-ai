@@ -1,0 +1,95 @@
+import Foundation
+
+#if DEBUG
+/// Debug builds only: a made-up lab with the newer states, for screenshots on a machine that
+/// cannot reach a server that has them. Turned on with `bench://states?on=1`, off with `on=0`.
+/// The phone shows the same made-up states (ui/lab/Preview.kt): Hyperliquid trader waits on
+/// Meme hunter, with an agent every 15 minutes, one that runs when something it uses fails,
+/// and a one-off that failed with exit code 3.
+enum LabPreviewStates {
+    static var on = false
+    static let waiter = "hyperliquid-trader"
+
+    private static func ago(_ minutes: Double) -> String { LabDate.iso(Date().addingTimeInterval(-minutes * 60)) }
+
+    private static func check(_ name: String, _ says: String, _ state: String, _ since: Double) -> LabPromise {
+        LabPromise(name: name, says: says, severity: "high", state: LabPromiseState(state: state, since: ago(since)))
+    }
+
+    private static func part(_ name: String, _ title: String?, _ status: String, every: String? = nil) -> LabPart {
+        LabPart(name: name, kind: "observed", every: every, state: LabPartState(status: status, since: ago(60 * 30)), title: title)
+    }
+
+    private static func system(_ slug: String, _ name: String, _ area: String, _ purpose: String, _ state: String,
+                               _ pulse: LabPulse?, _ promises: [LabPromise], _ parts: [LabPart], stage: String = "live") -> LabUnit {
+        var u = LabUnit()
+        u.id = slug; u.slug = slug; u.key = slug; u.name = name; u.kind = "system"; u.stage = stage
+        u.area = area; u.purpose = purpose; u.state = state; u.pulse = pulse; u.promises = promises; u.parts = parts
+        u.attention = state == "broken" ? 1 : state == "kept" ? 6 : 4
+        u.declared = .object(["policy": .object(["restart": .string("ask"), "manifest_change": .string("ask")])])
+        return u
+    }
+
+    static func lab() -> [LabUnit] {
+        let stream = "The launch stream wrote to its log in the last 15 minutes"
+        var app = LabUnit(); app.id = "meme-dashboard"; app.slug = app.id; app.name = "Meme dashboard"; app.kind = "app"; app.owner = "meme-hunter"; app.state = "kept"
+        var vault = LabUnit(); vault.id = "vault"; vault.slug = "vault"; vault.name = "Vault"; vault.kind = "app"; vault.state = "kept"
+        var kb = LabUnit(); kb.id = "trading-kb"; kb.slug = kb.id; kb.name = "Trading knowledge base"; kb.kind = "resource"; kb.purpose = "What is known about markets."
+        let list = [
+            system("meme-hunter", "Meme hunter", "Money", "Scans meme launches, grades public callers and trades small under written rules.", "broken",
+                   LabPulse(state: "failing", text: "Nothing new", at: ago(60 * 24 * 13), promise: stream),
+                   [check("stream-alive", stream, "broken", 60 * 24 * 13), check("scanning", "The scanner ran in the last 10 minutes", "kept", 60 * 16)],
+                   [part("tick", "Scanner", "up", every: "2m"), part("stream", nil, "down")]),
+            system(waiter, "Hyperliquid trader", "Money", "Trades the Hyperliquid book under written limits and reconciles it every few minutes.", "kept",
+                   LabPulse(state: "ok", text: "Book reconciled", at: ago(2)),
+                   [check("book", "The book was reconciled in the last 15 minutes", "kept", 60 * 20)], [part("trader", "Trader", "up", every: "5m")]),
+            system("research-manager", "Research manager", "Work", "Keeps the research goals moving.", "kept", LabPulse(state: "ok", text: "Goals checked", at: ago(8)),
+                   [check("goals", "The goals were checked in the last hour", "kept", 60 * 5)], [part("goals", "Goals", "up", every: "1h")]),
+            system("melee-farm", "Melee farm", "Work", "Runs the melee rounds.", "kept", LabPulse(state: "ok", text: "Round ran", at: ago(50)),
+                   [check("round", "A round ran in the last 2 hours", "kept", 60 * 9)], [part("round", "Round", "up", every: "1h")]),
+            system("delphi-agent", "Delphi agent", "Work", "Answers forecasting questions.", "unknown", nil, [], [], stage: "draft"),
+            app, vault, kb,
+        ]
+        return list.map(overlay)
+    }
+
+    /// The waiting automation's made-up state.
+    static func overlay(_ u: LabUnit) -> LabUnit {
+        guard u.slug == waiter, !u.isPaused, !u.isDraft else { return u }
+        var v = u
+        let tail = ["Backfilling prices from 2026-11-01", "Fetched 2,880 candles for BTC", "Fetched 2,880 candles for ETH",
+                    "Fetching candles for SOL", "Error: the exchange answered 429 Too Many Requests", "Gave up after 5 tries"].joined(separator: "\n")
+        let made = [
+            LabPart(name: "review", kind: "agent", every: "15m",
+                    state: LabPartState(status: "idle", endedAt: ago(1), lastRun: ago(3), lastResult: "ok", nextRun: ago(-12)),
+                    title: "Morning review", prompt: "Look over the book and say what changed."),
+            LabPart(name: "fixer", kind: "agent", state: LabPartState(status: "idle"), title: "Fixer",
+                    prompt: "Find out what broke and say what to do.", wake: "dependency_broken"),
+            LabPart(name: "backfill", kind: "job",
+                    state: LabPartState(status: "failed", lastExit: 3, tail: tail, startedAt: ago(46), endedAt: ago(40)), title: "Backfill prices"),
+        ]
+        v.state = "degraded"
+        v.attention = 2
+        v.waitingOn = [LabWaitRef(id: "meme-hunter", slug: "meme-hunter", name: "Meme hunter")]
+        v.pulse = LabPulse(state: "failing", text: "Waiting on Meme hunter", since: ago(60 * 24 * 13))
+        v.parts = u.parts.filter { p in !made.contains { $0.name == p.name } } + made
+        return v
+    }
+
+    /// Made-up history for the waiting automation: a skipped run, the wait, a failed one-off, two folded days.
+    static func events(_ ref: String) -> [LabEvent] {
+        guard ref == waiter else { return [] }
+        func ev(_ id: Int64, _ min: Double, _ kind: String, _ part: String = "", _ actor: String = "supervisor", _ data: [String: JSONValue] = [:]) -> LabEvent {
+            LabEvent(id: -id, at: ago(min), unitId: waiter, part: part, kind: kind, actorKind: actor, data: .object(data))
+        }
+        return [
+            ev(1, 3, "part.done", "review", "schedule"),
+            ev(2, 18, "part.skipped", "review", "schedule", ["reason": .string("Hyperliquid trader has spent $5 of its $5 daily cap today.")]),
+            ev(3, 40, "part.failed", "backfill", "supervisor", ["exit_code": .number(3)]),
+            ev(4, 60 * 5, "unit.degraded", "", "supervisor", ["waiting_on": .array([.object(["name": .string("Meme hunter")])])]),
+            ev(5, 60 * 24 * 190, "events.summary", "", "supervisor", ["total": .number(12), "counts": .object(["part.started": .number(8), "promise.kept": .number(4)])]),
+            ev(6, 60 * 24 * 191, "events.summary", "", "supervisor", ["total": .number(40), "counts": .object(["part.started": .number(30), "promise.broken": .number(2), "promise.kept": .number(8)])]),
+        ]
+    }
+}
+#endif

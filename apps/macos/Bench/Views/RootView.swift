@@ -322,6 +322,10 @@ enum DebugLinks {
                 let screen = sel == Place.lab.rawValue ? "home" : sel.hasPrefix("unit:") ? "system" : sel.hasPrefix("conversations:") ? "conversations" : sel
                 try? UICheckRegistry.shared.json(screen: screen)?.write(to: URL(fileURLWithPath: file))
             }
+        case "states":
+            // Made-up waiting, agent and one-off states (Data/LabPreviewStates.swift).
+            LabPreviewStates.on = item("on") != "0"
+            if let lab = model.lab { Task { await lab.load() } }
         case "settings":
             model.settingsRequest += 1
         case "size":

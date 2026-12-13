@@ -30,6 +30,8 @@ struct LabUnitView: View {
     @FocusState private var typing: Bool
 
     @State private var showFile = false
+    /// The job whose popover is open: a failed one-off's last output.
+    @State private var jobOpen: String?
     @State private var showNotes = false
     @State private var pausing = false
     @State private var pauseReason = ""
@@ -238,9 +240,27 @@ struct LabUnitView: View {
 
     @ViewBuilder private func mainColumn(_ s: ScreenSpec, _ u: LabUnit) -> some View {
         if let c = s.element("cause") {
-            Text(c.text).font(.bench(TypeScale.md)).foregroundStyle(theme.colors.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .labSurface(tint: theme.colors.bad, padding: Space.lg + Space.xs)
+            if c.target != nil {
+                // Waiting on another automation: its name is the way to the fix.
+                Button { tap(c.target) } label: {
+                    HStack(alignment: .center, spacing: Space.md) {
+                        LabGlyph(glyph: c.glyph ?? .linked, size: LabSize.glyphSmall)
+                        causeText(c, name: u.waitingOn.first?.name ?? "")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: Space.md)
+                        Image(systemName: "chevron.right").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.accent)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .labSurface(tint: c.tone.color(theme), interactive: true, padding: Space.lg + Space.xs)
+                .accessibilityLabel(c.text)
+                .accessibilityHint("Opens its page")
+            } else {
+                Text(c.text).font(.bench(TypeScale.md)).foregroundStyle(theme.colors.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .labSurface(tint: theme.colors.bad, padding: Space.lg + Space.xs)
+            }
         }
         if let p = s.element("pause-card") {
             VStack(alignment: .leading, spacing: Space.sm) {
@@ -322,6 +342,37 @@ struct LabUnitView: View {
         }
     }
 
+    /// "Vault, which it uses, is failing." with the name in the link colour.
+    private func causeText(_ c: SpecElement, name: String) -> Text {
+        guard !name.isEmpty, let r = c.text.range(of: name) else { return Text(c.text).font(.bench(TypeScale.md)).foregroundColor(theme.colors.text) }
+        return Text(String(c.text[..<r.lowerBound])).font(.bench(TypeScale.md)).foregroundColor(theme.colors.text)
+            + Text(name).font(.bench(TypeScale.md, .medium)).foregroundColor(theme.colors.accent)
+            + Text(String(c.text[r.upperBound...])).font(.bench(TypeScale.md)).foregroundColor(theme.colors.text)
+    }
+
+    /// A failed one-off's popover: how its run ended, in its own last lines. The only place they show.
+    @ViewBuilder private func jobPopover(_ e: SpecElement) -> some View {
+        let part = unit?.parts.first { "job:\($0.name)" == e.id }
+        VStack(alignment: .leading, spacing: Space.md) {
+            VStack(alignment: .leading, spacing: Space.half) {
+                Text(e.text).font(.bench(TypeScale.lg, .medium)).foregroundStyle(theme.colors.text)
+                Text(e.trailing ?? "").font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.bad)
+            }
+            Text("Its last output").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.muted)
+            ScrollView([.vertical, .horizontal]) {
+                Text(part.flatMap(jobTail) ?? "").font(.benchMono(TypeScale.sm)).foregroundStyle(theme.colors.text)
+                    .textSelection(.enabled).fixedSize().frame(maxWidth: .infinity, alignment: .leading).padding(Space.md)
+            }
+            .frame(width: LabSize.popoverWidth, height: LabSize.popoverHeight)
+            .background(theme.colors.fill(0.06), in: RoundedRectangle(cornerRadius: theme.radiusSm, style: .continuous))
+            Text("Bench runs this job once, to the end. It runs again when its file changes or you ask.")
+                .font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).fixedSize(horizontal: false, vertical: true)
+                .frame(width: LabSize.popoverWidth, alignment: .leading)
+        }
+        .padding(Space.lg)
+        .uiCheck("system.job.output", text: e.text)
+    }
+
     /// Checks and jobs: the title, the line under it, the state on the right.
     private func rows(_ items: [SpecElement]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -351,10 +402,19 @@ struct LabUnitView: View {
                         if let t = e.trailing {
                             if e.group == "jobs" {
                                 HStack(spacing: Space.xs + Space.half) {
-                                    Circle().fill(t == "Running" ? theme.colors.good : t == "Stopped" ? theme.colors.bad : theme.colors.dotIdle)
+                                    Circle().fill(e.tone == .bad ? theme.colors.bad : (e.glyph == .ok || e.glyph == .running) ? theme.colors.good : theme.colors.dotIdle)
                                         .frame(width: Space.sm - Space.half, height: Space.sm - Space.half)
-                                    Text(t).font(.bench(TypeScale.md)).foregroundStyle(theme.colors.text)
+                                    Text(t).font(.bench(TypeScale.md)).foregroundStyle(e.tone == .bad ? theme.colors.bad : theme.colors.text)
+                                    if e.target != nil {
+                                        Image(systemName: "chevron.down").font(.bench(TypeScale.xs, .medium)).foregroundStyle(theme.colors.muted)
+                                    }
                                 }
+                                .contentShape(Rectangle())
+                                .onTapGesture { if e.target != nil { jobOpen = e.id } }
+                                .popover(isPresented: Binding(get: { jobOpen == e.id }, set: { if !$0 { jobOpen = nil } }), arrowEdge: .bottom) {
+                                    jobPopover(e)
+                                }
+                                .accessibilityAddTraits(e.target != nil ? .isButton : [])
                             } else {
                                 Text(t).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).multilineTextAlignment(.trailing)
                             }

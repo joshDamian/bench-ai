@@ -40,9 +40,14 @@ fun automations(units: List<LabUnit>): List<LabUnit> =
     units.filter { it.isSystem && !it.isDraft && !it.isArchived }
         .sortedWith(compareBy({ toneRank(unitTone(it)) }, { it.name.lowercase() }))
 
-private fun toneRank(t: Tone) = when (t) { Tone.Bad -> 0; Tone.Muted -> 1; Tone.Good -> 2; Tone.Paused -> 3; else -> 4 }
+/** Home's attention order, as the server's: failing, then waiting on something that fails, then the rest. */
+private fun toneRank(t: Tone) = when (t) { Tone.Bad -> 0; Tone.WaitingOn -> 1; Tone.Muted -> 2; Tone.Good -> 3; Tone.Paused -> 4; else -> 5 }
 
-/** Systems that need the person: a failing check or a stopped job, live and not paused. */
+/**
+ * Systems that need the person: a failing check or a stopped job, live and not paused. One that
+ * only waits on a failing automation has no card of its own: the failing one has it, and its row
+ * says what it waits on.
+ */
 fun needsUnits(units: List<LabUnit>): List<LabUnit> = automations(units).filter { !it.isPaused && unitTone(it) == Tone.Bad }
 
 /** "No changes in progress", "1 waits for your review", "2 changes in progress". */

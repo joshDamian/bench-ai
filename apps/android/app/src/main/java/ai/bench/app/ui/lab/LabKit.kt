@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 fun toneColor(t: Tone, c: BenchColors): Color = when (t) {
     Tone.Good, Tone.Done -> c.good
     Tone.Bad -> c.bad
+    Tone.WaitingOn -> c.warn
     Tone.Paused, Tone.Accent, Tone.Waiting -> c.accent
     Tone.Muted, Tone.NotLive, Tone.Closed -> c.dotIdle
     Tone.Plain -> c.text
@@ -76,7 +78,7 @@ fun Glyph(tone: Tone, size: Dp = Size.glyph, modifier: Modifier = Modifier) {
     val c = Bench.colors
     val label = when (tone) {
         Tone.Good, Tone.Done -> "Passing"; Tone.Bad -> "Failing"; Tone.Paused -> "Paused"; Tone.NotLive -> "Not live yet"
-        Tone.Waiting -> "Waiting for you"; Tone.Closed -> "Closed"; else -> "Not checked yet"
+        Tone.Waiting -> "Waiting for you"; Tone.Closed -> "Closed"; Tone.WaitingOn -> "Waiting on something it uses"; else -> "Not checked yet"
     }
     Canvas(modifier.size(size).semantics { contentDescription = label }) {
         val r = this.size.minDimension / 2
@@ -110,6 +112,19 @@ fun Glyph(tone: Tone, size: Dp = Size.glyph, modifier: Modifier = Modifier) {
                 drawCircle(c.accent, r * 0.62f, center, style = Stroke(r * 0.14f))
                 drawLine(c.accent, Offset(r, r * 0.72f), Offset(r, r * 1.04f), r * 0.14f, StrokeCap.Round)
                 drawCircle(c.accent, r * 0.08f, Offset(r, r * 1.26f))
+            }
+            Tone.WaitingOn -> {
+                // Two chain links on a soft warn disc: it hangs on something else.
+                drawCircle(c.warn.copy(alpha = Tint.soft), r, center)
+                val lw = r * 0.74f
+                val lh = r * 0.42f
+                val sw = r * 0.16f
+                rotate(-45f, center) {
+                    drawRoundRect(c.warn, Offset(center.x - lw * 0.86f, center.y - lh / 2), androidx.compose.ui.geometry.Size(lw, lh),
+                        androidx.compose.ui.geometry.CornerRadius(lh / 2), style = Stroke(sw))
+                    drawRoundRect(c.warn, Offset(center.x - lw * 0.14f, center.y - lh / 2), androidx.compose.ui.geometry.Size(lw, lh),
+                        androidx.compose.ui.geometry.CornerRadius(lh / 2), style = Stroke(sw))
+                }
             }
             Tone.NotLive -> drawCircle(c.dotIdle, r - Size.ring.toPx() / 2, center,
                 style = Stroke(Size.ring.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(r * 0.42f, r * 0.3f))))
