@@ -58,6 +58,7 @@ func usage() {
   bench-worker enrol --server URL --token TOKEN [--name NAME] [--labels a,b] [--slots N]
   bench-worker run   [--config FILE] [--server URL] [--token TOKEN] [--name NAME]
                      [--labels a,b] [--kinds exec,check,render] [--slots N] [--chrome PATH]
+                     [--runner launchd|systemd|native]
   bench-worker status [--config FILE]
   bench-worker stop   [--config FILE]
 `)
@@ -125,6 +126,14 @@ func loadConfig(flags map[string]string) (worker.Config, error) {
 	}
 	if v := flags["kinds"]; v != "" {
 		cfg.Kinds = splitList(v)
+	}
+	if v := flags["runner"]; v != "" {
+		switch v {
+		case "launchd", "systemd", "native":
+			cfg.Runner = v
+		default:
+			return cfg, fmt.Errorf("--runner takes launchd, systemd or native")
+		}
 	}
 	if v := flags["slots"]; v != "" {
 		n, err := strconv.Atoi(v)

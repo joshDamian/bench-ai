@@ -38,6 +38,7 @@ type worker struct {
 	ctx     context.Context
 	writeMu sync.Mutex
 	jobs    map[string]*jobWait
+	asks    map[string]chan *Obj // questions sent to the worker, waiting for its reply
 }
 
 // serviceInfo is a long-lived thing a worker holds for the pool: a booted simulator, an
@@ -166,8 +167,12 @@ func (w *Workers) shape(row *Obj, live *worker) *Obj {
 			jobKind = live.info.Str("job_kind")
 		}
 	}
+	supervisor := ""
+	if online && live.info != nil {
+		supervisor = live.info.Str("supervisor")
+	}
 	return O("id", row.Str("id"), "name", row.Str("name"), "platform", platform, "labels", labels,
-		"slots", slots, "online", online, "version", version, "kinds", kinds, "resources", resources,
+		"slots", slots, "online", online, "version", version, "kinds", kinds, "resources", resources, "supervisor", supervisor,
 		"job", job, "job_kind", jobKind, "services", w.servicesOf(row.Str("id")),
 		"last_seen", row.Get("last_seen_at"), "created_at", row.Get("created_at"))
 }
@@ -296,7 +301,7 @@ func (w *Workers) Link(ws *websocket.Conn, row *Obj) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	id := row.Str("id")
-	wk := &worker{id: id, info: O("name", row.Str("name"), "version", nil, "platform", row.Str("platform"), "labels", storedLabels(row), "slots", row.Num("slots")), conn: ws, ctx: ctx, jobs: map[string]*jobWait{}}
+	wk := &worker{id: id, info: O("name", row.Str("name"), "version", nil, "platform", row.Str("platform"), "labels", storedLabels(row), "slots", row.Num("slots")), conn: ws, ctx: ctx, jobs: map[string]*jobWait{}, asks: map[string]chan *Obj{}}
 	w.mu.Lock()
 	if old := w.live[id]; old != nil {
 		old.conn.Close(websocket.StatusNormalClosure, "Linked again")
@@ -318,7 +323,16 @@ func (w *Workers) Link(ws *websocket.Conn, row *Obj) {
 				delete(w.services, sid)
 			}
 		}
+		for aid, ch := range wk.asks {
+			close(ch)
+			delete(wk.asks, aid)
+		}
+		gone := w.live[id] == nil // not replaced by a newer link
+		name := wk.info.Str("name")
 		w.mu.Unlock()
+		if gone && w.svc.Lab != nil {
+			w.svc.Lab.WorkerGone(id, name)
+		}
 		w.svc.Emit("workers", nil)
 	}()
 	for {
@@ -345,9 +359,28 @@ func (w *Workers) Link(ws *websocket.Conn, row *Obj) {
 			name := wk.info.Str("name")
 			wk.info = O("name", name, "version", msg.Get("version"), "platform", msg.Str("platform"),
 				"labels", cleanLabels(msg.Get("labels")), "slots", msg.Num("slots"),
-				"kinds", kinds, "resources", msg.Get("resources"), "job", wk.info.Str("job"), "job_kind", wk.info.Str("job_kind"))
+				"kinds", kinds, "resources", msg.Get("resources"), "job", wk.info.Str("job"), "job_kind", wk.info.Str("job_kind"),
+				// supervisor names the runner a worker runs parts with; a worker that does not send
+				// it (an older one) is never given parts, so it never sees a message it cannot read.
+				"supervisor", msg.Str("supervisor"))
 			w.mu.Unlock()
 			w.svc.Emit("workers", nil)
+			if w.svc.Lab != nil {
+				w.svc.Lab.WorkerLinked(id)
+			}
+		case "part_state", "check_result":
+			if w.svc.Lab != nil {
+				w.svc.Lab.WorkerMessage(id, msg)
+			}
+		case "reply":
+			w.mu.Lock()
+			ch := wk.asks[msg.Str("id")]
+			delete(wk.asks, msg.Str("id"))
+			w.mu.Unlock()
+			if ch != nil {
+				ch <- msg
+				close(ch)
+			}
 		case "service":
 			w.rememberService(id, msg)
 			w.svc.Emit("workers", nil)
@@ -383,6 +416,51 @@ func (wk *worker) send(o *Obj) error {
 	ctx, cancel := context.WithTimeout(wk.ctx, 10*time.Second)
 	defer cancel()
 	return wk.conn.Write(ctx, websocket.MessageText, ToJSON(o))
+}
+
+// Send writes one message to a connected worker.
+func (w *Workers) Send(id string, msg *Obj) error {
+	w.mu.Lock()
+	wk := w.live[id]
+	w.mu.Unlock()
+	if wk == nil {
+		return errWorkerGone
+	}
+	return wk.send(msg)
+}
+
+// Ask sends a worker a question and waits for its reply, a message of type reply with the
+// same id. It needs no free slot: it is for small reads, such as a part's log.
+func (w *Workers) Ask(id string, msg *Obj, timeout time.Duration) (*Obj, error) {
+	w.mu.Lock()
+	wk := w.live[id]
+	if wk == nil {
+		w.mu.Unlock()
+		return nil, errWorkerGone
+	}
+	aid := NewWorkerToken()[:16]
+	ch := make(chan *Obj, 1)
+	wk.asks[aid] = ch
+	w.mu.Unlock()
+	msg = msg.Clone().Set("id", aid)
+	if err := wk.send(msg); err != nil {
+		w.mu.Lock()
+		delete(wk.asks, aid)
+		w.mu.Unlock()
+		return nil, err
+	}
+	select {
+	case reply, ok := <-ch:
+		if !ok {
+			return nil, errWorkerGone
+		}
+		return reply, nil
+	case <-time.After(timeout):
+		w.mu.Lock()
+		delete(wk.asks, aid)
+		w.mu.Unlock()
+		return nil, fmt.Errorf("no answer within %s", timeout)
+	}
 }
 
 // Connected says whether a worker holds a live link.

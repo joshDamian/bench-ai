@@ -109,7 +109,8 @@ type Registry struct {
 	supervisedAt string
 
 	machine string     // this machine's name, for a part's `on:`
-	runner  PartRunner // how a part on this machine is run; systemd unless a test says otherwise
+	runner  PartRunner // how a part on this machine is run; chosen on first use unless a test sets it
+	wp      *workerParts // the parts placed on workers (lab_workers.go)
 
 	subs map[chan *Obj]bool
 
@@ -135,7 +136,7 @@ func NewRegistry(svc *Service) *Registry {
 		checkEvery:     10 * time.Second,
 		superviseEvery: 15 * time.Second,
 		machine:        machine,
-		runner:         newSystemdRunner(),
+		wp:             newWorkerParts(),
 		subs:           map[chan *Obj]bool{},
 		appTickets:     map[string]*appTicket{},
 	}
@@ -890,7 +891,7 @@ func (r *Registry) Meta() *Obj {
 	}
 	return O("at", r.lastIndexAt, "every_seconds", float64(r.indexEvery/time.Second), "error", r.lastIndexErr,
 		"projects", projects, "checked_at", r.checkedAt, "check_every_seconds", float64(r.checkEvery/time.Second),
-		"check_error", r.checkErr, "machine", r.machine, "runner", r.runner.Name(),
+		"check_error", r.checkErr, "machine", r.machine, "runner", r.runnerLocked().Name(),
 		"supervised_at", r.supervisedAt, "supervise_every_seconds", float64(r.superviseEvery/time.Second),
 		"supervise_error", r.superviseErr, "supervising", r.supervising)
 }
