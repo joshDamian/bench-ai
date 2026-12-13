@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Network
 
 /// The App frame's bridge. A WKWebView can carry POST bodies and its own cookies only to an
 /// ordinary HTTP origin, so the frame loads `http://127.0.0.1:<port>/<nonce>/...` and this
@@ -8,7 +9,8 @@ import Foundation
 ///
 /// It is the same shape as the Android gateway (apps/android .../AppGateway.kt): the App sees
 /// its own origin, its cookies land on the loopback origin, and Bench's token never reaches
-/// the page. WebSockets are not carried; the frame says so plainly instead of hanging.
+/// the page. A WebSocket the App opens is carried too: its handshake goes to the App proxy
+/// the same way, and after both sides switch protocols the gateway copies bytes both ways.
 final class AppGateway: @unchecked Sendable {
     let api: BenchAPI
     let ref: String
@@ -108,6 +110,9 @@ final class AppGateway: @unchecked Sendable {
     private func handle(_ fd: Int32) {
         var timeout = timeval(tv_sec: 60, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        // A page that goes away mid-answer must end this connection, not the whole app.
+        var noSigpipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
         let conn = Conn(fd: fd)
         guard let start = conn.line() else {
             Darwin.close(fd)
@@ -130,12 +135,6 @@ final class AppGateway: @unchecked Sendable {
         }
         func header(_ name: String) -> String? { headers.first { $0.name == name }?.value }
 
-        // A socket the App wants to keep open: say so at once rather than pretend.
-        if header("upgrade")?.lowercased() == "websocket" {
-            plain(fd, 501, "WebSocket", "Live updates are not carried by this App frame. The App's page and its requests work; only its live socket does not.")
-            return
-        }
-
         // Two ways in. The first page carries the nonce in its path; its answer sets a cookie
         // holding the nonce, so the App's own absolute links (`/app.css`, `/api/...`) work
         // after it. Anything with neither is not ours to serve. The cookie lives only in the
@@ -150,6 +149,12 @@ final class AppGateway: @unchecked Sendable {
             rest = target
         } else {
             plain(fd, 404, "Not Found", "Nothing is served here.")
+            return
+        }
+
+        // A socket the App keeps open: the same admission, then a byte pipe to the App proxy.
+        if header("upgrade")?.lowercased() == "websocket" {
+            carryWebSocket(fd, conn: conn, method: method, rest: rest, headers: headers)
             return
         }
 
@@ -202,6 +207,76 @@ final class AppGateway: @unchecked Sendable {
         let session = URLSession(configuration: config, delegate: relay, delegateQueue: nil)
         relay.session = session
         session.dataTask(with: r).resume()
+    }
+
+    // MARK: a WebSocket
+
+    /// A WebSocket the App's page opens. The handshake goes to the App proxy with the Bench
+    /// token and the ticket, as an ordinary request does; when the proxy answers 101, its head
+    /// goes back to the page and the gateway copies bytes both ways until either side closes.
+    /// The frames are not read or changed: the page and the App speak WebSocket through it.
+    private func carryWebSocket(_ fd: Int32, conn: Conn, method: String, rest: String,
+                                headers: [(name: String, value: String)]) {
+        guard let base = URLComponents(string: api.config.baseURL), let host = base.host else {
+            plain(fd, 502, "Bad Gateway", "The Bench address has no host.")
+            return
+        }
+        let secure = base.scheme?.lowercased() == "https"
+        let port = base.port ?? (secure ? 443 : 80)
+        let prefix = base.percentEncodedPath.hasSuffix("/") ? String(base.percentEncodedPath.dropLast()) : base.percentEncodedPath
+        let target = prefix + "/api/v1/units/\(BenchAPI.enc(ref))/app\(rest)"
+
+        var head = "\(method) \(target) HTTP/1.1\r\n"
+        head += "Host: \(base.port != nil ? "\(host):\(port)" : host)\r\n"
+        if let t = api.config.token { head += "Authorization: Bearer \(t)\r\n" }
+        head += "X-Bench-App-Ticket: \(ticket)\r\n"
+        head += "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+        for (name, value) in headers {
+            switch name {
+            // Bench's credentials are set above and the page cannot replace them. The loopback
+            // Origin names this gateway, not a site, so it is not sent on.
+            case "host", "connection", "upgrade", "authorization", "x-bench-app-ticket", "origin",
+                 "content-length", "transfer-encoding", "expect", "keep-alive", "proxy-connection":
+                continue
+            case "cookie":
+                let kept = Self.withoutGatewayCookie(value)
+                if !kept.isEmpty { head += "Cookie: \(kept)\r\n" }
+            default:
+                head += "\(name): \(value)\r\n"
+            }
+        }
+        head += "\r\n"
+
+        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
+            plain(fd, 502, "Bad Gateway", "The Bench address has no usable port.")
+            return
+        }
+        let upstream = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: secure ? .tls : .tcp)
+        let pipe = SocketPipe(fd: fd, upstream: upstream)
+        guard pipe.connect(), pipe.send(Data(head.utf8)) else {
+            upstream.cancel()
+            plain(fd, 502, "Bad Gateway", "The App did not answer.")
+            return
+        }
+        guard let answerHead = pipe.readHead() else {
+            upstream.cancel()
+            plain(fd, 502, "Bad Gateway", "The App closed the connection.")
+            return
+        }
+        let (answer, extra) = answerHead
+        let status = answer.split(separator: "\r\n", maxSplits: 1).first.map(String.init) ?? ""
+        let code = status.split(separator: " ").dropFirst().first.flatMap { Int($0) } ?? 0
+        guard code == 101 else {
+            upstream.cancel()
+            let shown = (400..<600).contains(code) ? code : 502
+            plain(fd, shown, Relay.reason(shown), "The App did not take the live connection (it answered \(status)).")
+            return
+        }
+        // A live socket may be quiet for a long time; only a close ends it.
+        var none = timeval(tv_sec: 0, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, socklen_t(MemoryLayout<timeval>.size))
+        writeAll(fd, Data(answer.utf8) + extra)
+        pipe.run(pending: conn.drain())
     }
 
     static let cookieName = "__bench_gateway"
@@ -271,6 +346,13 @@ final class AppGateway: @unchecked Sendable {
                 }
                 if !fill() { return nil }
             }
+        }
+
+        /// Bytes already read past the request head, which belong to what follows it.
+        func drain() -> Data {
+            let d = buf
+            buf = Data()
+            return d
         }
 
         func exactly(_ n: Int) -> Data? {
@@ -398,10 +480,162 @@ private final class Relay: NSObject, URLSessionDataDelegate, @unchecked Sendable
         case 422: "Unprocessable Content"
         case 429: "Too Many Requests"
         case 500: "Internal Server Error"
+        case 101: "Switching Protocols"
         case 501: "Not Implemented"
         case 502: "Bad Gateway"
         case 503: "Service Unavailable"
         default: code < 400 ? "OK" : "Error"
         }
     }
+}
+
+/// One WebSocket's two halves: the page's loopback socket and the connection to the App
+/// proxy. It sends the handshake, reads the proxy's answer head, then copies bytes both ways.
+/// When either side ends, both are closed; the page's socket is closed once, after both
+/// directions have stopped, so its descriptor is never used after it is freed.
+private final class SocketPipe: @unchecked Sendable {
+    private let fd: Int32
+    private let upstream: NWConnection
+    private let queue = DispatchQueue(label: "ai.bench.app-gateway.socket")
+    private let lock = NSLock()
+    private var ended = false
+    private var directionsLeft = 2
+
+    init(fd: Int32, upstream: NWConnection) {
+        self.fd = fd
+        self.upstream = upstream
+    }
+
+    /// Waits until the connection to the App proxy is ready or has failed.
+    func connect() -> Bool {
+        let ready = DispatchSemaphore(value: 0)
+        let ok = Locked(false)
+        let once = Locked(false)
+        upstream.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                ok.set(true)
+                if !once.swap(true) { ready.signal() }
+            case .failed, .cancelled:
+                if !once.swap(true) { ready.signal() }
+            case .waiting:
+                // No route now: fail at once rather than wait for one.
+                if !once.swap(true) { ready.signal() }
+            default:
+                break
+            }
+        }
+        upstream.start(queue: queue)
+        return ready.wait(timeout: .now() + 15) == .success && ok.get()
+    }
+
+    func send(_ data: Data) -> Bool {
+        let sent = DispatchSemaphore(value: 0)
+        let ok = Locked(false)
+        upstream.send(content: data, completion: .contentProcessed { error in
+            ok.set(error == nil)
+            sent.signal()
+        })
+        return sent.wait(timeout: .now() + 15) == .success && ok.get()
+    }
+
+    /// The proxy's answer head with its blank line, and any bytes that came after it.
+    func readHead() -> (String, Data)? {
+        var buf = Data()
+        let end = Data("\r\n\r\n".utf8)
+        while buf.count < 64 * 1024 {
+            if let r = buf.range(of: end) {
+                return (String(decoding: buf[buf.startIndex..<r.upperBound], as: UTF8.self), Data(buf[r.upperBound...]))
+            }
+            let got = DispatchSemaphore(value: 0)
+            let piece = Locked<Data?>(nil)
+            upstream.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, done, error in
+                if let data, !data.isEmpty { piece.set(data) }
+                else if done || error != nil { piece.set(nil) }
+                got.signal()
+            }
+            guard got.wait(timeout: .now() + 15) == .success, let p = piece.get() else { return nil }
+            buf.append(p)
+        }
+        return nil
+    }
+
+    /// Copies both ways until either side closes. Blocks the calling thread on the page's side.
+    func run(pending: Data) {
+        receiveFromApp()
+        if !pending.isEmpty, !send(pending) { end() }
+        var tmp = [UInt8](repeating: 0, count: 16384)
+        while !isEnded {
+            let n = recv(fd, &tmp, tmp.count, 0)
+            if n < 0, errno == EINTR { continue }
+            if n <= 0 { break }
+            if !send(Data(tmp[0..<n])) { break }
+        }
+        end()
+        directionDone()
+    }
+
+    private func receiveFromApp() {
+        upstream.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, done, error in
+            if let data, !data.isEmpty, !isEnded {
+                if !writeAll(data) { end() }
+            }
+            if done || error != nil || isEnded {
+                end()
+                directionDone()
+                return
+            }
+            receiveFromApp()
+        }
+    }
+
+    private var isEnded: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return ended
+    }
+
+    /// Ends both sides: the page's reader wakes from recv, the App connection is cancelled.
+    private func end() {
+        lock.lock()
+        let already = ended
+        ended = true
+        lock.unlock()
+        if already { return }
+        shutdown(fd, SHUT_RDWR)
+        upstream.cancel()
+    }
+
+    private func directionDone() {
+        lock.lock()
+        directionsLeft -= 1
+        let last = directionsLeft == 0
+        lock.unlock()
+        if last { Darwin.close(fd) }
+    }
+
+    private func writeAll(_ data: Data) -> Bool {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return true }
+            var sent = 0
+            while sent < raw.count {
+                let n = Darwin.send(fd, base.advanced(by: sent), raw.count - sent, 0)
+                if n < 0, errno == EINTR { continue }
+                if n <= 0 { return false }
+                sent += n
+            }
+            return true
+        }
+    }
+}
+
+/// A value shared between a callback and the thread waiting for it.
+private final class Locked<T>: @unchecked Sendable {
+    private var value: T
+    private let lock = NSLock()
+    init(_ value: T) { self.value = value }
+    func get() -> T { lock.lock(); defer { lock.unlock() }; return value }
+    func set(_ v: T) { lock.lock(); value = v; lock.unlock() }
+    /// Sets the value and gives back the one before.
+    func swap(_ v: T) -> T { lock.lock(); defer { lock.unlock() }; let old = value; value = v; return old }
 }

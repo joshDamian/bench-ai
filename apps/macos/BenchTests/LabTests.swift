@@ -337,34 +337,6 @@ final class AppGatewayTests: XCTestCase {
         XCTAssertTrue(set.contains("\(AppGateway.cookieName)=\(gateway.nonce)"))
         XCTAssertTrue(set.contains("HttpOnly"))
     }
-
-    func testAWebSocketIsToldItIsNotCarried() throws {
-        guard let fake = FakeBench() else { return XCTFail("could not bind a socket") }
-        fake.start()
-        let api = BenchAPI(config: ServerConfig(baseURL: "http://127.0.0.1:\(fake.port)", token: "tok"))
-        guard let gateway = AppGateway(api: api, ref: "u", ticket: "t") else { return XCTFail("no gateway") }
-        gateway.start()
-        defer { gateway.close() }
-
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        XCTAssertGreaterThanOrEqual(fd, 0)
-        defer { close(fd) }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = UInt16(gateway.port).bigEndian
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let connected = withUnsafePointer(to: &addr) { p in
-            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        XCTAssertEqual(connected, 0)
-        let ask = "GET /\(gateway.nonce)/live HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
-        _ = ask.withCString { send(fd, $0, strlen($0), 0) }
-        var buf = [UInt8](repeating: 0, count: 1024)
-        let n = recv(fd, &buf, buf.count, 0)
-        XCTAssertGreaterThan(n, 0)
-        XCTAssertTrue(String(decoding: buf[0..<max(0, n)], as: UTF8.self).hasPrefix("HTTP/1.1 501"))
-    }
 }
 
 /// A one-shot HTTP server that records what Bench would have been asked and answers with
