@@ -1788,6 +1788,13 @@ func (s *Server) labRoutes() {
 	})
 	// The person answers an approval. An agent cannot: there is no tool for this and the
 	// handler refuses a caller that is not the person.
+	// Pins: what the person keeps on Home, the same on every device (pins.go).
+	s.route("GET", "/api/v1/pins", func(c *ctxt) (any, error) {
+		return s.Svc.Store.Pins(), nil
+	})
+	s.route("POST", "/api/v1/pins", func(c *ctxt) (any, error) {
+		return s.Svc.Store.SetPin(c.body.Str("kind"), c.body.Str("id"), c.body.Bool("pinned"))
+	})
 	s.route("GET", "/api/v1/approvals", func(c *ctxt) (any, error) {
 		if !c.auth.local && c.auth.device == nil {
 			return nil, fail("Only the person can read the approvals", 403)

@@ -473,6 +473,9 @@ A pause is the person's word for the whole System, so everything that belongs to
 - A part that is still `observed` keeps running where it runs: Bench does not own it. This is why the money Systems are taken over (phase 6): only a part Bench runs can be paused.
 - The person chooses, at each pause, what happens to the System's Apps (its `apps:`): `apps: keep` (the default) leaves them open and each one says its System is paused (`system_paused` on the App); `apps: stop` pauses each App with the System (`paused.with` names the System), and Resume of the System brings back exactly those Apps. `POST /api/v1/units/:id/pause` takes `{reason, apps}`.
 
+### Pins on Home (2026-12-13)
+Home shows a short, busiest-first selection of each kind, and each section ends with "All … · N" (Design-brief.md, Home). The person can pin an App, an automation or a code project so it always shows, first in its section. Pins are the server's, so every device shows the same Home: `GET /api/v1/pins` lists them, `POST /api/v1/pins` with `{kind: unit|project, id, pinned}` changes one and answers the list.
+
 ### Undoing a takeover
 - `POST /api/v1/units/:id/parts/:p/takeover/undo` and the `takeover_undo` tool put the saved cron lines (or the old systemd unit) back, stop the part Bench started, and set the part back to `observed` in the manifest, in one step through the gate, with a `part.takeover_undone` event.
 
