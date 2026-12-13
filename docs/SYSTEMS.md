@@ -442,6 +442,39 @@ Decisions that turn phase 5 into code. Three pieces, built separately: operators
 - **Placement.** A part pinned with `on:` runs on that machine; a part with `needs:` runs on a connected worker that has every label; anything else runs on the server. A placed part stays where it is; it moves only when `move_after` is set and the machine has been gone that long.
 - **The worker's supervisor.** The server sends each worker the specs of the parts placed on it over the worker link; the worker reconciles them with its runner (launchd on a Mac, systemd where it has one, native otherwise) and reports each part's state back, which the server records as it does for its own parts. Checks of a placed part (`up`, `http`, `fresh`, `silence`, `metric`, `script`) run on that worker, and their results come back the same way.
 
+## 14b. Completing the design (2026-12-13)
+
+Everything the design names that phases 1 to 5 left out, decided so it can be built before any deploy.
+
+### Agent and job parts
+- **`agent`** is a Claude run owned by a Unit. It runs on `every` or `cron`, or on an event (`on: <wake name>`, the same names as `operator.wake`). Each run is a session linked to the Unit (`unitId`, `started_by` = `schedule`), so it starts from the Unit's context, with the part's `prompt` as its first message, the part's `model` when set, and the Unit's budget as its cap. A run never overlaps the last one. Its state is `up` while running, and the part's status says when it last ran and how it ended. Today's standalone `schedules` stay as they are; a schedule can be moved into a Unit by writing it as an agent part.
+- **`job`** is a one-off command. It runs once for each applied fingerprint, to the end, with the part's `timeout`. Its state is `done` (exit 0) or `failed` (with the exit code and the last 50 lines). A job is run again only when its fingerprint changes or a person asks (`part_control start`).
+
+### Dependencies
+- **Impact.** A live Unit that `uses` a Unit whose state is broken shows `degraded`, with the name of the Unit it waits on. One `unit.degraded` event is written for each dependent when it happens, and one `unit.recovered` when it clears. A dependent's own broken promise always wins over degraded.
+- **Order.** In each round, the supervisor applies the parts of the Units a Unit uses before its own. A cycle in `uses` is a problem on each Unit in it, and those parts are applied in name order.
+- **Safety.** Archiving a Unit that a live Unit uses is refused with the names of the Units that use it. Archiving the dependents first, or removing the `uses`, lets it through.
+
+### The gate's spending rule
+- `policy.spend.daily_cap` is enforced. The gate counts a Unit's money spent today: its sessions' cost, plus amounts its parts report through the `spend` action. A spend that would pass the cap is denied for every actor except the person. The lab-wide unattended caps in `spending.go` become the gate's default `spend` layer, and the separate checks are removed.
+
+### Units without code
+- `unit_create` without a project creates a small git repository for the Unit under the projects folder, named after its slug, with its manifest and runbook in the first commit, and adds it as a project.
+
+### Manifest writes only through the gate
+- A session's `Write`, `Edit` or `MultiEdit` of a path that matches `.bench/units/*.yaml` or `.bench/types/*.yaml` is denied by the tool hook, with a message that points to `unit_apply`. A shell command that writes there is denied too, as far as a command line shows it.
+
+### Undoing a takeover
+- `POST /api/v1/units/:id/parts/:p/takeover/undo` and the `takeover_undo` tool put the saved cron lines (or the old systemd unit) back, stop the part Bench started, and set the part back to `observed` in the manifest, in one step through the gate, with a `part.takeover_undone` event.
+
+### Apps on workers
+- The worker link carries a byte tunnel: the server asks a worker to open a TCP connection to an address on that machine, and bytes flow both ways over the link in binary frames until either side closes. The App proxy dials a part on a worker through this tunnel, so an App on a worker is opened exactly like one on the server: streaming, cookies and WebSockets included.
+- The native clients' loopback gateways carry WebSockets as well as HTTP, so a live App works inside a native App frame.
+
+### Events over time
+- Raw events older than 180 days are deleted by the housekeeper, after a daily summary per Unit (counts by kind, the first and last time) is written for every day they cover, as an `events.summary` event.
+- `activity` and `task_log` become views over `events`: their writers write events, the old tables are migrated into `events` once, and the views keep the old read shapes so existing readers and clients work unchanged.
+
 ## 15. Decisions on the open questions (Joshua, 2026-12-12)
 
 1. Secrets: files now, a store later. Keys stay as files with mode 0600, and a manifest names them with `secret_files:`. An encrypted Bench store comes in a later phase. Services can start even when Bench is down.
