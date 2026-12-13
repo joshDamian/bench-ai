@@ -207,6 +207,13 @@ func mergeNode(n *yaml.Node, patch *Obj) error {
 }
 
 func nodeFor(v any) (*yaml.Node, error) {
+	// An Obj or a list has no YAML marshaller of its own: yaml.Marshal would write an Obj as {}
+	// and lose a nested mapping a patch adds (operator: {on: true, ...}). Build those node by
+	// node, in the Obj's key order; plain values marshal as they are.
+	switch v.(type) {
+	case *Obj, []any:
+		return yamlNodeOf(v)
+	}
 	raw, err := yaml.Marshal(v)
 	if err != nil {
 		return nil, err

@@ -651,3 +651,31 @@ func TestPartToolsAskAndRead(t *testing.T) {
 		t.Fatal("the read-only tool set is wrong")
 	}
 }
+
+// A patch that adds a new key holding a mapping writes the mapping, not {}: an Obj has no
+// YAML marshaller of its own, so the writer builds it node by node.
+func TestApplyPatchWritesANewNestedMapping(t *testing.T) {
+	svc := labService(t)
+	dir := labProject(t, svc, "lab", map[string]string{".bench/units/farm.yaml": commentedManifest})
+	res, err := svc.Lab.applyPatch("farm", "operator:\n  on: true\n  wake: [promise_broken, part_crashed]\nbudget:\n  money_per_day: 5\n", personActor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Str("commit") == "" {
+		t.Fatalf("no commit: %v", res)
+	}
+	text, _ := os.ReadFile(filepath.Join(dir, ".bench/units/farm.yaml"))
+	s := string(text)
+	for _, want := range []string{"operator:", "on: true", "promise_broken", "part_crashed", "money_per_day: 5", "# The farm system."} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("the manifest lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "operator: {}") || strings.Contains(s, "budget: {}") {
+		t.Fatalf("a new mapping was written empty:\n%s", s)
+	}
+	d := unitBySlug(t, svc, "farm").ObjAt("declared")
+	if !d.ObjAt("operator").Bool("on") || len(arr(d.ObjAt("operator").Get("wake"))) != 2 {
+		t.Fatalf("the index reads operator %v", ToJSON(d.Get("operator")))
+	}
+}
