@@ -9569,8 +9569,93 @@
        "type": "object",
        "properties": {
         "says": {
-         "type": "string",
          "description": "The promise, in a sentence."
+        },
+        "check": {
+         "type": "object",
+         "properties": {
+          "up": {
+           "description": "The part is running: {part: <name>}."
+          },
+          "http": {
+           "type": "object",
+           "properties": {
+            "part": {
+             "description": "A part with a listen address."
+            },
+            "path": {
+             "description": "The path to ask for."
+            },
+            "url": {
+             "description": "A whole address, instead of part and path."
+            },
+            "within": {
+             "description": "How long to wait for an answer."
+            }
+           },
+           "additionalProperties": true,
+           "description": "A URL answers 2xx."
+          },
+          "fresh": {
+           "type": "object",
+           "properties": {
+            "file": {
+             "description": "A path relative to the repository."
+            },
+            "within": {
+             "description": "The longest age."
+            }
+           },
+           "additionalProperties": true,
+           "description": "A file, or the newest file in a folder, changed within a time."
+          },
+          "silence": {
+           "type": "object",
+           "properties": {
+            "file": {
+             "description": "The log, relative to the repository."
+            },
+            "pattern": {
+             "description": "A regular expression; a matching line is the failure."
+            },
+            "within": {
+             "description": "How long the log must stay clear of a match."
+            }
+           },
+           "additionalProperties": true,
+           "description": "A log had no line matching a pattern for a time."
+          },
+          "metric": {
+           "type": "object",
+           "properties": {
+            "run": {
+             "description": "A command that prints the number, run from the repository root."
+            },
+            "url": {
+             "description": "An address whose answer holds the number."
+            },
+            "min": {
+             "description": "The lowest good value."
+            },
+            "max": {
+             "description": "The highest good value."
+            },
+            "within": {
+             "description": "How long the command or request may take."
+            }
+           },
+           "additionalProperties": true,
+           "description": "A number from a command or a URL is within limits."
+          },
+          "script": {
+           "description": "A script that prints {status, summary, facts, action}: the path as a string, or {run: <command>} (run from the repository root), or {path: <path>}, with an optional within."
+          },
+          "every": {
+           "description": "How often to check."
+          }
+         },
+         "additionalProperties": true,
+         "description": "What the promise checks: exactly one kind."
         },
         "severity": {
          "type": "string",
@@ -9581,12 +9666,115 @@
           "critical"
          ],
          "description": "How bad it is when broken."
+        },
+        "fail_after": {
+         "description": "Failures in a row before it breaks (default 2)."
+        },
+        "recover_after": {
+         "description": "Passes in a row before it recovers (default 2)."
+        },
+        "every": {
+         "description": "How often to check (default 60s)."
         }
        },
        "additionalProperties": true,
-       "description": "A template."
+       "description": "A written health promise with a check."
       },
-      "description": "Promise templates."
+      "description": "Promise templates. Each Unit of the type has them unless it declares a promise with the same key. Text may hold ${input} to take an input's value."
+     },
+     "parts": {
+      "type": "object",
+      "propertyNames": {
+       "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "type": "string",
+         "enum": [
+          "service",
+          "schedule",
+          "job",
+          "agent",
+          "observed"
+         ],
+         "description": "What kind of part it is."
+        },
+        "title": {
+         "description": "A short name for people, such as \"Launch stream\". The part's key is used when it has none."
+        },
+        "says": {
+         "description": "One line on what the part does."
+        },
+        "run": {
+         "description": "The command, run from the unit's root."
+        },
+        "listen": {
+         "description": "host:port it listens on; host is an IP, localhost or tailnet."
+        },
+        "every": {
+         "description": "How often a schedule runs, such as 5m."
+        },
+        "cron": {
+         "description": "A five-field cron expression."
+        },
+        "restart": {
+         "type": "string",
+         "enum": [
+          "always",
+          "on-failure",
+          "never"
+         ],
+         "description": "When a service restarts."
+        },
+        "needs": {
+         "type": "array",
+         "items": {},
+         "description": "What the machine must offer, such as tailnet or gpu."
+        },
+        "on": {
+         "description": "Pin the part to a machine."
+        },
+        "prompt": {
+         "description": "What an agent part asks Claude to do."
+        },
+        "spends": {
+         "description": "Marks a part that can spend, such as money."
+        },
+        "timeout": {
+         "description": "How long one run may take."
+        },
+        "takeover_after": {
+         "description": "How long an observed part must hold before it may be taken over (default 7d)."
+        },
+        "match": {
+         "type": "object",
+         "properties": {
+          "process": {
+           "description": "A regular expression on the full command line."
+          },
+          "cwd": {
+           "description": "The process runs in this folder, relative to the repository, or below it."
+          },
+          "cron": {
+           "description": "A substring of a crontab line."
+          },
+          "systemd": {
+           "description": "A user unit name for systemctl --user."
+          }
+         },
+         "additionalProperties": true,
+         "description": "How to find an observed part that Bench does not run."
+        }
+       },
+       "required": [
+        "kind"
+       ],
+       "additionalProperties": true,
+       "description": "One runnable thing in a unit."
+      },
+      "description": "The parts layout every Unit of the type has, unless it declares a part with the same key. Text may hold ${input} to take an input's value."
      },
      "runbook_outline": {
       "type": "array",
@@ -9816,6 +10004,224 @@
     "content-encoding": "gzip",
     "content-type": "application/json; charset=utf-8",
     "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: reindex with a typed type",
+  "value": {
+   "status": 200,
+   "body": {
+    "at": "<at>",
+    "every_seconds": 30,
+    "error": "",
+    "projects": [
+     {
+      "id": "<id2>",
+      "name": "Fresh One",
+      "commit": "<sha5>",
+      "units": 0,
+      "types": 0,
+      "error": ""
+     },
+     {
+      "id": "<id1>",
+      "name": "repo",
+      "commit": "<sha12>",
+      "units": 2,
+      "types": 2,
+      "error": ""
+     },
+     {
+      "id": "<id21>",
+      "name": "Research",
+      "commit": "<sha7>",
+      "units": 0,
+      "types": 0,
+      "error": ""
+     }
+    ],
+    "checked_at": "<time>",
+    "check_every_seconds": 10,
+    "check_error": "",
+    "machine": "<machine>",
+    "runner": "systemd",
+    "supervised_at": "<supervised_at>",
+    "supervise_every_seconds": 15,
+    "supervise_error": "",
+    "supervising": false
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: create a unit from a type",
+  "value": {
+   "status": 200,
+   "body": {
+    "unit": "Simplex quotes",
+    "slug": "simplex-quotes",
+    "id": "<ulid>",
+    "decision": "allow",
+    "path": ".bench/units/simplex-quotes.yaml",
+    "runbook": ".bench/runbooks/simplex-quotes.md",
+    "commit": "<commit>"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: the created files",
+  "value": {
+   "manifest": "schema: bench/unit@1\nid: <ulid>\nkind: system\nstage: draft\nname: Simplex quotes\ntype: fx-quote-node@1\narea: Money\ninputs:\n  venue: simplex\nrunbook: .bench/runbooks/simplex-quotes.md\n",
+   "runbook": "# Simplex quotes\n\n## What it does\n\n## How to restart it\n\n## Log\n",
+   "log": "Create simplex-quotes from fx-quote-node@1\nBench Test\n\n.bench/runbooks/simplex-quotes.md\n.bench/units/simplex-quotes.yaml\n"
+  }
+ },
+ {
+  "name": "lab: the inherited shape",
+  "value": {
+   "status": 200,
+   "body": {
+    "id": "<ulid>",
+    "stage": "draft",
+    "type": "fx-quote-node@1",
+    "valid": true,
+    "problems": [],
+    "declared": {
+     "schema": "bench/unit@1",
+     "id": "<ulid>",
+     "kind": "system",
+     "stage": "draft",
+     "name": "Simplex quotes",
+     "type": "fx-quote-node@1",
+     "area": "Money",
+     "inputs": {
+      "venue": "simplex"
+     },
+     "runbook": ".bench/runbooks/simplex-quotes.md",
+     "parts": {
+      "quoter": {
+       "kind": "observed",
+       "says": "Quotes on simplex.",
+       "match": {
+        "process": "quoter --venue simplex"
+       },
+       "from_type": "fx-quote-node@1"
+      }
+     },
+     "promises": {
+      "quotes-fresh": {
+       "says": "Quotes on simplex are fresh",
+       "check": {
+        "fresh": {
+         "file": "quotes/simplex.json",
+         "within": "10m"
+        }
+       },
+       "from_type": "fx-quote-node@1"
+      },
+      "quoter-up": {
+       "says": "The quoter runs",
+       "check": {
+        "up": {
+         "part": "quoter"
+        }
+       },
+       "from_type": "fx-quote-node@1"
+      }
+     }
+    },
+    "parts": [
+     {
+      "name": "quoter",
+      "kind": "observed",
+      "says": "Quotes on simplex.",
+      "match": {
+       "process": "quoter --venue simplex"
+      },
+      "from_type": "fx-quote-node@1"
+     }
+    ],
+    "promises": [
+     {
+      "name": "quotes-fresh",
+      "says": "Quotes on simplex are fresh",
+      "check": {
+       "fresh": {
+        "file": "quotes/simplex.json",
+        "within": "10m"
+       }
+      },
+      "from_type": "fx-quote-node@1"
+     },
+     {
+      "name": "quoter-up",
+      "says": "The quoter runs",
+      "check": {
+       "up": {
+        "part": "quoter"
+       }
+      },
+      "from_type": "fx-quote-node@1"
+     }
+    ],
+    "manifest": "schema: bench/unit@1\nid: <ulid>\nkind: system\nstage: draft\nname: Simplex quotes\ntype: fx-quote-node@1\narea: Money\ninputs:\n  venue: simplex\nrunbook: .bench/runbooks/simplex-quotes.md"
+   }
+  }
+ },
+ {
+  "name": "lab: create a plain unit",
+  "value": {
+   "status": 200,
+   "body": {
+    "unit": "Scratch",
+    "slug": "scratch",
+    "id": "<ulid>",
+    "decision": "allow",
+    "path": ".bench/units/scratch.yaml",
+    "runbook": "",
+    "commit": "<commit>"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-encoding": "gzip",
+    "content-type": "application/json; charset=utf-8",
+    "vary": "accept-encoding"
+   }
+  }
+ },
+ {
+  "name": "lab: create refuses a taken slug",
+  "value": {
+   "status": 409,
+   "body": {
+    "error": "The slug vault is taken: .bench/units/vault.yaml in repo already uses it. Choose another."
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: create refuses a missing input",
+  "value": {
+   "status": 400,
+   "body": {
+    "error": "fx-quote-node@1 needs venue; give it in inputs."
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
    }
   }
  }

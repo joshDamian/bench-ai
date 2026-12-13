@@ -158,13 +158,40 @@ var typeSpec = sObject("A template for units of one kind.",
 		f("says", sText("What it means.")),
 		f("required", sOf(fBool, "Whether an instance must give it.")),
 		f("default", sOf(fAny, "The value when an instance gives none."))))),
-	f("promises", sMap("Promise templates.", sObject("A template.",
-		f("says", sText("The promise, in a sentence.")),
-		f("severity", sEnum("How bad it is when broken.", severities...))))),
+	f("promises", sMap("Promise templates. Each Unit of the type has them unless it declares a promise with the same key. "+
+		"Text may hold ${input} to take an input's value.", templateOf(promiseSpec))),
+	f("parts", sMap("The parts layout every Unit of the type has, unless it declares a part with the same key. "+
+		"Text may hold ${input} to take an input's value.", templateOf(partSpec, "kind"))),
 	f("runbook_outline", sList("The parts of a runbook.", sText(""))),
 	f("uses", sList("Units every instance uses.", sOf(fName, ""))),
 	f("runbook", sOf(fPath, "A path to a runbook.")),
 )
+
+// templateOf is the field table of a part or promise inside a type. A template's text may hold
+// ${input} placeholders, so a value is checked only once the Unit's inputs fill it in (the
+// indexer does that); here only the shape is checked, and only the keys named in keep stay
+// required. Enumerations stay enumerations: a placeholder has no place in a kind or a severity.
+func templateOf(s *fspec, keep ...string) *fspec {
+	c := *s
+	c.Required = false
+	switch s.Kind {
+	case fObject:
+		c.Fields = make([]field, len(s.Fields))
+		for i, fd := range s.Fields {
+			sub := templateOf(fd.Spec)
+			if contains(keep, fd.Name) {
+				sub.Required = true
+			}
+			c.Fields[i] = field{fd.Name, sub}
+		}
+	case fMap, fList:
+		c.Elem = templateOf(s.Elem)
+	case fEnum:
+	default:
+		c.Kind = fAny
+	}
+	return &c
+}
 
 func joinPath(base, k string) string {
 	if base == "" {

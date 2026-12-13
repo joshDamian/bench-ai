@@ -475,6 +475,78 @@ async function scenario(srv, repo, root) {
   await step('lab: changed events', () => api('GET', '/api/v1/events?kind=unit.changed'));
   await step('lab: the new name', () => api('GET', '/api/v1/units/hyperliquid-trader'));
 
+  // Types: a Unit made from a type takes its promises and parts, with the inputs filled in.
+  fs.writeFileSync(path.join(types, 'fx-quote-node.yaml'), [
+    'schema: bench/type@1',
+    'name: fx-quote-node',
+    'version: 1',
+    'kind: system',
+    'purpose: Quotes one pair on one venue.',
+    'inputs:',
+    '  venue: { says: The venue., required: true }',
+    '  within: { says: How old quotes may be., default: 10m }',
+    'parts:',
+    '  quoter:',
+    '    kind: observed',
+    '    says: Quotes on ${venue}.',
+    '    match:',
+    '      process: quoter --venue ${venue}',
+    'promises:',
+    '  quotes-fresh:',
+    '    says: Quotes on ${venue} are fresh',
+    '    check:',
+    '      fresh:',
+    '        file: quotes/${venue}.json',
+    '        within: ${within}',
+    '  quoter-up:',
+    '    says: The quoter runs',
+    '    check: { up: { part: quoter } }',
+    'runbook_outline: [What it does, How to restart it]',
+    '',
+  ].join('\n'));
+  git('add', '-A');
+  git('commit', '-qm', 'a type with promises');
+  await step('lab: reindex with a typed type', () => api('POST', '/api/v1/index', {}));
+  // A created Unit has a fresh ULID and a new commit; both are masked so the step is stable.
+  const masked = (r) => {
+    const b = r.body || {};
+    let s = JSON.stringify(r);
+    if (b.id) s = s.split(b.id).join('<ulid>');
+    if (b.commit) s = s.split(b.commit).join('<commit>');
+    return JSON.parse(s);
+  };
+  let created;
+  await step('lab: create a unit from a type', async () => {
+    const r = await api('POST', '/api/v1/units', { project: 'repo', slug: 'simplex-quotes', name: 'Simplex quotes', area: 'Money',
+      type: 'fx-quote-node@1', inputs: { venue: 'simplex' } });
+    created = r.body;
+    const v = masked(r);
+    if (v.body) delete v.body.registry; // the full Unit is the next step
+    return v;
+  });
+  await step('lab: the created files', () => ({
+    manifest: fs.readFileSync(path.join(units, 'simplex-quotes.yaml'), 'utf8').split(created?.id || '-').join('<ulid>'),
+    runbook: fs.readFileSync(path.join(repo, '.bench', 'runbooks', 'simplex-quotes.md'), 'utf8'),
+    log: git('log', '-1', '--format=%s%n%an', '--name-only').toString(),
+  }));
+  await step('lab: the inherited shape', async () => {
+    const r = await api('GET', '/api/v1/units/simplex-quotes');
+    const u = r.body || {};
+    // Observed state changes with the check loop's timing; the shape is what is compared.
+    const strip = (list) => (list || []).map(({ state, ...rest }) => rest);
+    return masked({ status: r.status, body: { id: u.id, stage: u.stage, type: u.type, valid: u.valid, problems: u.problems,
+      declared: u.declared, parts: strip(u.parts), promises: strip(u.promises), manifest: u.manifest } });
+  });
+  await step('lab: create a plain unit', async () => {
+    const r = await api('POST', '/api/v1/units', { project: 'repo', slug: 'scratch', name: 'Scratch', kind: 'resource',
+      purpose: 'A place to try things.' });
+    const v = masked(r);
+    if (v.body) delete v.body.registry;
+    return v;
+  });
+  await step('lab: create refuses a taken slug', () => api('POST', '/api/v1/units', { project: 'repo', slug: 'vault', name: 'Vault', kind: 'system' }));
+  await step('lab: create refuses a missing input', () => api('POST', '/api/v1/units', { project: 'repo', slug: 'other-quotes', name: 'Other', type: 'fx-quote-node@1' }));
+
   return out;
 }
 
