@@ -496,10 +496,12 @@ enum HomeSpec {
                                    badge: HomeCode.activity(p, now: s.now)))
         }
         for k in knowledge.prefix(max(0, HomeCode.limit - shownCode.count)) {
-            let users = live.filter { u in u.links?.uses.contains { $0.found && ($0.id == k.id || $0.slug == k.slug) } == true }.count
+            // The same words as the phone (knowledgeLine): the one user by name, else how many.
+            let usedBy = live.filter { u in u.ref != k.ref && u.links?.uses.contains { $0.found && ($0.id == k.id || $0.slug == k.slug) } == true }
+            let users = usedBy.count
             out.append(SpecElement(id: "knowledge:\(k.ref)", role: .row, text: k.name, secondary: k.purpose.isEmpty ? [] : [k.purpose],
                                    fact: "knowledge:\(k.ref)", place: .deeper, target: "unit:\(k.ref)", glyph: .knowledge, group: "code",
-                                   badge: users == 0 ? "Not used yet" : users == 1 ? "Used by 1 of your automations" : "Used by \(users) of your automations"))
+                                   badge: users == 0 ? "Not used yet" : users == 1 ? "Used by \(usedBy[0].name)" : "Used by \(users) of your automations"))
         }
         if !s.projects.isEmpty {
             out.append(SpecElement(id: "code:all", role: .row, text: HomeCode.allLabel(s.projects.count), fact: "code:all", place: .deeper,
