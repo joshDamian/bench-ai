@@ -9,6 +9,10 @@ import ai.bench.app.data.LabUnit
 import ai.bench.app.data.LabWaitRef
 import ai.bench.app.data.ServerClock
 import ai.bench.app.data.Session
+import ai.bench.app.data.SessionEvent
+import ai.bench.app.data.Approval
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -128,11 +132,13 @@ fun previewEvents(ref: String, list: List<LabEvent>): List<LabEvent> {
 
 private fun ago(min: Long) = Instant.ofEpochMilli(ServerClock.now() - min * 60_000).toString()
 
-/** The real list with four made-up conversations added: one waiting, one answered, two closed. */
-fun withPreview(context: Context, list: List<Session>): List<Session> {
+/** The real list with five made-up conversations added: one working, one waiting, one answered, two closed. */
+fun withPreview(context: Context, list: List<Session>, unitId: String? = null): List<Session> {
     if (!LabPreview.active(context)) return list
     // The same made-up conversations as the Mac's (FakeConversations in ConversationsView.swift).
     val made = listOf(
+        Session(id = LabPreview.PREFIX + "run", title = "Why was the proposal made three times?", status = "running", created_at = ago(4), updated_at = ago(1),
+            unit_context = UnitContextSummary(true, 3, 20)),
         Session(id = LabPreview.PREFIX + "waiting", title = "Why is the launch stream silent?", status = "waiting", created_at = ago(38), updated_at = ago(30),
             last_said = "I can make the stream retry on that error and start it again. May I?",
             unit_context = UnitContextSummary(true, 3, 20)),
@@ -143,6 +149,47 @@ fun withPreview(context: Context, list: List<Session>): List<Session> {
             archived_at = ago(60 * 24 * 10)),
         Session(id = LabPreview.PREFIX + "closed-2", title = "Set up the multichain recorder", status = "idle", created_at = ago(60 * 24 * 15), updated_at = ago(60 * 24 * 15),
             archived_at = ago(60 * 24 * 15)),
-    )
+    ).map { it.copy(unit_id = unitId, model_id = "claude-opus-5-5") }
+    made.forEach { previewSessions[it.id] = it }
     return made + list
+}
+
+/** The made-up conversations the list last showed, so one opens as a session without the server. */
+private val previewSessions = java.util.concurrent.ConcurrentHashMap<String, Session>()
+
+/**
+ * A made-up conversation opened as any session is: the session, its transcript and any request
+ * for a yes, the same as the Mac's (FakeConversations.events). Null for a real session.
+ */
+fun previewConversation(id: String): Triple<Session, List<SessionEvent>, List<Approval>>? {
+    if (!LabPreview.on || !LabPreview.isPreview(id)) return null
+    val s = previewSessions[id] ?: return null
+    fun ev(n: Long, kind: String, data: JsonObject) = SessionEvent(n, id, kind, data, created_at = s.created_at)
+    fun user(n: Long, text: String) = ev(n, "user", buildJsonObject { put("text", text) })
+    fun tool(n: Long, tid: String, name: String, input: JsonObject) = ev(n, "assistant", buildJsonObject {
+        put("content", JsonArray(listOf(buildJsonObject { put("type", "tool_use"); put("id", tid); put("name", name); put("input", input) })))
+    })
+    fun done(n: Long, tid: String) = ev(n, "tool_result", buildJsonObject { put("results", JsonArray(listOf(buildJsonObject { put("tool_use_id", tid); put("content", "ok") }))) })
+    fun said(n: Long, lines: List<String>) = ev(n, "assistant", buildJsonObject {
+        put("content", JsonArray(lines.map { buildJsonObject { put("type", "text"); put("text", it) } }))
+    })
+    fun result(n: Long) = ev(n, "result", buildJsonObject { put("is_error", false); put("duration_ms", 42000) })
+    val read = buildJsonObject { put("file_path", "the stream log") }
+    val events = when (id.removePrefix(LabPreview.PREFIX)) {
+        "run" -> listOf(user(1, s.title), tool(2, "t1", "Read", buildJsonObject { put("file_path", "the proposals log") }), done(3, "t1"),
+            tool(4, "t2", "Grep", buildJsonObject { put("pattern", "repost") }))
+        "waiting" -> listOf(user(1, s.title), tool(2, "t1", "Read", read), done(3, "t1"), said(4, listOf(
+            "The stream job stopped on 30 November at 02:14, after the websocket closed with a 1008 policy error. The job exits on that code instead of retrying, so it never came back.",
+            "The scanner and the trader still run on their 2-minute schedule. Only the live launch feed is missing.",
+            "I can make the stream retry on that code and start it again. That changes a job, so I need your approval.")))
+        "done" -> listOf(user(1, s.title), tool(2, "t1", "Read", read), done(3, "t1"),
+            said(4, listOf("A quiet week: 41 signals, 6 paper trades, up a little. The stream gap is the only problem.")), result(5))
+        else -> listOf(user(1, s.title), tool(2, "t1", "Read", read), done(3, "t1"),
+            said(4, listOf("Done. The trader now caps each position at \$20. I wrote the rule into the notes so the next conversation starts from it.")), result(5))
+    }
+    val approvals = if (id == LabPreview.PREFIX + "waiting") listOf(Approval(id = LabPreview.PREFIX + "approval", session_id = id, tool = "Bash",
+        input = buildJsonObject { put("command", "bench part restart launch-stream") },
+        title = "Meme hunter asks to change the Launch stream job",
+        reason = "Retry when the websocket closes with 1008, then start the stream. Restarts and changes ask you first.")) else emptyList()
+    return Triple(s, events, approvals)
 }

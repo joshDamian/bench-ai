@@ -103,3 +103,22 @@ fun conversationsSpec(s: ConversationsState): Spec {
     out += SpecElement(Role.Composer, text = "Ask ${s.name}…", fact = "composer", act = Act.NewConversation, primary = true)
     return Spec("conversations", out)
 }
+
+/**
+ * A System's conversation opened as any session is (SessionScreen: the same thread and the same
+ * composer). These are the words that are its own: its state, in the same words as its row and
+ * as the Mac's pane; who a reply goes to; Close conversation or Reopen (R7); and, once closed,
+ * the note that stands where the composer was.
+ */
+data class ConversationChrome(val state: String, val tone: Tone, val where: String, val placeholder: String, val action: String, val closedNote: String?)
+
+fun conversationChrome(s: Session, name: String, waiting: Boolean): ConversationChrome {
+    val st = if (waiting && s.archived_at == null) ConvState.Waiting else convState(s)
+    val closed = st == ConvState.Closed
+    return ConversationChrome(
+        state = convLabel(st), tone = convTone(st), where = name,
+        placeholder = if (st == ConvState.Running) "Queue a message" else "Reply to $name",
+        action = if (closed) "Reopen" else "Close conversation",
+        closedNote = if (closed) "This conversation is closed. Reopen it to continue, or start a new one from $name's page." else null,
+    )
+}

@@ -288,6 +288,8 @@ class BenchStore(val api: BenchApi, private val scope: CoroutineScope) {
 
     /** Applied locally at once; the socket's echo is idempotent. */
     fun applySession(s: Session) = _state.update { it.copy(sessions = it.sessions.upsert(s) { x -> x.id }) }
+    /** Debug preview only: a made-up request for a made-up conversation (ui/lab/Preview.kt). */
+    fun addApproval(a: ai.bench.app.data.Approval) = _state.update { it.copy(approvals = it.approvals.filterNot { x -> x.id == a.id } + a) }
     fun dropApproval(id: String) = _state.update { it.copy(approvals = it.approvals.filterNot { a -> a.id == id }) }
 }
 

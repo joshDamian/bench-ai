@@ -115,7 +115,10 @@ fun ConversationsView(store: BenchStore, lab: LabStore, ref: String, onBack: () 
     var failed by remember { mutableStateOf<String?>(null) }
     // Preview conversations close and reopen on this screen only.
     var local by remember { mutableStateOf(mapOf<String, Boolean>()) }
-    suspend fun read() { runCatching { store.api.unitSessions(ref).sessions }.onSuccess { list = withPreview(context, it) }.onFailure { failed = it.message } }
+    suspend fun read() {
+        runCatching { store.api.unitSessions(ref).sessions }.onSuccess { list = withPreview(context, it, unit?.id) }
+            .onFailure { failed = it.message; if (LabPreview.active(context)) list = withPreview(context, emptyList(), unit?.id ?: ref) }
+    }
     LaunchedEffect(ref) { read() }
     val name = unit?.name ?: "Back"
     val shown = list?.map { s -> local[s.id]?.let { closed -> s.copy(archived_at = if (closed) (s.archived_at ?: s.updated_at) else null) } ?: s }
@@ -142,7 +145,8 @@ fun ConversationsView(store: BenchStore, lab: LabStore, ref: String, onBack: () 
                 InsetGroup {
                     rows.forEachIndexed { i, r ->
                         if (i > 0) RowDivider(Space.rowInset + Space.xxs)
-                        SwipeRow(r, onSwipe = { toggle(r) }) { if (!LabPreview.isPreview(r.target)) onOpen(r.target) }
+                        // Opens as any session does; a made-up one opens seeded (Preview.kt), never asking the server.
+                        SwipeRow(r, onSwipe = { toggle(r) }) { onOpen(r.target) }
                     }
                 }
             }

@@ -18,6 +18,12 @@ struct SessionView: View {
     var onClose: (() -> Void)?
     /// In a window of its own, the window and its tab already name the session.
     var showsTitle = true
+    /// A System's conversation (ConversationsView): what the session started from, shown under
+    /// the first message; the composer's "Reply to <System>"; and, once closed, the note that
+    /// stands where the composer was.
+    var context: String?
+    var placeholder: String?
+    var closedNote: String?
     @State private var model: SessionModel
     @State private var files: SessionFiles
     @State private var follow = true
@@ -44,7 +50,11 @@ struct SessionView: View {
     /// The artifact panel's width, as last dragged.
     @AppStorage("artifactPanelWidth") private var panelWidth: Double = 640
 
-    init(store: BenchStore, sessionId: String, embedded: Bool = false, showsInspector: Bool = true, onClose: (() -> Void)? = nil, showsTitle: Bool = true) {
+    init(store: BenchStore, sessionId: String, embedded: Bool = false, showsInspector: Bool = true, onClose: (() -> Void)? = nil, showsTitle: Bool = true,
+         context: String? = nil, placeholder: String? = nil, closedNote: String? = nil) {
+        self.context = context
+        self.placeholder = placeholder
+        self.closedNote = closedNote
         self.embedded = embedded
         self.showsInspector = showsInspector
         self.onClose = onClose
@@ -118,7 +128,7 @@ struct SessionView: View {
             sidePanel()
                 .overlay {
                     FloatingComposer(files: files, lastReply: lastReply) {
-                        Composer(model: model, draft: $model.draft, running: model.session?.status == "running", embedded: true, focused: $composerFocused, floating: true)
+                        Composer(model: model, draft: $model.draft, running: model.session?.status == "running", embedded: true, focused: $composerFocused, floating: true, placeholder: placeholder)
                     } onOpen: { composerFocused = true }
                 }
         } else {
@@ -256,10 +266,11 @@ struct SessionView: View {
                     }
                     let blocks = Array(model.blocks.suffix(shown))
                     let currentHit = currentMatch
+                    let firstUser = context == nil ? nil : model.blocks.first { if case .user = $0 { true } else { false } }?.id
                     ForEach(Array(blocks.enumerated()), id: \.element.id) { i, b in
                         // A time at the top, and wherever the session paused for an hour or more.
                         if let d = divider(i, blocks) { TimeDivider(text: d) }
-                        blockView(b, live: running && b.id == blocks.last?.id, cwd: cwd)
+                        blockView(b, live: running && b.id == blocks.last?.id, cwd: cwd, context: b.id == firstUser ? context : nil)
                             .environment(\.findCurrent, currentHit == b.id)
                             .id(b.id)
                             .onAppear { model.visible.insert(b.id) }
@@ -334,8 +345,11 @@ struct SessionView: View {
             .modifier(SessionKeys(proxy: proxy, follow: follow, seen: $seen, finding: $finding, findFocused: $findFocused,
                                   model: model, jump: { jumpTurn($0, proxy) }))
             .overlay(alignment: .bottom) {
-                if approvals.isEmpty {
-                    Composer(model: model, draft: $model.draft, running: running, embedded: embedded, focused: $composerFocused)
+                if let closedNote {
+                    ClosedNote(text: closedNote)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { composerHeight = $0 }
+                } else if approvals.isEmpty {
+                    Composer(model: model, draft: $model.draft, running: running, embedded: embedded, focused: $composerFocused, placeholder: placeholder)
                         // The thread keeps room for the composer however tall it grows.
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { composerHeight = $0 }
                         .padding(.top, 28)
@@ -435,9 +449,17 @@ struct SessionView: View {
         }
     }
 
-    @ViewBuilder private func blockView(_ b: Block, live: Bool, cwd: String) -> some View {
+    @ViewBuilder private func blockView(_ b: Block, live: Bool, cwd: String, context: String? = nil) -> some View {
         switch b {
-        case .user(let r), .note(let r): RowView(row: r, cwd: cwd, model: model)
+        case .user(let r), .note(let r):
+            if let context {
+                VStack(alignment: .trailing, spacing: Space.sm) {
+                    RowView(row: r, cwd: cwd, model: model)
+                    Text(context).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted)
+                }
+            } else {
+                RowView(row: r, cwd: cwd, model: model)
+            }
         case .turn(_, let steps, let reply, let label, let ok, let cost):
             VStack(alignment: .leading, spacing: Space.md) {
                 TurnView(steps: steps, reply: reply, label: label, ok: ok, cost: cost, live: live, cwd: cwd, model: model, id: b.id)
@@ -527,6 +549,8 @@ struct Composer: View {
     var focused: FocusState<Bool>.Binding
     /// Inside the full view's floating window, which draws the card itself.
     var floating = false
+    /// Who a reply goes to, when not Claude: "Reply to Meme hunter" in a System's conversation.
+    var placeholder: String?
     @State private var importing = false
     @State private var pasteMonitor: Any?
 
@@ -653,7 +677,7 @@ struct Composer: View {
                         }
                     }
                 }
-                GrowingEditor(text: $draft, placeholder: running ? "Queue a message, @ for files, / for commands" : "Reply to Claude, @ for files, / for commands",
+                GrowingEditor(text: $draft, placeholder: running ? "Queue a message, @ for files, / for commands" : "\(placeholder ?? "Reply to Claude"), @ for files, / for commands",
                               size: TypeScale.md, minLines: 2, maxLines: 10) {
                     if !accept() { send() }
                 }
@@ -938,6 +962,24 @@ private struct SessionKeys: ViewModifier {
         } else if PanelText.answerable(a) {
             model.answer(a, ["allow": true])
         }
+    }
+}
+
+/// Where the composer stands once a System's conversation is closed: it is read-only (R7).
+private struct ClosedNote: View {
+    @Environment(\.theme) private var theme
+    let text: String
+    var body: some View {
+        Text(text).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Space.lg)
+            .background(theme.colors.fill(0.06), in: RoundedRectangle(cornerRadius: theme.radiusSm))
+            // The composer's own width and margin, in the place it stood.
+            .frame(maxWidth: LabSize.composer)
+            .padding(.horizontal, Space.xxl + Space.sm)
+            .padding(.bottom, Space.lg)
+            .frame(maxWidth: .infinity)
+            .background(theme.colors.bg)
     }
 }
 

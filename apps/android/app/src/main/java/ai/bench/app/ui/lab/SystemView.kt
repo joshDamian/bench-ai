@@ -154,7 +154,7 @@ fun SystemView(
         try { unit = lab.unit(ref); error = null; missing = false }
         catch (e: BenchError) { if (e.status == 404) missing = true; error = e.message }
         catch (e: Exception) { error = e.message }
-        runCatching { store.api.unitSessions(ref).sessions }.onSuccess { data.conversations = withPreview(context, it) }
+        runCatching { store.api.unitSessions(ref).sessions }.onSuccess { data.conversations = withPreview(context, it, unit?.id) }
         // The History tile shows the latest event the state line does not already say.
         runCatching { store.api.labEvents(ref, 3).events }.onSuccess { evs ->
             val paused = unit?.isPaused == true

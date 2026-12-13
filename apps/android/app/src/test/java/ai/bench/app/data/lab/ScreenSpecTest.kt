@@ -522,6 +522,27 @@ class ScreenSpecTest {
         assertFalse(composerSpec(s).first(Role.Send)!!.enabled)
     }
 
+    @Test fun aConversationOpenedAsASessionSaysItsOwnWords() {
+        // Same words as its row (and the Mac's pane); the composer replies to the System;
+        // Close conversation or Reopen; a closed one is read-only (R7, R14).
+        for (axis in ConvAxis.values().filter { it != ConvAxis.None }) for (asking in listOf(false, true)) {
+            val s = Fx.session(axis, "c")!!
+            val c = conversationChrome(s, "Meme hunter", waiting = asking)
+            val w = "$axis asking=$asking"
+            val closed = axis == ConvAxis.Closed
+            val st = if (asking && !closed) ConvState.Waiting else convState(s)
+            assertEquals(w, convLabel(st), c.state)
+            assertEquals(w, "Meme hunter", c.where)
+            assertEquals(w, if (closed) "Reopen" else "Close conversation", c.action)
+            assertEquals(w, closed, c.closedNote != null)
+            assertEquals(w, if (st == ConvState.Running) "Queue a message" else "Reply to Meme hunter", c.placeholder)
+            for (t in listOfNotNull(c.state, c.placeholder, c.action, c.closedNote)) assertTrue("$w: $t", plainOrEmpty(t).isNotEmpty())
+        }
+        // A reply sent turns an answered conversation to Working at once.
+        val done = Fx.session(ConvAxis.Done, "c")!!
+        assertEquals("Working", conversationChrome(done.copy(status = "running"), "Meme hunter", false).state)
+    }
+
     @Test fun theOpenConversationIsTheOneThatWaits() {
         val list = listOfNotNull(Fx.session(ConvAxis.Running, "r", 1), Fx.session(ConvAxis.Waiting, "w", 50), Fx.session(ConvAxis.Done, "d", 0))
         assertEquals("w", openConversation(list)!!.id)

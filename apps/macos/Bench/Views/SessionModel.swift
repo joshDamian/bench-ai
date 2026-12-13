@@ -39,6 +39,8 @@ final class SessionModel {
 
     /// Stops following a session whose tab closed.
     static func release(_ sessionId: String) {
+        // A seeded (made-up) one is kept: made again, it would ask the server for itself.
+        guard kept[sessionId]?.seededSession == nil else { return }
         kept.removeValue(forKey: sessionId)?.close()
     }
 
@@ -105,11 +107,14 @@ final class SessionModel {
         self.store = store
     }
 
-    var session: Session? { store.session(sessionId) }
-    var approvals: [Approval] { store.approvals.filter { $0.session_id == sessionId } }
+    var session: Session? { store.session(sessionId) ?? seededSession }
+    var approvals: [Approval] { store.approvals.filter { $0.session_id == sessionId } + seededApprovals }
+    /// Debug pictures only (`seed`): a made-up session that must never reach the server.
+    private(set) var seededSession: Session?
+    private(set) var seededApprovals: [Approval] = []
 
     func open() {
-        guard key == nil else { return }
+        guard key == nil, seededSession == nil else { return }
         key = store.watch(sessionId, { [weak self] m in self?.handle(m) }, onReconnect: { [weak self] in
             guard let self else { return }
             Task { await self.load(after: self.events.last?.id) }
@@ -230,6 +235,7 @@ final class SessionModel {
     // MARK: actions
 
     func send(_ text: String) async -> Bool {
+        if seededSession != nil { return true }
         if attachments.contains(where: { $0.ref == nil && $0.error == nil }) {
             error = "Wait for the upload to finish"
             return false
@@ -246,9 +252,13 @@ final class SessionModel {
         }
     }
 
-    func interrupt() { Task { try? await store.api.interrupt(sessionId) } }
+    func interrupt() {
+        guard seededSession == nil else { return }
+        Task { try? await store.api.interrupt(sessionId) }
+    }
 
     func answer(_ a: Approval, _ body: [String: Any]) {
+        if seededApprovals.contains(where: { $0.id == a.id }) { seededApprovals.removeAll { $0.id == a.id }; return }
         busyApprovals.insert(a.id)
         Task {
             do { try await store.answer(a, body) } catch {
@@ -292,9 +302,11 @@ final class SessionModel {
 extension SessionModel {
     /// Debug builds: a made-up transcript, for pictures of a conversation that must not be
     /// started on a real server.
-    func seed(_ e: [SessionEvent]) {
+    func seed(_ e: [SessionEvent], session: Session? = nil, approvals: [Approval] = []) {
         events = e
         loading = false
+        if let session { seededSession = session }
+        seededApprovals = approvals
     }
 }
 #endif

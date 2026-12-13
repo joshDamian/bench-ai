@@ -118,6 +118,17 @@ class SessionViewModel(val sessionId: String, val store: BenchStore) : ViewModel
     private var nextKey = 0L
 
     init {
+        // Debug preview: a made-up System conversation, seeded here so it never asks the server.
+        val made = ai.bench.app.ui.lab.previewConversation(sessionId)
+        if (made != null) {
+            store.applySession(made.first)
+            made.third.forEach(store::addApproval)
+            events.value = made.second
+            _loading.value = false
+        } else start()
+    }
+
+    private fun start() {
         store.watch(sessionId)
         viewModelScope.launch { load(null) }
         viewModelScope.launch { store.reconnected.collect { load(events.value.lastOrNull()?.id) } }
@@ -246,11 +257,20 @@ class SessionViewModel(val sessionId: String, val store: BenchStore) : ViewModel
 
     fun setPinned(on: Boolean) = store.setPinned(sessionId, on)
 
+    /** A System's conversation: Close archives it and Reopen brings it back (R7); it stays on screen, read-only while closed. */
+    fun setClosed(closed: Boolean) = viewModelScope.launch {
+        val s = session.value ?: return@launch
+        val ok = ai.bench.app.ui.lab.LabPreview.isPreview(sessionId) ||
+            runCatching { api.archive(sessionId, closed) }.onFailure { _errors.tryEmit(it.message ?: "") }.isSuccess
+        if (ok) store.applySession(s.copy(archived_at = if (closed) java.time.Instant.now().toString() else null))
+    }
+
     fun archive(done: () -> Unit) = viewModelScope.launch {
         runCatching { api.archive(sessionId) }.onSuccess { done() }.onFailure { _errors.tryEmit(it.message ?: "") }
     }
 
     fun answer(approvalId: String, body: JsonObject) {
+        if (ai.bench.app.ui.lab.LabPreview.isPreview(approvalId)) { store.dropApproval(approvalId); return }
         _busyApprovals.update { it + approvalId }
         viewModelScope.launch {
             try {

@@ -99,8 +99,9 @@ Everything in 1, 2, 4 and 5 fits above the pill without scrolling (R9).
 
 ## View: Conversations (`#/u/:id/conversations`)
 
-**Phone:** a screen grouped Open, Done, Closed, newest first; swipe a row to close; a closed row is quieter and says where its result went; tap opens the session.
-**Mac:** the list (search, Open, Done, Closed; Close on hover) on the left and the selected conversation on the right: its state, when it started and the model, **Close conversation**; under the first message, "Started from its notes, 3 checks and 20 events" (from the session's `unit_context`); a request for the person's yes in place (Allow, Always allow fixes like this, Deny); the reply box at the foot. A closed one is read-only with **Reopen**.
+**A conversation is a session.** Opened, it is drawn by the session's own thread and composer on both devices, never a copy: streaming text, tool steps and the working strip, the request for a yes as any session asks it (Allow, Allow for this session, Deny), and the full composer (attach, @ files, / commands, model and effort, Stop while it works). What is its own: its state in the same words as its row (Working, Waiting for you, Answered, Stopped with an error, Closed), following the session live; "Reply to <System>" in the composer; **Close conversation** / **Reopen**; and a closed one read-only, with a note where the composer was.
+**Phone:** a screen grouped Open, Done, Closed, newest first; swipe a row to close; a closed row is quieter and says where its result went; tap opens the session screen, whose header says the state and the System ("Working · Meme hunter") and whose menu has Close conversation or Reopen in place of Archive.
+**Mac:** the list (search, Open, Done, Closed; Close on hover) on the left and the selected conversation on the right: its state and when it started, **Close conversation**, then the session view embedded under that header, in the session's own column; under the first message, "Started from its notes, 3 checks and 20 events" (from the session's `unit_context`). The model and effort are the composer's, not repeated in the header. A closed one is read-only with **Reopen**.
 **Closing** archives the session (`POST /api/sessions/:id/archive`); Reopen un-archives it. Nothing is deleted.
 
 ## View: an App (`#/u/:id/open`)

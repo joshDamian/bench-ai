@@ -115,12 +115,17 @@ import ai.bench.app.ui.StatusDot
 import ai.bench.app.ui.statusLabel
 import ai.bench.app.ui.theme.Bench
 import ai.bench.app.ui.theme.Space
+import ai.bench.app.ui.theme.Type
+import ai.bench.app.ui.theme.Leading
+import ai.bench.app.data.lab.Tone
+import ai.bench.app.data.lab.conversationChrome
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit, onTask: (String) -> Unit = {}, onTerminal: () -> Unit = {}, onResume: () -> Unit = {}, onKeepWatching: (ai.bench.app.data.SchedulePrefill) -> Unit = {}, onOpen: (String) -> Unit = {}) {
+fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit, onTask: (String) -> Unit = {}, onTerminal: () -> Unit = {}, onResume: () -> Unit = {}, onKeepWatching: (ai.bench.app.data.SchedulePrefill) -> Unit = {}, onOpen: (String) -> Unit = {},
+                  systemName: (String) -> String? = { null }) {
     // When you last looked, read before this visit marks it seen: "Since you looked" starts there.
     val lookedAt = remember(vm.sessionId) { vm.store.state.value.sessions.firstOrNull { it.id == vm.sessionId }?.takeIf { it.unseen }?.seen_at }
     var recentOpen by remember { mutableStateOf(false) }
@@ -156,6 +161,8 @@ fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit, onTask: (String) -> 
 
     val running = session?.status == "running"
     val cwd = session?.cwd.orEmpty()
+    // A System's conversation is this same screen; only its own words differ (ConversationsSpec.kt).
+    val chrome = session?.let { s -> s.unit_id?.let(systemName)?.let { conversationChrome(s, it, approvals.isNotEmpty()) } }
 
     LaunchedEffect(Unit) { vm.errors.collect { snackbar.showSnackbar(it) } }
 
@@ -250,7 +257,10 @@ fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit, onTask: (String) -> 
                     val waiting = approvals.isNotEmpty() || st == "waiting"
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(session?.title ?: "Session", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.sharedTitle(vm.sessionId))
-                        Text(
+                        if (chrome != null) Text(
+                            "${chrome.state} · ${chrome.where}", fontSize = 12.5.sp, maxLines = 1,
+                            color = when (chrome.tone) { Tone.Waiting -> Bench.colors.warn; Tone.Accent -> Bench.colors.accent; Tone.Bad -> Bench.colors.bad; else -> Bench.colors.muted },
+                        ) else Text(
                             if (waiting) "Needs you" else statusLabel(st) + (session?.let { " · " + Mode.of(it.permission_mode).label } ?: ""),
                             fontSize = 12.5.sp, maxLines = 1,
                             color = when { waiting -> Bench.colors.warn; st == "running" -> Bench.colors.accent; st == "error" -> Bench.colors.bad; else -> Bench.colors.muted },
@@ -388,10 +398,22 @@ fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit, onTask: (String) -> 
 
             val pending = approvals.firstOrNull()
             var takingOver by remember { mutableStateOf(false) }
-            if (pending != null) {
+            val closedNote = chrome?.closedNote
+            if (closedNote != null) {
+                // Closed: read-only, with Reopen where the composer was (R7).
+                Column(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(start = Space.md, end = Space.md, top = Space.s6, bottom = Space.md)
+                        .background(Bench.colors.surface2, RoundedCornerShape(Bench.spec.radius.dp)).padding(Space.lg),
+                    verticalArrangement = Arrangement.spacedBy(Space.md),
+                ) {
+                    Text(closedNote, fontSize = Type.md, lineHeight = Leading.md, color = Bench.colors.muted)
+                    ai.bench.app.ui.lab.TonalButton(chrome.action) { vm.setClosed(false) }
+                }
+            } else if (pending != null) {
                 ApprovalSheet(pending, cwd, onAnswer = { vm.answer(pending.id, it) }, busy = pending.id in busy, waiting = approvals.size, onTakeOver = { takingOver = true })
                 if (takingOver) ai.bench.app.ui.BrowserView(vm.api) { takingOver = false }
             } else Composer(
+                placeholder = chrome?.placeholder,
                 model = session?.let { modelLine(it, providers) } ?: "",
                 onModel = { picking = true },
                 draft = draft,
@@ -424,7 +446,7 @@ fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit, onTask: (String) -> 
     } } }
 
     if (menu) session?.let { ses ->
-        SessionSheet(ses, providers, vm, onDismiss = { menu = false }, onRename = { menu = false; renaming = true }, onTask = onTask, onResume = { menu = false; onResume() }, onDeleted = onBack,
+        SessionSheet(ses, providers, vm, conversation = chrome?.action, onDismiss = { menu = false }, onRename = { menu = false; renaming = true }, onTask = onTask, onResume = { menu = false; onResume() }, onDeleted = onBack,
             onRecipe = { menu = false; savingRecipe = true },
             onKeepWatching = { menu = false; onKeepWatching(ai.bench.app.data.SchedulePrefill(ses.title, firstPrompt(rows), ses.project_id)) })
     }
@@ -504,6 +526,7 @@ private fun ModelSheet(s: ai.bench.app.data.Session, providers: List<ai.bench.ap
 
 @Composable
 private fun Composer(
+    placeholder: String?,
     model: String,
     onModel: () -> Unit,
     draft: String,
@@ -535,7 +558,7 @@ private fun Composer(
             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp, max = 180.dp).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp),
             decorationBox = { inner ->
                 Box {
-                    if (draft.isEmpty()) Text(if (listening) "Listening…" else if (running) "Queue a message" else "Message Claude", fontSize = 16.sp, color = c.muted)
+                    if (draft.isEmpty()) Text(if (listening) "Listening…" else placeholder ?: if (running) "Queue a message" else "Message Claude", fontSize = 16.sp, color = c.muted)
                     inner()
                 }
             },
@@ -589,6 +612,8 @@ private fun listKeys(bl: List<Block>, streaming: Boolean): List<String> =
 @Composable
 private fun SessionSheet(
     s: ai.bench.app.data.Session, providers: List<ai.bench.app.data.ProviderInfo>, vm: SessionViewModel,
+    /** A System's conversation: Close conversation or Reopen, in place of Archive (R7). */
+    conversation: String? = null,
     onDismiss: () -> Unit, onRename: () -> Unit, onTask: (String) -> Unit, onResume: () -> Unit, onDeleted: () -> Unit,
     onRecipe: () -> Unit = {}, onKeepWatching: () -> Unit = {},
 ) {
@@ -633,7 +658,8 @@ private fun SessionSheet(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (s.archived_at == null) ai.bench.app.ui.BigButton("Archive", Modifier.weight(1f), height = 52.dp) { vm.archive(onDeleted) }
+                if (conversation != null) ai.bench.app.ui.BigButton(conversation, Modifier.weight(1f), height = 52.dp) { vm.setClosed(s.archived_at == null); onDismiss() }
+                else if (s.archived_at == null) ai.bench.app.ui.BigButton("Archive", Modifier.weight(1f), height = 52.dp) { vm.archive(onDeleted) }
                 else ai.bench.app.ui.BigButton("Unarchive", Modifier.weight(1f), height = 52.dp) { vm.unarchive(); onDismiss() }
                 ai.bench.app.ui.BigButton("Delete", Modifier.weight(1f), height = 52.dp, danger = true) { deleting = true }
             }

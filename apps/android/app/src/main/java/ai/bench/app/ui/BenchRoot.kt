@@ -252,7 +252,8 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
                 val vm: SessionViewModel = viewModel(key = "session-$id", factory = factory { SessionViewModel(id, store) })
                 androidx.compose.runtime.CompositionLocalProvider(LocalNavScope provides this) {
                 SessionScreen(vm, onBack = { nav.popBackStack() }, onTask = { nav.navigate("task/$it") }, onTerminal = { nav.navigate("terminal/$id") }, onResume = { nav.navigate("shell/claude/$id") },
-                    onKeepWatching = { store.schedulePrefill = it; nav.navigate("schedule/new") }, onOpen = { nav.popBackStack(); open(it) })
+                    onKeepWatching = { store.schedulePrefill = it; nav.navigate("schedule/new") }, onOpen = { nav.popBackStack(); open(it) },
+                    systemName = { unitId -> lab.find(unitId)?.name })
                 }
             }
             composable("terminal/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
