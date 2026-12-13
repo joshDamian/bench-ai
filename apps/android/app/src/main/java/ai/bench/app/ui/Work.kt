@@ -79,6 +79,7 @@ import ai.bench.app.data.get
 import ai.bench.app.data.str
 import ai.bench.app.ui.theme.Bench
 import ai.bench.app.ui.theme.Mono
+import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -435,6 +436,8 @@ fun ProjectScreen(store: BenchStore, projectId: String, onBack: () -> Unit, onOp
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val p = s.projects.firstOrNull { it.id == projectId }
+    val pins = lab?.pins?.collectAsState()?.value.orEmpty()
+    val pinned = pins.any { it.kind == "project" && it.id == projectId }
     var git by remember { mutableStateOf<GitState?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -460,6 +463,8 @@ fun ProjectScreen(store: BenchStore, projectId: String, onBack: () -> Unit, onOp
         topBar = {
             TopRow(onBack) { close ->
                 DropdownMenuItem({ Text("Rename") }, onClick = { close(); dialog = "rename" })
+                if (lab != null) DropdownMenuItem({ Text(ai.bench.app.data.lab.pinWords(pinned)) }, onClick = { close(); scope.launch { runCatching { lab.setPin("project", projectId, !pinned) } } },
+                    modifier = Modifier.testTag("project.menu.pin"))
                 DropdownMenuItem({ Text("Subagents") }, onClick = { close(); onSubagents() })
                 DropdownMenuItem({ Text("Remove project…", color = c.bad) }, onClick = { close(); dialog = "remove" })
             }

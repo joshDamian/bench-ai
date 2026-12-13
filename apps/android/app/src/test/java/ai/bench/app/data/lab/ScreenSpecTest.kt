@@ -2,6 +2,9 @@ package ai.bench.app.data.lab
 
 import ai.bench.app.data.LabApproval
 import ai.bench.app.data.LabUnit
+import ai.bench.app.data.LabPulse
+import ai.bench.app.data.Pin
+import ai.bench.app.data.ofKind
 import ai.bench.app.data.Session
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -251,16 +254,21 @@ class ScreenSpecTest {
             for (role in listOf(Role.Header, Role.Greeting, Role.Search, Role.Settings, Role.Composer)) SpecRules.require(spec, w, role.name, spec.first(role) != null)
             assertEquals(w, "Good morning", spec.first(Role.Greeting)!!.text)
             assertEquals(w, "Sunday, 13 December", spec.first(Role.Header)!!.text)
-            for (s in listOf("Apps", "Not live yet", "Code and knowledge")) SpecRules.require(spec, w, "section $s", spec.of(Role.Section).any { it.text == s })
-            // Every live automation by area, each with its pulse.
-            for (u in automations(units)) SpecRules.require(spec, w, "row ${u.name}", spec.elements.any { it.role == Role.Row && it.fact == "pulse:${u.ref}" && it.group == "area:${u.area}" && it.detail.isNotBlank() })
-            for (u in units.filter { it.isDraft }) SpecRules.require(spec, w, "not live ${u.name}", spec.elements.any { it.role == Role.Row && it.group == "not-live" && it.target == u.ref })
+            for (s in listOf("Apps", "Automations", "Code and knowledge")) SpecRules.require(spec, w, "section $s", spec.of(Role.Section).any { it.text == s })
+            // Every live automation (here few enough to fit), each with its pulse.
+            for (u in automations(units)) SpecRules.require(spec, w, "row ${u.name}", spec.elements.any { it.role == Role.Row && it.fact == "pulse:${u.ref}" && it.group == "automations" && it.detail.isNotBlank() })
+            // Not live yet is one quiet line, not rows; the one waiting for approval is a Needs-you card instead.
+            val notLive = notLiveUnits(units)
+            assertEquals(w, if (notLive.isEmpty()) 0 else 1, spec.of(Role.Entry).count { it.fact == "not-live:line" })
+            if (notLive.isNotEmpty()) assertEquals(w, "${notLive.size} not live yet", spec.of(Role.Entry).first { it.fact == "not-live:line" }.text)
+            assertTrue(w, spec.of(Role.Row).none { it.group == "not-live" })
             for (u in units.filter { it.isApp }) SpecRules.require(spec, w, "app ${u.name}", spec.elements.any { it.role == Role.App && it.text == u.name })
             for (u in units.filter { it.isResource }) SpecRules.require(spec, w, "knowledge ${u.name}", spec.elements.any { it.role == Role.Row && it.group == "code" && it.text == u.name })
-            st.projects.forEach { p -> SpecRules.require(spec, w, "code ${p.name}", spec.elements.any { it.role == Role.Row && it.text == p.name && it.detail == "No changes in progress" }) }
+            // A quiet project is not listed; "All code" is.
+            st.projects.forEach { p -> assertTrue(w, spec.elements.none { it.role == Role.Row && it.text == p.name }) }
+            if (st.projects.isNotEmpty()) SpecRules.require(spec, w, "all code", spec.elements.any { it.role == Role.Entry && it.text == "All code · ${st.projects.size}" })
             if (!k.full) {
                 SpecRules.require(spec, w, "empty apps line", spec.elements.any { it.fact == "apps:none" } || units.any { it.isApp })
-                SpecRules.require(spec, w, "empty not-live line", spec.elements.any { it.fact == "not-live:none" } || units.any { it.isDraft })
                 SpecRules.require(spec, w, "empty code line", spec.elements.any { it.fact == "code:none" })
             }
             if (k.error) SpecRules.require(spec, w, "the notice", spec.first(Role.Notice) != null)
@@ -271,7 +279,15 @@ class ScreenSpecTest {
             // Needs you: what needs the person, each with its own action.
             val failing = k.health == HealthAxis.Failing && k.live && !k.paused
             val needs = spec.of(Role.Needs)
-            assertEquals(w, (if (failing) 1 else 0) + (if (k.gate) 1 else 0) + (if (k.conv == ConvAxis.Waiting) 1 else 0), needs.size)
+            // The featured automation, not live and fully set up, waits for the person's approval: a card too.
+            val ready = !k.live
+            assertEquals(w, (if (failing) 1 else 0) + (if (k.gate) 1 else 0) + (if (k.conv == ConvAxis.Waiting) 1 else 0) + (if (ready) 1 else 0), needs.size)
+            if (ready) {
+                val card = needs.first { it.fact.startsWith("ready:") }
+                assertEquals(w, "Meme hunter is ready to go live", card.text)
+                assertEquals(w, "Waiting for your approval", card.detail)
+                assertEquals(w, listOf("Set it up"), spec.group(card.group).filter { it.role == Role.Primary }.map { it.text })
+            }
             for (n in needs) {
                 val g = spec.group(n.group)
                 assertEquals("$w: one primary in ${n.group}", 1, g.count { it.primary })
@@ -329,12 +345,9 @@ class ScreenSpecTest {
         val failing = Fx.system("Gamma", "gamma", "Money", HealthAxis.Failing)
         val unknown = Fx.system("Delta", "delta", "Money", HealthAxis.Unknown)
         val spec = homeSpec(HomeState(units = listOf(ok, waiting, failing, unknown), now = Fx.now, zone = Fx.zone))
-        assertEquals(listOf("Gamma", "Beta", "Delta", "Alpha"), spec.of(Role.Row).filter { it.group == "area:Money" }.map { it.text })
+        // Failing, waiting on a failing one, then the most recently active (Alpha ran 3m ago; Delta has no pulse).
+        assertEquals(listOf("Gamma", "Beta", "Alpha", "Delta"), spec.of(Role.Row).filter { it.group == "automations" }.map { it.text })
         assertEquals(listOf("problem:${failing.ref}"), spec.of(Role.Needs).map { it.fact })
-        // A waiting one in another area pulls that area above the passing ones.
-        val work = Fx.system("Epsilon", "epsilon", "Work", HealthAxis.Waiting)
-        val areas = homeSpec(HomeState(units = listOf(ok, work), now = Fx.now, zone = Fx.zone)).elements.filter { it.fact.startsWith("area:") }.map { it.text }
-        assertEquals(listOf("Work", "Money"), areas)
     }
 
     /** Every kind of job in each of its states: the words, the tone, and the rules. */
@@ -397,6 +410,7 @@ class ScreenSpecTest {
         val spec = homeSpec(HomeState(units = emptyList(), now = Fx.now, zone = Fx.zone))
         assertEquals("Find what already runs on this machine and add it", spec.first(Role.Composer)!!.detail)
         assertNotNull(spec.elements.firstOrNull { it.fact == "automations:none" })
+        assertTrue(spec.of(Role.Entry).none { it.act == Act.OpenList && it.fact == "automations:all" })
     }
 
     @Test fun pausedAutomationsStayInTheirAreaAndNeedNothing() {
@@ -405,6 +419,237 @@ class ScreenSpecTest {
         val row = spec.of(Role.Row).first { it.text == "Meme hunter" }
         assertEquals("Paused: Moving it to the new box", row.detail)
         assertEquals(Tone.Paused, row.tone)
+    }
+
+    // -- Home, one rule for every section ----------------------------------------------------
+
+    private enum class CodeAxis { None, QuietOnly, FewBusy, MoreBusyThanFit }
+    private data class RuleCase(val code: CodeAxis, val pinned: Boolean, val many: Boolean) {
+        override fun toString() = "rule[code=$code pinned=$pinned many=$many]"
+    }
+
+    /** A plain automation of one kind, named and slugged so each is its own. */
+    private fun auto(n: Int, area: String, kind: String, minutes: Long = 5): LabUnit {
+        val name = "Auto ${"%02d".format(n)}"
+        val slug = "auto${"%02d".format(n)}"
+        val u = when (kind) {
+            "failing" -> Fx.system(name, slug, area, HealthAxis.Ok, full = false).copy(pulse = LabPulse("failing", "Nothing new from $name", at = Fx.iso(60 * 24 * 13)), state = "broken")
+            "waiting" -> Fx.system(name, slug, area, HealthAxis.Waiting, full = false)
+            "paused" -> Fx.system(name, slug, area, HealthAxis.Ok, paused = true, full = false)
+            "ready" -> Fx.system(name, slug, area, HealthAxis.Unknown, live = false, full = true)
+            "draft" -> Fx.system(name, slug, area, HealthAxis.Unknown, live = false, full = false)
+            else -> Fx.system(name, slug, area, HealthAxis.Ok, full = false).copy(pulse = LabPulse("ok", "Ran", at = Fx.iso(minutes)), state = "kept")
+        }
+        return u
+    }
+
+    private fun ruleUnits(k: RuleCase): List<LabUnit> {
+        val areas = listOf("Money", "Work", "Ops")
+        val autos = if (k.many) {
+            listOf(auto(1, "Money", "failing"), auto(2, "Work", "failing"), auto(3, "Ops", "waiting"), auto(4, "Money", "paused")) +
+                (5..11).map { auto(it, areas[it % 3], "ok", minutes = (60 * (12 - it)).toLong()) }
+        } else listOf(auto(1, "Money", "ok", 10), auto(2, "Work", "ok", 20), auto(3, "Ops", "paused"))
+        val notLive = if (k.many) listOf(auto(20, "Work", "draft"), auto(21, "Money", "draft"), auto(22, "Ops", "ready")) else emptyList()
+        val apps = (1..(if (k.many) 12 else 3)).map { Fx.app("App ${"%02d".format(it)}", "app${"%02d".format(it)}") }.toMutableList()
+        // The last App is stopped with its automation: it goes last.
+        apps[0] = Fx.pausedWith(apps[0], autos[0])
+        return autos + notLive + apps + listOf(Fx.knowledge("Trading knowledge base", "trading-kb"))
+    }
+
+    private fun ruleProjects(code: CodeAxis): List<HomeProject> {
+        val quiet = (1..8).map { HomeProject("q$it", "quiet-$it") }
+        return when (code) {
+            CodeAxis.None -> emptyList()
+            CodeAxis.QuietOnly -> quiet
+            CodeAxis.FewBusy -> quiet + listOf(HomeProject("b1", "meme-hunter", active = 1, failed = 1), HomeProject("b2", "bench-ai", active = 1, review = 1), HomeProject("b3", "kron", active = 1))
+            CodeAxis.MoreBusyThanFit -> quiet + listOf(
+                HomeProject("b1", "meme-hunter", active = 2, failed = 2), HomeProject("b2", "bench-ai", active = 1, review = 1), HomeProject("b3", "kron", active = 1, running = 1),
+                HomeProject("b4", "moments", active = 3), HomeProject("b5", "research", lastAt = Fx.iso(60 * 3)), HomeProject("b6", "js-runner", lastAt = Fx.iso(60 * 24 * 3)),
+                HomeProject("b7", "azza-bot", active = 1, failed = 1, lastAt = Fx.iso(5)),
+            )
+        }
+    }
+
+    private fun ruleState(k: RuleCase): HomeState {
+        val units = ruleUnits(k)
+        val projects = ruleProjects(k.code)
+        // Pinned: one App, one automation (the one that would sort last), one project (a quiet one).
+        val pins = if (!k.pinned) emptyList() else listOfNotNull(
+            Pin("unit", units.last { it.isApp }.ref, Fx.iso(100)),
+            Pin("unit", units.last { it.isSystem && !it.isDraft }.ref, Fx.iso(90)),
+            projects.firstOrNull { it.id == "q3" }?.let { Pin("project", it.id, Fx.iso(80)) },
+        )
+        val gate = if (k.many) listOf(LabApproval(id = 7, at = Fx.iso(12), unit_id = units[0].id, unit_name = units[0].name, part = "stream", action = "restart", actor_kind = "operator")) else emptyList()
+        val asks = if (k.many) listOf(HomeAsk("a1", "s1", "Run the tests in the trading folder", "Why is the launch stream silent?", Fx.iso(5))) else emptyList()
+        return HomeState(units = units, gate = gate, asks = asks, projects = projects, pins = pins, now = Fx.now, zone = Fx.zone)
+    }
+
+    /** The elements of one section: from its heading to the next heading (or the composer). */
+    private fun sectionOf(spec: Spec, heading: String): List<SpecElement> {
+        val at = spec.elements.indexOfFirst { it.role == Role.Section && it.text == heading }
+        assertTrue("section $heading", at >= 0)
+        return spec.elements.drop(at + 1).takeWhile { it.role != Role.Section && it.role != Role.Composer }.filter { it.group != "not-live" }
+    }
+
+    @Test fun everyHomeStateFollowsTheOneRule() {
+        var walked = 0
+        for (code in CodeAxis.values()) for (pinned in listOf(false, true)) for (many in listOf(false, true)) {
+            val k = RuleCase(code, pinned, many)
+            val w = k.toString()
+            val st = ruleState(k)
+            val spec = homeSpec(st)
+            val units = st.units!!
+            SpecRules.r1(spec, w); SpecRules.r2(spec, units.flatMap { Fx.raw(it) }.toSet(), w); SpecRules.r3(spec, w); SpecRules.r15(spec, w)
+            val pinnedUnits = st.pins.filter { it.kind == "unit" }.map { it.id }
+
+            // Needs you: at most three cards, then "N more need you"; the order is problems, questions, conversations, ready.
+            val cards = needCards(st)
+            assertEquals(w, minOf(3, cards.size), spec.of(Role.Needs).size)
+            val more = spec.elements.filter { it.fact == "needs:more" }
+            if (cards.size > 3) {
+                val n = cards.size - 3
+                assertEquals(w, listOf(if (n == 1) "1 more needs you" else "$n more need you"), more.map { it.text })
+                assertEquals(w, Act.OpenList, more[0].act); assertEquals(w, "needs", more[0].target)
+                assertEquals("$w: the entry follows the cards", Role.Entry, spec.elements[spec.elements.indexOf(spec.of(Role.Needs).last()) + spec.group(spec.of(Role.Needs).last().group).size].role)
+            } else assertTrue(w, more.isEmpty())
+            val order = cards.map { it[0].fact.substringBefore(':') }
+            val rank = mapOf("problem" to 0, "need" to 1, "ready" to 3)
+            assertEquals(w, order.map { rank[it] ?: 2 }.sorted(), order.map { rank[it] ?: 2 })
+            // The conversation that waits is after the gate's question; the ready one is last.
+            if (k.many) {
+                assertEquals(w, listOf("problem", "problem", "need", "need", "ready"), order)
+                assertEquals(w, listOf("need:gate:7", "need:ask:a1"), cards.map { it[0].fact }.filter { it.startsWith("need:") })
+                val ready = cards.last()[0]
+                assertEquals(w, "${units.first { it.isReady() }.name} is ready to go live", ready.text)
+                assertEquals(w, "Waiting for your approval", ready.detail)
+                assertEquals(w, listOf("Set it up"), cards.last().filter { it.role == Role.Primary }.map { it.text })
+                assertEquals(w, 1, cards.last().count { it.primary })
+            } else assertTrue(w, cards.isEmpty())
+
+            // Apps: pinned first, paused last, at most 8 besides the pinned, then "All Apps · N" as the last entry.
+            val apps = sectionOf(spec, "Apps")
+            val appCount = units.count { it.isApp }
+            val pinnedApps = units.count { it.isApp && it.ref in pinnedUnits }
+            val tiles = apps.filter { it.role == Role.App }
+            assertEquals(w, minOf(appCount, 8 + pinnedApps), tiles.size)
+            if (pinned) assertEquals(w, units.last { it.isApp }.name, tiles[0].text)
+            if (tiles.size == appCount && !pinned) assertEquals("$w: the one stopped with its automation is last", "App 01", tiles.last().text)
+            assertEquals(w, "All Apps · $appCount", apps.last().text)
+            assertEquals(w, Role.Entry, apps.last().role); assertEquals(w, "apps", apps.last().target); assertEquals(w, Act.OpenList, apps.last().act)
+
+            // Automations: pinned first, then failing, waiting, newest, paused; at most 5 besides the pinned; "All automations · N" last.
+            val section = sectionOf(spec, "Automations")
+            val rows = section.filter { it.role == Role.Row }
+            val live = automations(units)
+            val pinnedAutos = live.count { it.ref in pinnedUnits }
+            assertEquals(w, minOf(live.size, 5 + pinnedAutos), rows.size)
+            if (pinned) assertEquals(w, live.last { it.ref in pinnedUnits }.ref, rows[0].target)
+            val rest = rows.drop(pinnedAutos)
+            val rankOf = { e: SpecElement -> when (e.caption) { Tone.Bad.name -> 0; Tone.WaitingOn.name -> 1; Tone.Paused.name -> 3; else -> 2 } }
+            assertEquals(w, rest.map(rankOf).sorted(), rest.map(rankOf))
+            if (k.many) assertEquals(w, listOf("Auto 01", "Auto 02", "Auto 03"), rest.take(3).map { it.text }) // two failing, then the one waiting
+            assertEquals(w, "All automations · ${live.size}", section.last().text)
+            assertEquals(w, Role.Entry, section.last().role); assertEquals(w, "automations", section.last().target)
+
+            // Not live yet: one quiet line, without the one waiting for approval.
+            val line = spec.elements.filter { it.fact == "not-live:line" }
+            if (k.many) { assertEquals(w, listOf("2 not live yet"), line.map { it.text }); assertEquals(w, "automations:notlive", line[0].target) } else assertTrue(w, line.isEmpty())
+
+            // Code: pinned first, then only the busy, busiest first, at most 4 besides the pinned; "All code · N" last.
+            val codeEls = sectionOf(spec, "Code and knowledge")
+            val projectRows = codeEls.filter { it.role == Role.Row && it.caption == "Code" }
+            val pinnedProjects = st.pins.count { it.kind == "project" }
+            val busy = HomeCode.busy(st.projects, st.now)
+            assertEquals(w, pinnedProjects + minOf(4, busy.count { b -> st.pins.none { it.kind == "project" && it.id == b.id } }), projectRows.size)
+            if (pinnedProjects > 0) assertEquals(w, "quiet-3", projectRows[0].text)
+            val restRows = projectRows.drop(pinnedProjects)
+            assertEquals(w, restRows.map { it.text }, busy.filter { b -> st.pins.none { it.kind == "project" && it.id == b.id } }.take(4).map { it.name })
+            val ranks = restRows.map { r -> HomeCode.rank(st.projects.first { it.id == r.target }) }
+            assertEquals(w, ranks.sorted(), ranks)
+            if (k.code == CodeAxis.None) assertTrue(w, projectRows.isEmpty())
+            val lines = projectRows.map { it.detail }.filter { it.isNotBlank() }
+            assertEquals("$w: no line repeated across code rows", lines.size, lines.toSet().size)
+            if (st.projects.isEmpty()) assertTrue(w, codeEls.none { it.fact == "code:all" })
+            else { assertEquals(w, "All code · ${st.projects.size}", codeEls.last().text); assertEquals(w, "projects", codeEls.last().target); assertEquals(w, Role.Entry, codeEls.last().role) }
+            // Knowledge stays as it is.
+            assertTrue(w, codeEls.any { it.role == Role.Row && it.caption == "Knowledge" && it.detail == "Not used yet" })
+            // Nothing is shown twice: an App or automation is in one place.
+            val facts = spec.elements.map { it.fact }
+            assertEquals(w, facts.size, facts.toSet().size)
+            walked++
+        }
+        assertEquals(4 * 2 * 2, walked)
+    }
+
+    private fun LabUnit.isReady() = isSystem && isDraft && draftLine(this) == "Waiting for your approval"
+
+    @Test fun codeSaysWhatItIsDoingInTheSameWordsOnEveryDevice() {
+        fun a(p: HomeProject) = HomeCode.activity(p, Fx.now)
+        assertEquals("1 change fails its checks", a(HomeProject("a", "a", failed = 1, review = 2, active = 3)))
+        assertEquals("2 changes fail their checks", a(HomeProject("a", "a", failed = 2)))
+        assertEquals("1 change waits for your review", a(HomeProject("a", "a", review = 1, active = 1)))
+        assertEquals("3 changes wait for your review", a(HomeProject("a", "a", review = 3)))
+        assertEquals("Bench is changing it now", a(HomeProject("a", "a", running = 1, active = 2)))
+        assertEquals("1 change in progress", a(HomeProject("a", "a", active = 1)))
+        assertEquals("4 changes in progress", a(HomeProject("a", "a", active = 4)))
+        assertNull(a(HomeProject("a", "a")))
+        assertNull("older than a week: quiet", a(HomeProject("a", "a", lastAt = Fx.iso(60 * 24 * 8))))
+        assertEquals("Worked on a minute ago", a(HomeProject("a", "a", lastAt = Fx.iso(0))))
+        assertEquals("Worked on 45m ago", a(HomeProject("a", "a", lastAt = Fx.iso(45))))
+        assertEquals("Worked on 3h ago", a(HomeProject("a", "a", lastAt = Fx.iso(60 * 3))))
+        assertEquals("Worked on 3 days ago", a(HomeProject("a", "a", lastAt = Fx.iso(60 * 24 * 3))))
+        // Ranking: failed, review, running, active, recent; ties newest first, then by name.
+        val ps = listOf(HomeProject("1", "r", lastAt = Fx.iso(10)), HomeProject("2", "z", active = 1, lastAt = Fx.iso(30)), HomeProject("3", "y", active = 1, lastAt = Fx.iso(5)),
+            HomeProject("4", "x", running = 1), HomeProject("5", "w", review = 1), HomeProject("6", "v", failed = 1), HomeProject("7", "u", active = 1, lastAt = Fx.iso(5)), HomeProject("8", "quiet"))
+        assertEquals(listOf("v", "w", "x", "u", "y", "z", "r"), HomeCode.busy(ps, Fx.now).map { it.name })
+        assertEquals("No changes in progress", projectLine(HomeProject("a", "a")))
+    }
+
+    @Test fun appsGoPinnedThenLatelyOpenedThenByNameAndPausedLast() {
+        val apps = listOf(Fx.app("Delta", "delta"), Fx.app("Alpha", "alpha"), Fx.app("Charlie", "charlie"), Fx.app("Bravo", "bravo"), Fx.app("Echo", "echo"))
+        val sys = Fx.system()
+        val paused = listOf(apps[0], apps[1], Fx.keptOpen(apps[2], sys), apps[3], apps[4])
+        val pins = listOf(Pin("unit", "echo", Fx.iso(10)), Pin("unit", "delta", Fx.iso(50)))
+        // Oldest pin first (Delta), then the opened ones (Bravo newest), the kept-open Charlie last.
+        val order = orderedApps(paused, pins, mapOf("bravo" to 2000L, "alpha" to 1000L)).map { it.name }
+        assertEquals(listOf("Delta", "Echo", "Bravo", "Alpha", "Charlie"), order)
+        assertEquals(listOf("Alpha", "Bravo", "Charlie", "Delta", "Echo"), appsSpec(paused).of(Role.App).map { it.text })
+    }
+
+    @Test fun theFullViewsHoldEverything() {
+        val st = ruleState(RuleCase(CodeAxis.FewBusy, true, true))
+        val units = st.units!!
+        assertEquals(needCards(st).size, needsSpec(st).of(Role.Needs).size)
+        assertEquals(units.count { it.isApp }, appsSpec(units).of(Role.App).size)
+        val all = automationsSpec(units, AutoFilter(), Fx.now)
+        SpecRules.r1(all, "automations"); SpecRules.r3(all, "automations"); SpecRules.r15(all, "automations")
+        assertEquals(listOf("All areas", "Money", "Ops", "Work"), all.of(Role.Choice).filter { it.group == "chips-area" }.map { it.text })
+        assertEquals(listOf("Any state", "Failing", "Waiting", "Passing", "Paused", "Not live yet"), all.of(Role.Choice).filter { it.group == "chips-state" }.map { it.text })
+        assertEquals(listOf("All areas", "Any state"), all.of(Role.Choice).filter { it.selected }.map { it.text })
+        assertEquals(units.count { it.isSystem }, all.of(Role.Row).size)
+        assertEquals(listOf("Money", "Ops", "Work"), all.of(Role.Section).map { it.text })
+        val notLive = automationsSpec(units, AutoFilter(state = AutoState.NotLive), Fx.now)
+        assertEquals(units.count { it.isSystem && it.isDraft }, notLive.of(Role.Row).size)
+        assertTrue(notLive.of(Role.Choice).first { it.text == "Not live yet" }.selected)
+        assertEquals(listOf("Auto 01", "Auto 02"), automationsSpec(units, AutoFilter(state = AutoState.Failing), Fx.now).of(Role.Row).map { it.text })
+        assertEquals(listOf("Ops"), automationsSpec(units, AutoFilter(area = "Ops", state = AutoState.Waiting), Fx.now).of(Role.Section).map { it.text })
+        assertEquals("No automation matches", automationsSpec(units, AutoFilter(area = "Ops", state = AutoState.Failing), Fx.now).first(Role.Empty)!!.text)
+        assertEquals(1, all.of(Role.Name).size)
+    }
+
+    @Test fun pinsAreListedOldestFirstAndDecode() {
+        val pins = listOf(Pin("unit", "b", "2026-12-13T09:00:00Z"), Pin("project", "p", "2026-12-13T08:00:00Z"), Pin("unit", "a", "2026-12-12T09:00:00Z"))
+        assertEquals(listOf("a", "b"), pins.ofKind("unit"))
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val list = json.decodeFromString<ai.bench.app.data.PinList>("""{"pins":[{"kind":"unit","id":"u1","at":"2026-12-13T09:00:00Z"},{"kind":"project","id":"p1","at":"2026-12-13T09:01:00Z"}]}""")
+        assertEquals(listOf("u1"), list.pins.ofKind("unit")); assertEquals(listOf("p1"), list.pins.ofKind("project"))
+    }
+
+    @Test fun theMenuSaysPinOrUnpinWithoutBenchWords() {
+        val on = systemSpec(SystemState(Fx.system(), emptyList(), now = Fx.now, zone = Fx.zone, pinned = true))
+        val off = systemSpec(SystemState(Fx.system(), emptyList(), now = Fx.now, zone = Fx.zone, pinned = false))
+        assertEquals("Unpin from Home", on.of(Role.MenuItem).first { it.act == Act.Pin }.text)
+        assertEquals("Pin to Home", off.of(Role.MenuItem).first { it.act == Act.Pin }.text)
     }
 
     // -- Conversations ----------------------------------------------------------------------

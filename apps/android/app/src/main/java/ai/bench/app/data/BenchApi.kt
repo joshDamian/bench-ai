@@ -264,6 +264,10 @@ class BenchApi(val config: ServerConfig) {
     suspend fun labApprovals(): List<LabApproval> = get("/api/v1/approvals?status=pending").decode<LabApprovals>().approvals
     suspend fun answerLabApproval(id: Long, allow: Boolean, always: Boolean = false) =
         post("/api/v1/approvals/$id", buildJsonObject { put("decision", if (allow) "allow" else "deny"); put("always", always) })
+    /** The things pinned to Home. A server without pins answers 404. */
+    suspend fun pins(): List<Pin> = get("/api/v1/pins").decode<PinList>().pins
+    suspend fun setPin(kind: String, id: String, pinned: Boolean): List<Pin> =
+        post("/api/v1/pins", buildJsonObject { put("kind", kind); put("id", id); put("pinned", pinned) }).decode<PinList>().pins
     suspend fun labWorkers(): List<LabWorker> = get("/api/workers").lossy()
     /** The person's decisions about a System's life: pause, resume, archive, restore. */
     /** `apps` is the person's choice for a System's Apps at a pause: "keep" or "stop". */

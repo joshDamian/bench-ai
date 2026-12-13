@@ -297,3 +297,14 @@ fun weightOf(t: ai.bench.app.data.lab.TypeRole): androidx.compose.ui.text.font.F
     ai.bench.app.data.lab.TypeRole.Name, ai.bench.app.data.lab.TypeRole.Label, ai.bench.app.data.lab.TypeRole.Section -> Weight.medium
     ai.bench.app.data.lab.TypeRole.Body -> Weight.regular
 }
+
+/** A capsule filter chip: the chosen one is filled with the accent, the others are tonal. */
+@Composable
+fun FilterCapsule(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = Bench.colors
+    Box(
+        modifier.height(Size.button).clip(CircleShape).background(if (selected) c.accent else c.surface3)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = Space.s14),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, fontSize = Type.sm, fontWeight = Weight.medium, color = if (selected) c.onAccent else c.text, maxLines = 1) }
+}

@@ -152,8 +152,11 @@ fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit, onTask: (String) -> 
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val list = rememberLazyListState()
-    var draft by rememberSaveable(vm.sessionId) { mutableStateOf(Drafts.get(vm.sessionId)) }
-    LaunchedEffect(draft) { kotlinx.coroutines.delay(400); Drafts.put(vm.sessionId, draft) }
+    // What is typed and not sent is kept per conversation, so leaving and coming back finds it.
+    val draftField = remember(vm.sessionId) { ai.bench.app.data.DraftField(ai.bench.app.data.ComposerDrafts.session(vm.sessionId)) }
+    var draft by remember(vm.sessionId) { mutableStateOf(draftField.text) }
+    // Saved at once, not after a pause, so leaving the page right after typing loses nothing.
+    LaunchedEffect(draft) { draftField.text = draft }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var menu by remember { mutableStateOf(false) }
     var modeMenu by remember { mutableStateOf(false) }
@@ -433,7 +436,6 @@ fun SessionScreen(vm: SessionViewModel, onBack: () -> Unit, onTask: (String) -> 
                 }) else ({ runCatching { dictate.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }; Unit }),
                 onSend = {
                     if (live.listening) live.stop()
-                    Drafts.put(vm.sessionId, "")
                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     val text = draft
                     draft = ""

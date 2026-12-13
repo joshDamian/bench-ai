@@ -67,12 +67,3 @@ fun rememberLiveDictation(onText: (String, Boolean) -> Unit): LiveDictation {
     DisposableEffect(d) { onDispose { d.release() } }
     return d
 }
-
-/** Drafts kept per session, so leaving a half-written message doesn't lose it. */
-object Drafts {
-    private val prefs get() = ai.bench.app.BenchApp.instance.getSharedPreferences("drafts", 0)
-    fun get(session: String): String = prefs.getString(session, "") ?: ""
-    fun put(session: String, text: String) {
-        prefs.edit().apply { if (text.isBlank()) remove(session) else putString(session, text) }.apply()
-    }
-}

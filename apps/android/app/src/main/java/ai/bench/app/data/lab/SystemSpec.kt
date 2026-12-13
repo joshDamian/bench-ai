@@ -28,6 +28,8 @@ data class SystemState(
     /** Every App's slug in the lab, for its App's colour (appTintIndex). */
     val appSlugs: List<String> = emptyList(),
     val zone: ZoneId = ZoneId.systemDefault(),
+    /** Pinned to Home. */
+    val pinned: Boolean = false,
 )
 
 /** The check's own sentence, without the full stop. */
@@ -74,6 +76,9 @@ fun systemSuggestions(u: LabUnit): List<String> {
     }
 }
 
+/** The menu's words for pinning: the same for an App, an automation and a code project. */
+fun pinWords(pinned: Boolean) = if (pinned) "Unpin from Home" else "Pin to Home"
+
 /** What "Set it up" fills in. The person still sends it. */
 fun setUpText(u: LabUnit): String = "Help me set up ${u.name} so it can go live."
 
@@ -87,6 +92,7 @@ fun systemSpec(s: SystemState): Spec {
         if (u.isPaused) out += SpecElement(Role.MenuItem, text = "Resume", fact = "menu:resume", place = Place.Menu, act = Act.Resume, group = "menu")
         else if (!u.isDraft) out += SpecElement(Role.MenuItem, text = "Pause…", fact = "menu:pause", place = Place.Menu, act = Act.Pause, group = "menu")
     }
+    if (!u.isArchived) out += SpecElement(Role.MenuItem, text = pinWords(s.pinned), fact = "menu:pin", place = Place.Menu, act = Act.Pin, group = "menu")
     out += SpecElement(Role.MenuItem, text = "Show its file", fact = "menu:file", place = Place.Menu, act = Act.ShowFile, group = "menu")
     if (!u.isArchived) out += SpecElement(Role.MenuItem, text = "Archive…", fact = "menu:archive", place = Place.Menu, act = Act.Archive, group = "menu", tone = Tone.Bad)
 

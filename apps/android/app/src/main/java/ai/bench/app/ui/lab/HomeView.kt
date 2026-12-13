@@ -19,7 +19,11 @@ import ai.bench.app.data.lab.HomeState
 import ai.bench.app.data.lab.Role
 import ai.bench.app.data.lab.SpecElement
 import ai.bench.app.data.lab.Tone
+import ai.bench.app.data.lab.HomeLimits
 import ai.bench.app.data.lab.homeSpec
+import ai.bench.app.data.lab.needCards
+import ai.bench.app.data.AppOpened
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -33,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -94,12 +99,16 @@ fun rememberHomeState(store: BenchStore, lab: LabStore): HomeState {
         HomeAsk(a.id, a.session_id, a.title?.takeIf { it.isNotBlank() } ?: "Wants to use ${a.tool.replace('_', ' ')}", s?.title ?: "A conversation", a.created_at,
             simple = a.tool !in richTools)
     }
-    val projects = state.projects.map { p ->
+    val pins by lab.pins.collectAsState()
+    val projects = if (LabPreview.on && state.projects.isEmpty()) previewProjects() else state.projects.map { p ->
         val tasks = state.tasks.filter { it.project_id == p.id && it.state == "active" }
+        val own = state.sessions.filter { it.project_id == p.id && it.unit_id == null && it.archived_at == null }
         HomeProject(p.id, p.name, active = tasks.size, review = tasks.count { it.check_status == "passed" }, failed = tasks.count { it.check_status == "failed" },
-            running = state.sessions.count { it.project_id == p.id && it.unit_id == null && it.archived_at == null && it.status == "running" })
+            running = own.count { it.status == "running" }, lastAt = (tasks.map { it.updated_at } + own.map { it.updated_at }).filter { it.isNotBlank() }.maxOrNull())
     }
-    return HomeState(units = units, gate = gate, asks = asks, projects = projects, now = ServerClock.now(), error = error)
+    // Read again whenever Home is drawn again: an App opened since then moves up.
+    val opened = remember(units) { AppOpened.shared.all() }
+    return HomeState(units = units, gate = gate, asks = asks, projects = projects, pins = pins, opened = opened, now = ServerClock.now(), error = error)
 }
 
 @Composable
@@ -110,6 +119,8 @@ fun HomeView(
     onApp: (String) -> Unit,
     onOpen: (String) -> Unit,
     onProject: (String) -> Unit,
+    /** Opens a full view: "needs", "apps", "automations", "automations:notlive" or "projects". */
+    onList: (String) -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onCompose: (ComposeTarget, String) -> Unit,
@@ -132,7 +143,8 @@ fun HomeView(
             Act.Search -> onSearch()
             Act.Settings -> onSettings()
             Act.OpenUnit -> onUnit(e.target)
-            Act.OpenApp -> onApp(e.target)
+            Act.OpenList -> onList(e.target)
+            Act.OpenApp -> { AppOpened.shared.opened(e.target); onApp(e.target) }
             Act.OpenProject -> onProject(e.target)
             Act.OpenSession -> onOpen(e.target)
             Act.AskAbout, Act.AskUnit -> lab.find(e.target)?.let { onCompose(ComposeTarget(unit = it), "") }
@@ -167,34 +179,44 @@ fun HomeView(
                 Text(it.text, fontSize = Type.md, color = c.muted, modifier = Modifier.padding(horizontal = Space.s20, vertical = Space.s20))
             }
 
-            // Needs you: one card per group.
+            // Needs you: one card per group, then the entry for the rest.
             els.filter { it.role == Role.Needs }.forEach { head -> NeedCard(head, spec.group(head.group), ::act) }
+            els.firstOrNull { it.fact == "needs:more" }?.let { EntryLine(it.text, Modifier.padding(top = Space.s14).testTag("home.needs.more")) { act(it) } }
 
-            // The sections, in the spec's order.
+            // The sections, in the spec's order, each ending with its entry.
             var firstAutomation = true
             var i = 0
             while (i < els.size) {
                 val e = els[i]
+                if (e.role == Role.Entry && e.group == "not-live") {
+                    EntryLine(e.text, Modifier.padding(top = Space.s14).testTag("home.notlive"), muted = true) { act(e) }
+                    i++; continue
+                }
                 if (e.role != Role.Section) { i++; continue }
-                val items = els.drop(i + 1).takeWhile { it.role in setOf(Role.App, Role.Row, Role.Empty) }
+                val items = els.drop(i + 1).takeWhile { it.role in setOf(Role.App, Role.Row, Role.Empty, Role.Entry) && it.group != "not-live" }
                 Spacer(Modifier.height(Space.section))
-                if (items.firstOrNull()?.role == Role.App || e.fact == "section:apps") {
+                if (e.fact == "section:apps") {
                     Column(Modifier.testTag("home.apps")) {
                         SectionLabel(e.text)
-                        if (items.any { it.role == Role.App }) AppsRow(items.filter { it.role == Role.App }, ::act)
+                        if (items.any { it.role == Role.App }) AppsRow(items.filter { it.role == Role.App }, items.firstOrNull { it.role == Role.Entry }, ::act)
                         else EmptyLine(items.first().text)
                     }
                 } else {
                     SectionLabel(e.text)
                     val rows = items.filter { it.role == Role.Row }
-                    if (rows.isEmpty()) EmptyLine(items.firstOrNull()?.text.orEmpty())
+                    val all = items.firstOrNull { it.role == Role.Entry }
+                    if (rows.isEmpty() && all == null) EmptyLine(items.firstOrNull()?.text.orEmpty())
                     else InsetGroup {
                         rows.forEachIndexed { k, r ->
                             if (k > 0) RowDivider()
                             val automation = r.fact.startsWith("pulse:")
                             val tag = if (automation && firstAutomation) Modifier.testTag("home.automations") else Modifier
                             if (automation) firstAutomation = false
-                            LabRow(r.text, r.detail, r.tone, modifier = tag, dim = r.group == "not-live", leading = { RowLead(r) }) { act(r) }
+                            LabRow(r.text, r.detail, r.tone, modifier = tag, leading = { RowLead(r) }) { act(r) }
+                        }
+                        if (all != null) {
+                            if (rows.isNotEmpty()) RowDivider()
+                            AllRow(all.text, Modifier.testTag("home.all.${all.target}")) { act(all) }
                         }
                     }
                 }
@@ -255,7 +277,7 @@ private fun EmptyLine(text: String) {
 
 /** A Needs-you card: the problem as a headline, where and since when, a line per fact, then its actions. */
 @Composable
-private fun NeedCard(head: SpecElement, group: List<SpecElement>, act: (SpecElement) -> Unit) {
+internal fun NeedCard(head: SpecElement, group: List<SpecElement>, act: (SpecElement) -> Unit) {
     val c = Bench.colors
     val bad = head.tone == Tone.Bad
     val shape = RoundedCornerShape(Bench.spec.radius.dp)
@@ -288,29 +310,62 @@ private fun NeedCard(head: SpecElement, group: List<SpecElement>, act: (SpecElem
 }
 
 @Composable
-private fun AppsRow(apps: List<SpecElement>, act: (SpecElement) -> Unit) {
+internal fun AppsRow(apps: List<SpecElement>, all: SpecElement?, act: (SpecElement) -> Unit) {
     val c = Bench.colors
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.s20), horizontalArrangement = Arrangement.spacedBy(Space.s14)) {
-        apps.forEach { a ->
-            Column(
-                Modifier.width(Size.appIconLabel).clip(RoundedCornerShape(Bench.spec.radius.dp)).clickable { act(a) }.padding(vertical = Space.xxs),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // An App whose automation is paused carries the pause mark on its icon; one stopped
-                // with it is quieter, icon and name faded (Design-brief.md, "View: Home").
-                Box {
-                    Box(Modifier.alpha(if (a.quiet) Tint.quiet else 1f)) { AppIcon(a.text, a.tint, Size.appIcon) }
-                    if (a.tone == Tone.Paused) Box(Modifier.align(Alignment.TopEnd).offset(x = Space.xs, y = -Space.xs).clip(CircleShape).background(c.bg).padding(Space.hair)) {
-                        Glyph(Tone.Paused, Size.iconXs)
-                    }
-                }
-                Text(a.text, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = weightOf(a.type), color = if (a.quiet) c.muted else c.text, textAlign = TextAlign.Center, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s6 + Space.hair))
-                if (a.detail.isNotBlank()) Text(a.detail, fontSize = Type.xs, lineHeight = Leading.sm, color = c.muted, textAlign = TextAlign.Center, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.xxs).testTag("home.app.pause"))
+        apps.forEach { a -> AppTile(a) { act(a) } }
+        if (all != null) Column(
+            Modifier.width(Size.appIconLabel).clip(RoundedCornerShape(Bench.spec.radius.dp)).clickable { act(all) }.padding(vertical = Space.xxs).testTag("home.all.apps"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.size(Size.appIcon).clip(RoundedCornerShape(Bench.spec.radius.dp)).background(c.surface3), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = c.text, modifier = Modifier.size(Size.icon))
             }
+            Text(all.text, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = weightOf(all.type), color = c.accent, textAlign = TextAlign.Center, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s6 + Space.hair))
         }
     }
+}
+
+/** One App on Home or in the Apps view: its icon, name and pause line. */
+@Composable
+internal fun AppTile(a: SpecElement, onClick: () -> Unit) {
+    val c = Bench.colors
+    Column(
+        Modifier.width(Size.appIconLabel).clip(RoundedCornerShape(Bench.spec.radius.dp)).clickable(onClick = onClick).padding(vertical = Space.xxs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // An App whose automation is paused carries the pause mark on its icon; one stopped
+        // with it is quieter, icon and name faded (Design-brief.md, "View: Home").
+        Box {
+            Box(Modifier.alpha(if (a.quiet) Tint.quiet else 1f)) { AppIcon(a.text, a.tint, Size.appIcon) }
+            if (a.tone == Tone.Paused) Box(Modifier.align(Alignment.TopEnd).offset(x = Space.xs, y = -Space.xs).clip(CircleShape).background(c.bg).padding(Space.hair)) {
+                Glyph(Tone.Paused, Size.iconXs)
+            }
+        }
+        Text(a.text, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = weightOf(a.type), color = if (a.quiet) c.muted else c.text, textAlign = TextAlign.Center, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s6 + Space.hair))
+        if (a.detail.isNotBlank()) Text(a.detail, fontSize = Type.xs, lineHeight = Leading.sm, color = c.muted, textAlign = TextAlign.Center, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.xxs).testTag("home.app.pause"))
+    }
+}
+
+/** The last row of a group: "All automations · 12", with a chevron. */
+@Composable
+internal fun AllRow(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = Bench.colors
+    Row(modifier.fillMaxWidth().heightIn(min = Size.button).clickable(onClick = onClick).padding(start = Space.lg, end = Space.s14, top = Space.md, bottom = Space.md), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, fontSize = Type.md, fontWeight = Weight.medium, color = c.accent, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = c.dotIdle, modifier = Modifier.size(Size.icon))
+    }
+}
+
+/** A quiet line that opens a full view: "2 more need you", "3 not live yet". */
+@Composable
+internal fun EntryLine(text: String, modifier: Modifier = Modifier, muted: Boolean = false, onClick: () -> Unit) {
+    val c = Bench.colors
+    Text(text, fontSize = Type.md, fontWeight = Weight.medium, color = if (muted) c.muted else c.accent,
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Space.s20, vertical = Space.s10))
 }
 
 /** An App's icon: its first letter on its own tint. */

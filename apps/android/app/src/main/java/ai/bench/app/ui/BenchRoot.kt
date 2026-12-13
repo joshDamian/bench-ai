@@ -131,6 +131,7 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
             onApp = { nav.navigate("app/$it") },
             onOpen = open,
             onProject = { nav.navigate("project/$it") },
+            onList = { nav.navigate(when (it) { "automations:notlive" -> "automations?state=NotLive"; "projects" -> "projects"; else -> it }) { launchSingleTop = true } },
             onSearch = { nav.navigate("search") { launchSingleTop = true } },
             onSettings = { nav.navigate("settings") { launchSingleTop = true } },
             onCompose = onCompose)
@@ -160,6 +161,15 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
         ) {
             composable("lab") {
                 if (wide) EmptyDetail() else androidx.compose.runtime.CompositionLocalProvider(LocalNavScope provides this) { home() }
+            }
+            composable("needs") {
+                ai.bench.app.ui.lab.NeedsView(store, lab, onBack = { nav.popBackStack() }, onUnit = { nav.navigate("unit/$it") }, onOpen = open, onCompose = onCompose)
+            }
+            composable("apps") {
+                ai.bench.app.ui.lab.AppsView(lab, onBack = { nav.popBackStack() }, onApp = { nav.navigate("app/$it") })
+            }
+            composable("automations?state={state}", arguments = listOf(navArgument("state") { type = NavType.StringType; defaultValue = "" })) { e ->
+                ai.bench.app.ui.lab.AutomationsView(lab, e.arguments?.getString("state").orEmpty(), onBack = { nav.popBackStack() }, onUnit = { nav.navigate("unit/$it") })
             }
             composable("unit/{id}?pause={pause}", arguments = listOf(navArgument("id") { type = NavType.StringType },
                 navArgument("pause") { type = NavType.BoolType; defaultValue = false })) { e ->

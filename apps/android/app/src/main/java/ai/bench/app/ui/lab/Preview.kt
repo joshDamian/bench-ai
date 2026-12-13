@@ -9,6 +9,8 @@ import ai.bench.app.data.LabSystemPaused
 import ai.bench.app.data.LabPart
 import ai.bench.app.data.LabPartState
 import ai.bench.app.data.LabPulse
+import ai.bench.app.data.Pin
+import ai.bench.app.data.lab.HomeProject
 import ai.bench.app.data.LabStore
 import ai.bench.app.data.LabUnit
 import ai.bench.app.data.LabWaitRef
@@ -44,6 +46,7 @@ object LabPreview {
         LabStore.preview = if (on) ::previewUnit else null
         LabStore.previewEvents = if (on) ::previewEvents else null
         LabStore.previewLab = if (on) ::previewLab else null
+        LabStore.previewPins = if (on) ::previewPins else null
     }
 }
 
@@ -103,7 +106,23 @@ fun previewLab(): List<LabUnit> {
             listOf(check("goals", "The goals were checked in the last hour", "kept", 60 * 5)), listOf(part("goals", "Goals", "up", "1h"))),
         sys("melee-farm", "Melee farm", "Work", "Runs the melee rounds.", LabPulse("ok", "Round ran", at = ago(50)), "kept",
             listOf(check("round", "A round ran in the last 2 hours", "kept", 60 * 9)), listOf(part("round", "Round", "up", "1h"))),
-        sys("delphi-agent", "Delphi agent", "Work", "Answers forecasting questions.", null, "unknown", emptyList(), emptyList(), stage = "draft"),
+        sys("weekly-report", "Weekly report", "Work", "Writes the Monday summary.", LabPulse("ok", "Report sent", at = ago(60 * 30)), "kept",
+            listOf(check("sent", "The report went out this week", "kept", 60 * 30)), listOf(part("report", "Report", "up", "1d"))),
+        sys("price-feed", "Price feed", "Money", "Keeps the price tables fresh.", LabPulse("ok", "Prices updated", at = ago(1)), "kept",
+            listOf(check("fresh", "Prices are under 5 minutes old", "kept", 60 * 3)), listOf(part("feed", "Feed", "up", "1m"))),
+        sys("backup-runner", "Backup runner", "Lab", "Copies the lab's data off this machine each night.",
+            LabPulse("failing", "Last backup failed", at = ago(60 * 6)), "broken",
+            listOf(check("nightly", "A backup finished in the last 26 hours", "broken", 60 * 6)), listOf(part("backup", "Backup", "up", "1d"))),
+        sys("log-pruner", "Log pruner", "Lab", "Clears old logs so the disk stays free.", LabPulse("ok", "Logs pruned", at = ago(25)), "kept",
+            listOf(check("disk", "The disk has room", "kept", 60 * 12)), listOf(part("prune", "Prune", "up", "1h"))),
+        sys("paper-archive", "Paper archive", "Lab", "Files the papers the research manager finds.", LabPulse("ok", "Papers filed", at = ago(95)), "kept",
+            listOf(check("filed", "New papers were filed today", "kept", 60 * 12)), listOf(part("file", "Filing", "up", "6h"))),
+        sys("delphi-agent", "Delphi agent", "Work", "Answers forecasting questions.", null, "unknown",
+            listOf(check("answers", "A question was answered this week", "kept", 60)), listOf(part("answer", "Answering", "up", "1h")), stage = "draft"),
+        sys("digest-writer", "Digest writer", "Work", "Writes a short daily digest.", null, "unknown",
+            listOf(check("digest", "A digest went out today", "kept", 60)), listOf(part("write", "Writing", "up", "1d")), stage = "draft"),
+        sys("calendar-sync", "Calendar sync", "Work", "Keeps the calendars in step.", null, "unknown", emptyList(), emptyList(), stage = "draft"),
+        sys("receipt-scanner", "Receipt scanner", "Money", "Reads the receipts in the inbox.", null, "unknown", emptyList(), listOf(part("scan", "Scan", "up", "1h")), stage = "draft"),
         // A pause that reaches Apps (the Mac's LabPreviewStates has the same): HyperFX Simplex node
         // is paused with its App kept open; Textile Stitch bot is paused with its App stopped too.
         sys("hyperfx-simplex-node", "HyperFX Simplex node", "Money", "Prices FX quotes and keeps its inventory in its band.", null, "paused",
@@ -117,9 +136,32 @@ fun previewLab(): List<LabUnit> {
         LabUnit(id = "stitch-board", slug = "stitch-board", kind = "app", stage = "live", name = "Stitch board", owner = "textile-stitch-bot", state = "paused",
             paused = LabPause(at = ago(45), by = "person", reason = "Paused with Textile Stitch bot.", with = LabPauseWith(id = "textile-stitch-bot", slug = "textile-stitch-bot", name = "Textile Stitch bot"))),
         LabUnit(id = "vault", slug = "vault", kind = "app", stage = "live", name = "Vault", state = "kept"),
+        *listOf("Atlas", "Charts", "Journal", "Mailroom", "Notes", "Photos", "Recipes", "Tickets").map { n ->
+            LabUnit(id = n.lowercase(), slug = n.lowercase(), kind = "app", stage = "live", name = n, state = "kept")
+        }.toTypedArray(),
         LabUnit(id = "meme-dashboard", slug = "meme-dashboard", kind = "app", stage = "live", name = "Meme dashboard", owner = "meme-hunter", state = "kept"),
         LabUnit(id = "trading-kb", slug = "trading-kb", kind = "resource", stage = "live", name = "Trading knowledge base", state = "unknown"),
     )
+}
+
+/** Made-up pins: the Vault App, the Research manager automation and the josh-portfolio project. */
+fun previewPins(): List<Pin> = listOf(
+    Pin("unit", "vault", ago(60 * 48)),
+    Pin("unit", "research-manager", ago(60 * 24)),
+    Pin("project", "pv-josh-portfolio", ago(60 * 12)),
+)
+
+/**
+ * The same made-up code as the Mac's preview: twelve projects, three busy (meme-hunter has a change
+ * that fails its checks, bench-ai one that waits for review, kron one in progress).
+ */
+fun previewProjects(): List<HomeProject> {
+    val quiet = listOf("amebo-archive", "azza-whatsapp-bot", "josh-portfolio", "js-runner", "moments", "novara-mobileapp", "postcard-gallery", "research", "throwaway")
+    return quiet.map { HomeProject("pv-$it", it) } + listOf(
+        HomeProject("pv-meme-hunter", "meme-hunter", active = 1, failed = 1, lastAt = ago(20)),
+        HomeProject("pv-bench-ai", "bench-ai", active = 1, review = 1, lastAt = ago(5)),
+        HomeProject("pv-kron", "kron", active = 1, lastAt = ago(90)),
+    ).sortedBy { it.name }
 }
 
 /** Made-up history for the waiting automation: a skipped run, the wait, a failed one-off, a quiet day. */
