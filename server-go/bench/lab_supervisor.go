@@ -103,11 +103,20 @@ func (r *Registry) Supervise() {
 	var events []*Obj
 	var states []partStateWrite
 
+	// The parts of the Units a Unit uses are applied before its own (lab_deps.go); within a
+	// Unit, parts go in name order.
+	rank := unitApplyOrder(units)
 	keys := make([]string, 0, len(live))
 	for k := range live {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := live[keys[i]], live[keys[j]]
+		if rank[a.key] != rank[b.key] {
+			return rank[a.key] < rank[b.key]
+		}
+		return keys[i] < keys[j]
+	})
 	for _, k := range keys {
 		lp := live[k]
 		sup := supervised[k]

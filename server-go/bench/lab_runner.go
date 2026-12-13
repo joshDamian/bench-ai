@@ -110,6 +110,7 @@ type fakeRunner struct {
 	logs       string
 	applyState string // when set, Apply answers with it instead of up
 	applyNote  string
+	order      []string // every Apply, in the order it was asked for
 }
 
 func newFakeRunner() *fakeRunner {
@@ -121,6 +122,7 @@ func (f *fakeRunner) Name() string { return "fake" }
 func (f *fakeRunner) Apply(ctx context.Context, s *PartSpec) *Obj {
 	f.applied[s.unitName()] = s
 	f.count[s.unitName()]++
+	f.order = append(f.order, s.unitName())
 	f.stopped[s.unitName()] = false
 	if f.applyState != "" && f.applyState != "up" {
 		f.status[s.unitName()] = f.applyState

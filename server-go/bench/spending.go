@@ -1,8 +1,9 @@
 package bench
 
-// Spending: spending.mjs. Caps for unattended runs (the sessions a schedule starts): a
-// daily cap stops new ones for the day, a cap per run stops one query and asks; one
-// switch pauses them all.
+// Spending: spending.mjs. The person's settings for unattended runs (the sessions a schedule
+// starts): a daily cap stops new ones for the day, a cap per run stops one query and asks; one
+// switch pauses them all. The daily cap and the pause are enforced by the gate, as its default
+// spend layer (lab_spend.go); this file only keeps the settings and what was spent.
 
 import (
 	"encoding/json"
@@ -98,7 +99,7 @@ func (s *Service) Spending() *Spending {
 }
 
 func (s *Service) SpendingInfo() *Obj {
-	spent, runs := s.Store.UnattendedSince(StartOfDay(time.Now()))
+	spent, runs := s.unattendedSpentToday()
 	return s.Spending().Settings().Set("today", math.Round(spent*100)/100).Set("runs_today", float64(runs))
 }
 
@@ -107,18 +108,6 @@ func (s *Service) SetSpending(o *Obj) (*Obj, error) {
 		return nil, err
 	}
 	return s.SpendingInfo(), nil
-}
-
-// Unattended is whether an unattended run may start now, and if not why.
-func (s *Service) Unattended() (bool, bool, string) {
-	st := s.Spending().Settings()
-	if truthy(st.Get("paused")) {
-		return false, true, "Unattended runs are paused"
-	}
-	if spent, _ := s.Store.UnattendedSince(StartOfDay(time.Now())); spent >= st.Num("daily_cap") {
-		return false, false, "Today's $" + jsNum(st.Num("daily_cap")) + " cap is reached"
-	}
-	return true, false, ""
 }
 
 // Budget: a run that stopped at its cap goes on with another run's worth, or stays there.

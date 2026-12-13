@@ -466,7 +466,9 @@ type unitView struct {
 	State           string
 	Parts, Promises []*Obj
 	// Paused is set while the person has paused the System (lab_pause.go).
-	Paused    *unitPause
+	Paused *unitPause
+	// WaitingOn is set while the Unit is degraded: the broken Units it uses (lab_deps.go).
+	WaitingOn []*unitView
 	attention int
 }
 
@@ -520,6 +522,7 @@ func (r *Registry) views() []*unitView {
 		}
 		out = append(out, v)
 	}
+	applyDegraded(out)
 	return out
 }
 
@@ -618,16 +621,19 @@ func attentionOf(state string, invalid bool, stage string) int {
 	switch state {
 	case "broken":
 		return 1
-	case "at_risk":
+	case "degraded":
+		// Its own promises may be kept, but something it uses is broken.
 		return 2
-	case "unknown":
+	case "at_risk":
 		return 3
-	case "recovering":
+	case "unknown":
 		return 4
-	case "kept":
+	case "recovering":
 		return 5
+	case "kept":
+		return 6
 	}
-	return 3
+	return 4
 }
 
 func problemObjs(list []UnitProblem) []any {
@@ -660,7 +666,7 @@ func (v *unitView) summary() *Obj {
 		"project", O("id", v.ProjectID, "name", v.ProjectName), "path", v.Path, "commit", v.Commit,
 		"git_hash", v.GitHash, "indexed_at", v.IndexedAt, "state", v.State, "valid", v.errors() == 0,
 		"attention", float64(v.attention), "problems", problemObjs(v.Problems), "counts", v.healthCounts(),
-		"paused", v.pausedObj(), "pulse", v.pulse())
+		"paused", v.pausedObj(), "waiting_on", v.waitingOnObj(), "pulse", v.pulse())
 }
 
 func (v *unitView) pausedObj() any {
@@ -762,7 +768,7 @@ func (v *unitView) full(x *unitIndex) *Obj {
 func (r *Registry) Units(q UnitQuery, full bool) *Obj {
 	all := r.views()
 	x := newUnitIndex(all)
-	byHealth := map[string]int{"kept": 0, "at_risk": 0, "broken": 0, "recovering": 0, "unknown": 0}
+	byHealth := map[string]int{"kept": 0, "at_risk": 0, "broken": 0, "degraded": 0, "recovering": 0, "unknown": 0}
 	byKind := map[string]int{"system": 0, "app": 0, "resource": 0}
 	byStage := map[string]int{"draft": 0, "live": 0, "archived": 0}
 	for _, v := range all {
@@ -814,7 +820,8 @@ func (r *Registry) Units(q UnitQuery, full bool) *Obj {
 	return O("units", units, "count", float64(len(units)), "counts", O(
 		"total", float64(len(all)),
 		"health", O("kept", float64(byHealth["kept"]), "at_risk", float64(byHealth["at_risk"]),
-			"broken", float64(byHealth["broken"]), "recovering", float64(byHealth["recovering"]),
+			"broken", float64(byHealth["broken"]), "degraded", float64(byHealth["degraded"]),
+			"recovering", float64(byHealth["recovering"]),
 			"unknown", float64(byHealth["unknown"])),
 		"kind", O("system", float64(byKind["system"]), "app", float64(byKind["app"]), "resource", float64(byKind["resource"])),
 		"stage", O("draft", float64(byStage["draft"]), "live", float64(byStage["live"]), "archived", float64(byStage["archived"]))),
