@@ -69,6 +69,7 @@ struct LabGlyph: View {
         case .person: "person.crop.circle.fill"
         case .bench: "b.circle.fill"
         case .agent: "sparkle"
+        case .linked: "link.circle.fill"
         }
     }
 
@@ -76,6 +77,7 @@ struct LabGlyph: View {
         switch glyph {
         case .ok, .done: theme.colors.good
         case .failing: theme.colors.bad
+        case .linked: theme.colors.warn
         case .waiting, .running, .agent: theme.colors.accent
         case .person, .bench, .app, .code, .knowledge: theme.colors.text
         default: theme.colors.muted
@@ -99,6 +101,7 @@ struct LabGlyph: View {
         case .person: "You"
         case .bench: "Bench"
         case .agent: "Its agent"
+        case .linked: "Waiting on something it uses"
         }
     }
 }

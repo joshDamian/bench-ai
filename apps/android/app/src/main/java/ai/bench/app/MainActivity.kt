@@ -31,7 +31,10 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         intent.getStringExtra(Notifier.EXTRA_SESSION)?.let { openSession.value = it }
         // Debug builds: made-up conversations on a System, for screenshots (ui/lab/Preview.kt).
-        if (intent.hasExtra("lab_preview")) ai.bench.app.ui.lab.LabPreview.on = intent.getBooleanExtra("lab_preview", false)
+        if (intent.hasExtra("lab_preview")) {
+            ai.bench.app.ui.lab.LabPreview.on = intent.getBooleanExtra("lab_preview", false)
+            ai.bench.app.ui.lab.LabPreview.install(this)
+        }
         if (intent.getBooleanExtra(Notifier.EXTRA_WATCH, false)) BenchApp.instance.requestWatch.value = true
         if (intent.getBooleanExtra(SystemReach.EXTRA_NEW, false)) BenchApp.instance.requestNew.value = true
         when (intent.action) {

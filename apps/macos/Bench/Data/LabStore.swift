@@ -70,6 +70,9 @@ final class LabStore {
     /// timer: it changes nothing a person would see, so it does not raise the loading state.
     func load(quiet: Bool = false) async {
         if inFlight { return }
+        #if DEBUG
+        if LabPreviewStates.on { units = LabPreviewStates.lab(); loaded = true; error = nil; lastLoaded = Date(); return }
+        #endif
         inFlight = true
         if !quiet { loading = true }
         defer { inFlight = false; loading = false }
@@ -97,11 +100,17 @@ final class LabStore {
 
     /// One Unit, whole: the page's read, which carries the manifest the list leaves out.
     func read(_ ref: String) async throws -> LabUnit {
-        try await api.labUnit(ref)
+        #if DEBUG
+        if LabPreviewStates.on, let u = LabPreviewStates.lab().first(where: { $0.ref == ref || $0.slug == ref }) { return u }
+        #endif
+        return try await api.labUnit(ref)
     }
 
     func events(unit: String, limit: Int = 50, before: Int64? = nil) async throws -> LabEvents {
-        try await api.labEvents(unit: unit, limit: limit, before: before)
+        #if DEBUG
+        if LabPreviewStates.on { return LabEvents(events: before == nil ? LabPreviewStates.events(find(unit)?.slug ?? unit) : []) }
+        #endif
+        return try await api.labEvents(unit: unit, limit: limit, before: before)
     }
 
     func open(_ ref: String) async throws -> LabOpen {

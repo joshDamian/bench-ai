@@ -17,7 +17,8 @@ enum SpecPlace: String, Hashable {
 enum SpecTone: String, Hashable { case plain, bad, good, muted, accent, warn }
 
 enum SpecGlyph: String, Hashable {
-    case ok, failing, unknown, notLive, paused, waiting, running, done, closed, app, code, knowledge, person, bench, agent
+    /// `linked`: waiting on an automation it uses that is failing.
+    case ok, failing, unknown, notLive, paused, waiting, running, done, closed, app, code, knowledge, person, bench, agent, linked
 }
 
 struct SpecElement: Hashable, Identifiable {
@@ -250,7 +251,8 @@ enum HomeSpec {
 
         // Automations: one grid, worst first.
         out.append(SpecElement(id: "section:automations", ui: "home.automations", role: .section, text: "Automations"))
-        let order: [AutoHealth: Int] = [.failing: 0, .unknown: 1, .paused: 2, .ok: 3]
+        // The server's attention order: failing, then waiting on something that fails, then the rest.
+        let order: [AutoHealth: Int] = [.failing: 0, .waiting: 1, .unknown: 2, .paused: 3, .ok: 4]
         let sorted = automations.sorted {
             let a = order[autoHealth($0)] ?? 4, b = order[autoHealth($1)] ?? 4
             return a != b ? a < b : $0.name.localizedCompare($1.name) == .orderedAscending
@@ -265,12 +267,16 @@ enum HomeSpec {
             let pulse: String
             switch h {
             case .paused: pulse = u.paused?.reason.isEmpty == false ? "Paused: \(trimDot(u.paused!.reason))" : "Paused"
-            default: pulse = pulseWords(u.pulse, now: s.now) ?? (h == .failing ? "Failing" : "Not checked yet")
+            case .waiting: pulse = waitingWords(u)
+            default:
+                // A waiting automation with a fault of its own says that fault, as the phone does.
+                let own = u.isWaiting ? u.parts.first(where: \.isStopped).map { "\(jobTitle($0)) stopped" } : nil
+                pulse = own ?? pulseWords(u.pulse, now: s.now) ?? (h == .failing ? "Failing" : "Not checked yet")
             }
             out.append(SpecElement(id: "auto:\(u.ref)", role: .row, text: u.name,
                                    secondary: u.purpose.isEmpty ? [] : [u.purpose],
                                    fact: "pulse:\(u.ref)", target: "unit:\(u.ref)",
-                                   tone: h == .failing ? .bad : h == .paused ? .muted : .plain,
+                                   tone: h == .failing ? .bad : h == .waiting ? .warn : h == .paused ? .muted : .plain,
                                    glyph: glyph(h), trailing: u.area.isEmpty ? nil : u.area, group: "automations", badge: pulse))
         }
 
@@ -307,6 +313,7 @@ enum HomeSpec {
     static func glyph(_ h: AutoHealth) -> SpecGlyph {
         switch h {
         case .failing: .failing
+        case .waiting: .linked
         case .ok: .ok
         case .unknown: .unknown
         case .paused: .paused
@@ -376,6 +383,7 @@ enum SystemSpec {
         let state: (String, SpecTone, SpecGlyph)
         switch h {
         case .failing: state = (problem?.stateLine ?? "Failing", .bad, .failing)
+        case .waiting: state = (waitingWords(u), .warn, .linked)
         case .paused:
             let when = whenWords(u.paused?.at, now: s.now)
             state = (when.isEmpty ? "Paused" : "Paused since \(when)", .muted, .paused)
@@ -435,6 +443,7 @@ enum SystemSpec {
         var ideas: [String]
         switch h {
         case .failing: ideas = [problem?.question ?? "What is wrong, and what should we do?", "How did it do this week?", "Change a rule"]
+        case .waiting: ideas = [waitingQuestion(u), "How did it do this week?", "Change a rule"]
         case .paused: ideas = ["What should happen before it resumes?", "How did it do this week?", "Change a rule"]
         case .notLive: ideas = ["Set it up from its notes", "What would it need to run?", "Archive the idea"]
         default: ideas = ["How did it do this week?", "What happened today?", "Change a rule"]
@@ -449,6 +458,11 @@ enum SystemSpec {
                                    secondary: [pauseLine(u)], fact: "pause-reason", group: "main"))
         } else if h == .failing, let cause = problem?.cause {
             out.append(SpecElement(id: "cause", role: .card, text: cause, fact: "cause", tone: .bad, group: "main"))
+        } else if h == .waiting {
+            // The fix is over there: the cause names it and links to its page.
+            let first = u.waitingOn.first
+            out.append(SpecElement(id: "cause", role: .card, text: waitingCause(u), fact: "cause",
+                                   target: (first?.ref.isEmpty == false) ? "unit:\(first!.ref)" : nil, tone: .warn, glyph: .linked, group: "main"))
         }
         if h == .notLive {
             out.append(SpecElement(id: "steps", role: .section, text: "To go live, it needs", group: "main"))
@@ -495,12 +509,12 @@ enum SystemSpec {
                 out.append(SpecElement(id: "jobs:none", role: .meta, text: "No jobs yet.", place: .deeper, group: "jobs"))
             }
             for p in u.parts {
-                let st = jobState(p)
+                let (tone, glyph) = partLooks(p)
+                // A failed one-off opens a popover with how its run ended; the output is never in the row.
                 out.append(SpecElement(id: "job:\(p.name)", role: .row, text: jobTitle(p),
-                                       secondary: [jobCadence(p) + (runsOutside(p) && !observed ? ". Runs outside Bench" : "")],
-                                       fact: "job:\(p.name)", place: .deeper, tone: st == "Stopped" ? .bad : .plain,
-                                       glyph: st == "Running" ? .ok : st == "Stopped" ? .failing : .unknown,
-                                       trailing: st, group: "jobs", badge: p.spends == nil ? nil : "Spends money"))
+                                       secondary: [partRhythm(p) + (runsOutside(p) && !observed ? ". Runs outside Bench" : "")],
+                                       fact: "job:\(p.name)", place: .deeper, target: jobTail(p) == nil ? nil : "job:\(p.name)", tone: tone,
+                                       glyph: glyph, trailing: partStatus(p, now: s.now), group: "jobs", badge: p.spends == nil ? nil : "Spends money"))
             }
         }
 
@@ -519,7 +533,7 @@ enum SystemSpec {
             out.append(SpecElement(id: "event:\(e.id)", role: .row, text: eventWords(e, unit: u), secondary: eventDetail(e).map { [$0] } ?? [],
                                    fact: "event:\(e.id)", place: .deeper,
                                    target: e.actorKind == "agent" && !e.actorId.isEmpty ? "session:\(e.actorId)" : nil,
-                                   tone: e.kind.hasSuffix("broken") || e.kind.hasSuffix("stopped") ? .bad : .plain,
+                                   tone: ["broken", "stopped", "failed", "crashed"].contains(where: { e.kind.hasSuffix($0) }) ? .bad : e.kind == "unit.degraded" ? .warn : .plain,
                                    glyph: who, trailing: clock(e.at), group: "history"))
         }
 
@@ -679,6 +693,11 @@ enum SystemSpec {
         case "promise.kept", "promise.recovered", "promise.recovering": return "A check is passing again"
         case "part.stopped", "part.down": return "A job stopped"
         case "part.started", "part.up": return "A job started"
+        // The newer kinds, in the words the phone uses (HistorySpec.kt).
+        case "part.done", "part.failed", "part.skipped", "part.placed", "part.moved", "part.takeover_undone",
+             "unit.degraded", "unit.recovered", "unit.spent", "unit.spend_denied", "unit.created",
+             "operator.woke", "operator.skipped", "operator.noted", "operator.acted", "operator.unrecorded", "events.summary":
+            return newEventWords(e, unit: unit)
         default:
             // The server's own summary, unless it speaks Bench's words (R1) or the API's (R2).
             let said = trimDot(e.summary)
@@ -687,6 +706,68 @@ enum SystemSpec {
             if e.kind.hasPrefix("part.") { return "A job changed" }
             return "Something changed"
         }
+    }
+
+    /// The kinds of event agents, one-offs, waiting and daily summaries brought. The phone says
+    /// each the same way (HistorySpec.kt, eventWords), so a fact reads alike on both (R14).
+    static func newEventWords(_ e: LabEvent, unit: LabUnit) -> String {
+        let part = unit.parts.first { $0.name == e.part }
+        let job = part.map(jobTitle) ?? (e.part.isEmpty ? "A job" : jobTitle(LabPart(name: e.part)))
+        let low = lowerFirst(job == "A job" ? "a job" : job)
+        let reason = plainOrEmpty(e.data?["reason"]?.string)
+        let money = e.data?["amount"]?.number.map { $0 < 0.005 ? "$0" : String(format: "$%.2f", $0) } ?? ""
+        func names(_ k: String) -> [String] {
+            (e.data?[k]?.array ?? []).compactMap { v in v.string ?? v["name"]?.string ?? v["slug"]?.string }.filter { !$0.isEmpty }
+        }
+        switch e.kind {
+        case "part.done": return part?.isAgent == true || e.actorKind == "schedule" ? "\(job) ran and ended well" : "\(job) finished"
+        case "part.failed":
+            if let code = e.data?["exit_code"]?.int { return "\(job) failed (exit \(code))" }
+            if part?.isAgent == true || part?.isOneOff == true || e.actorKind == "schedule" { return "\(job) failed" }
+            return "\(job) could not start"
+        case "part.skipped": return reason.isEmpty ? "\(job) did not run" : "\(job) did not run: \(reasonTail(reason))"
+        case "part.placed": return "Bench chose a machine for \(low)"
+        case "part.moved": return "Bench moved \(low) to another machine"
+        case "part.takeover_undone": return "Bench gave \(low) back to how it ran before"
+        case "unit.degraded":
+            let n = names("waiting_on")
+            return n.isEmpty ? "Started waiting on something it uses" : "Waiting on \(plainList(n)), which \(n.count == 1 ? "is" : "are") failing"
+        case "unit.recovered":
+            let n = names("waited_on")
+            return n.isEmpty ? "No longer waiting" : "No longer waiting on \(plainList(n))"
+        case "unit.spent": return money.isEmpty ? "Spent money" : "Spent \(money)"
+        case "unit.spend_denied": return money.isEmpty ? "Bench refused a spend over its limit" : "Bench refused to spend \(money): over its limit"
+        case "unit.created": return "Created"
+        case "operator.woke": return "Its manager started looking into it"
+        case "operator.skipped": return reason.isEmpty ? "Its manager did not start" : "Its manager did not start: \(reasonTail(reason))"
+        case "operator.noted": return "Its manager wrote in its notes"
+        case "operator.acted": return "Its manager took an action"
+        case "operator.unrecorded": return "Its manager ended without writing down what it did"
+        case "events.summary": return summaryWords(e)
+        default: return "Something changed"
+        }
+    }
+
+    /// A day folded into one line after 180 days: "Quiet day: 12 events", "Day with 2 problems: 40 events".
+    static func summaryWords(_ e: LabEvent) -> String {
+        let trouble: Set<String> = ["promise.broken", "promise.at_risk", "part.crashed", "part.failed", "unit.takeover_failed", "unit.degraded", "unit.spend_denied"]
+        var counts: [String: Int] = [:]
+        if case .object(let o)? = e.data?["counts"] { for (k, v) in o { counts[k] = v.int ?? 0 } }
+        let total = e.data?["total"]?.int ?? counts.values.reduce(0, +)
+        let bad = counts.filter { trouble.contains($0.key) }.values.reduce(0, +)
+        let events = "\(total) \(total == 1 ? "event" : "events")"
+        return bad == 0 ? "Quiet day: \(events)" : "Day with \(bad) \(bad == 1 ? "problem" : "problems"): \(events)"
+    }
+
+    /// Server text a person may read as it is: no Bench term, no path, no command; else "".
+    static func plainOrEmpty(_ text: String?) -> String {
+        let t = trimDot(text ?? "")
+        if t.isEmpty || SpecRules.r1(t) != nil || SpecRules.r2(t) != nil { return "" }
+        if SpecRules.runtimeForms.contains(where: { t.contains($0) }) || t.contains("/") || t.contains("=") || t.contains("`") { return "" }
+        let low = t.lowercased()
+        let words = Set(low.split(whereSeparator: { !$0.isLetter && $0 != "'" }).map { String($0).replacingOccurrences(of: "'s", with: "") })
+        if !words.isDisjoint(with: ["unit", "units", "degraded", "operator", "promise", "part", "parts"]) { return "" }
+        return t
     }
 
     static func eventDetail(_ e: LabEvent) -> String? {

@@ -10,6 +10,16 @@ import kotlinx.coroutines.sync.Mutex
  * the last good answer; it only says why (Design-brief.md, "View: Home", error).
  */
 class LabStore(val api: BenchApi) {
+    companion object {
+        /** Debug builds only: made-up states laid over what the server says, for screenshots (ui/lab/Preview.kt). */
+        @Volatile var preview: ((LabUnit) -> LabUnit)? = null
+        /** Debug builds only: made-up events added to an automation's history. */
+        @Volatile var previewEvents: ((String, List<LabEvent>) -> List<LabEvent>)? = null
+        /** Debug builds only: a whole made-up lab, used when the server cannot be read. */
+        @Volatile var previewLab: (() -> List<LabUnit>)? = null
+    }
+    private fun shown(u: LabUnit) = preview?.invoke(u) ?: u
+
     private val _units = MutableStateFlow<List<LabUnit>?>(null)
     val units: StateFlow<List<LabUnit>?> = _units
 
@@ -41,12 +51,16 @@ class LabStore(val api: BenchApi) {
             if (!quiet) _loading.value = true
             runCatching { api.labUnits() }
                 .onSuccess { r ->
-                    _units.value = r.units
+                    _units.value = r.units.map(::shown)
                     _index.value = r.index
                     _spend.value = r.spend ?: LabSpend()
                     _error.value = null
                 }
-                .onFailure { e -> _error.value = (e as? BenchError)?.message ?: e.message ?: "Can't read the lab" }
+                .onFailure { e ->
+                    val made = previewLab?.invoke()
+                    if (made != null) { _units.value = made.map(::shown); _error.value = null }
+                    else _error.value = (e as? BenchError)?.message ?: e.message ?: "Can't read the lab"
+                }
             runCatching { api.labApprovals() }.onSuccess { list -> _approvals.value = list.sortedBy { it.id } }
             runCatching { api.labWorkers() }.onSuccess { _workers.value = it }
         } finally {
@@ -56,7 +70,9 @@ class LabStore(val api: BenchApi) {
     }
 
     /** One Unit, with its current parts and promises. */
-    suspend fun unit(ref: String): LabUnit = api.labUnit(ref)
+    suspend fun unit(ref: String): LabUnit = try { shown(api.labUnit(ref)) } catch (e: Exception) {
+        previewLab?.invoke()?.firstOrNull { it.ref == ref || it.slug == ref }?.let(::shown) ?: throw e
+    }
 
     fun find(ref: String?): LabUnit? = ref?.takeIf { it.isNotBlank() }?.let { r ->
         _units.value?.firstOrNull { it.ref == r || it.id == r || it.slug == r || it.key == r }

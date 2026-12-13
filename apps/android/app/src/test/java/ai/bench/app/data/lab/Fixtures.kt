@@ -12,6 +12,7 @@ import ai.bench.app.data.LabPromiseState
 import ai.bench.app.data.LabPulse
 import ai.bench.app.data.LabResult
 import ai.bench.app.data.LabUnit
+import ai.bench.app.data.LabWaitRef
 import ai.bench.app.data.ModelInfo
 import ai.bench.app.data.ProviderInfo
 import ai.bench.app.data.Session
@@ -25,7 +26,8 @@ import java.time.ZoneId
 // fixtures carry raw API values (paths, commits, check summaries, ids) on purpose, so a spec
 // that leaks one fails R2.
 
-enum class HealthAxis { Ok, Failing, Unknown }
+/** Waiting: its own checks pass, but an automation it uses (Vault) is failing (the server's "degraded"). */
+enum class HealthAxis { Ok, Failing, Unknown, Waiting }
 enum class ConvAxis { None, Running, Waiting, Done, Closed }
 enum class ProviderAxis { Ready, Fallback, None }
 
@@ -40,6 +42,7 @@ object Fx {
     const val SUMMARY = "trading/logs/meme-stream.log last changed 13.2d ago; the promise allows 15m."
     const val OK_SUMMARY = "trading/meme/state/last_scan.json changed 3.2m ago."
     const val MANIFEST = "schema: bench/unit@1\nkind: system\n"
+    const val VAULT_ID = "01M9NF69KSVAULTKEEPERXXXX"
 
     /** Raw values no screen may show. */
     fun raw(u: LabUnit): Set<String> = setOf(PATH, COMMIT, HASH, SUMMARY, OK_SUMMARY, MANIFEST.trim(), u.id, u.key, "780", "meme.cli")
@@ -70,6 +73,8 @@ object Fx {
     ): LabUnit {
         val failing = health == HealthAxis.Failing && live && !paused
         val unknown = health == HealthAxis.Unknown
+        // The server marks only a live, unpaused automation as waiting.
+        val waiting = health == HealthAxis.Waiting && live && !paused
         val checkState = when { unknown -> "unknown"; health == HealthAxis.Failing -> "broken"; else -> "kept" }
         val promises = if (!full) emptyList() else listOf(
             promise("stream-alive", "The launch stream wrote to its log in the last 15 minutes", checkState, if (checkState == "broken") SUMMARY else OK_SUMMARY, 60 * 24 * 13),
@@ -85,8 +90,9 @@ object Fx {
         )
         val pulse = when {
             !live || paused -> null
+            waiting -> LabPulse("failing", "Waiting on Vault", since = iso(60 * 5))
             failing && full -> LabPulse("failing", "Nothing new", at = iso(60 * 24 * 13), promise = promises[0].says)
-            health == HealthAxis.Ok && full -> LabPulse("ok", "Scanner ran", at = iso(3))
+            (health == HealthAxis.Ok) && full -> LabPulse("ok", "Scanner ran", at = iso(3))
             else -> null
         }
         return LabUnit(
@@ -95,7 +101,8 @@ object Fx {
             stage = if (live) "live" else "draft", name = name,
             purpose = "Scans meme launches, grades public callers and trades small under written rules.",
             area = area, root = "trading", path = PATH, commit = COMMIT, git_hash = HASH, manifest = MANIFEST,
-            state = when { paused -> "paused"; !live -> "unknown"; else -> checkState },
+            state = when { paused -> "paused"; !live -> "unknown"; waiting -> "degraded"; else -> checkState },
+            waiting_on = if (waiting) listOf(LabWaitRef(id = VAULT_ID, slug = "vault-keeper", name = "Vault")) else emptyList(),
             parts = parts, promises = promises,
             paused = if (paused) LabPause(at = iso(90), by = "person", reason = "Moving it to the new box.") else null,
             pulse = pulse,
@@ -128,6 +135,17 @@ object Fx {
     }
 
     val defaults = Defaults(providerId = "claude", modelId = "opus")
+
+    /** A job of each kind in one of its states, as the server draws it. */
+    fun agent(status: String, result: String? = null, ran: Long? = 3, every: String? = "15m", cron: String? = null, wake: String? = null) = LabPart(
+        name = "review", kind = "agent", title = "Morning review", every = every, cron = cron, wake = wake, prompt = "Look over the book.", model = "sonnet",
+        state = LabPartState(status = status, detail = "Last ran at 09:38; it ended well. Next run at 09:53.", last_run = ran?.let { iso(it) },
+            last_result = result, ended_at = ran?.let { iso(it - 1) }, next_run = iso(-12)))
+
+    fun oneOff(status: String, exit: Int? = null) = LabPart(
+        name = "backfill", kind = "job", title = "Backfill prices",
+        state = LabPartState(status = status, detail = "Failed.", last_exit = exit, tail = if (status == "failed") "Error: $PATH\nGave up" else null,
+            started_at = iso(46), ended_at = if (status == "up") null else iso(40)))
 
     fun event() = LabEvent(id = 9, at = iso(15), unit_id = "x", kind = "resumed", actor_kind = "person", summary = "resumed by the person")
 }

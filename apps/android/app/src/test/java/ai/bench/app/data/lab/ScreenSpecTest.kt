@@ -118,6 +118,19 @@ class ScreenSpecTest {
                 assertEquals(w, Tone.Bad, spec.of(Role.Job).first().tone)
                 assertEquals(w, "Stream", spec.of(Role.Job).first().text)
             }
+            // Waiting on a failing automation it uses: calm, said once, with the way to the fix.
+            if (k.health == HealthAxis.Waiting && k.live && !k.paused) {
+                val st = spec.first(Role.StateLine)!!
+                assertEquals(w, "Waiting on Vault", st.text)
+                assertEquals(w, Tone.WaitingOn, st.tone)
+                val cause = spec.first(Role.Cause)!!
+                assertEquals(w, "Vault, which it uses, is failing.", cause.text)
+                assertEquals(w, Act.OpenUnit, cause.act)
+                assertEquals(w, Fx.VAULT_ID, cause.target)
+                assertTrue(w, spec.elements.none { it.tone == Tone.Bad && it.role != Role.MenuItem })
+                assertNull("$w: not the failing primary", spec.elements.firstOrNull { it.act == Act.AskAbout })
+                assertTrue(w, systemSuggestions(u).first() == "What does it do while Vault is failing?")
+            } else assertTrue(w, spec.elements.none { it.tone == Tone.WaitingOn })
             if (k.paused && k.live) {
                 assertTrue(w, spec.of(Role.Check).all { it.detail == "Not checked while paused" && it.tone == Tone.Muted })
                 assertEquals(w, "“Moving it to the new box”", spec.first(Role.Quote)!!.text)
@@ -130,7 +143,7 @@ class ScreenSpecTest {
             checkComposer(cs, k.provider, w + " composer", u)
             walked++
         }
-        assertEquals(3 * 2 * 2 * 5 * 2 * 3, walked)
+        assertEquals(4 * 2 * 2 * 5 * 2 * 3, walked)
     }
 
     /** The composer at rest (the chip alone says a model problem) and with text (the line says it in full). */
@@ -271,6 +284,15 @@ class ScreenSpecTest {
                 assertEquals(w, "Nothing new for 13 days", spec.elements.first { it.fact == "pulse:${units[0].ref}" }.detail)
             }
             if (k.gate) assertEquals(w, "Its manager wants to restart its stream job", needs.first { it.fact.startsWith("need:gate") }.text)
+            // Waiting: no card of its own (the failing one has it); its row says what it waits on, in its place in the order.
+            if (k.health == HealthAxis.Waiting && k.live && !k.paused) {
+                assertTrue(w, needs.none { it.target == units[0].ref })
+                val row = spec.elements.first { it.fact == "pulse:${units[0].ref}" }
+                assertEquals(w, "Waiting on Vault", row.detail)
+                assertEquals(w, Tone.WaitingOn, row.tone)
+                assertEquals(w, Tone.WaitingOn.name, row.caption)
+                if (k.full) assertTrue("$w: before the passing ones", spec.elements.indexOf(row) < spec.elements.indexOfFirst { it.text == "Hyperliquid trader" })
+            }
             // R6: the composer is the screen's one primary; the cards carry their own.
             assertEquals(w, listOf(Role.Composer), spec.elements.filter { it.primary && it.group.isEmpty() }.map { it.role })
 
@@ -278,7 +300,71 @@ class ScreenSpecTest {
             checkComposer(ComposerState(providers = Fx.providers(k.provider), defaults = Fx.defaults), k.provider, "$w composer", null)
             walked++
         }
-        assertEquals(3 * 2 * 2 * 2 * 2 * 5 * 2 * 3, walked)
+        assertEquals(4 * 2 * 2 * 2 * 2 * 5 * 2 * 3, walked)
+    }
+
+    @Test fun homeSortsFailingThenWaitingThenTheRest() {
+        val ok = Fx.system("Alpha", "alpha", "Money", HealthAxis.Ok)
+        val waiting = Fx.system("Beta", "beta", "Money", HealthAxis.Waiting)
+        val failing = Fx.system("Gamma", "gamma", "Money", HealthAxis.Failing)
+        val unknown = Fx.system("Delta", "delta", "Money", HealthAxis.Unknown)
+        val spec = homeSpec(HomeState(units = listOf(ok, waiting, failing, unknown), now = Fx.now, zone = Fx.zone))
+        assertEquals(listOf("Gamma", "Beta", "Delta", "Alpha"), spec.of(Role.Row).filter { it.group == "area:Money" }.map { it.text })
+        assertEquals(listOf("problem:${failing.ref}"), spec.of(Role.Needs).map { it.fact })
+        // A waiting one in another area pulls that area above the passing ones.
+        val work = Fx.system("Epsilon", "epsilon", "Work", HealthAxis.Waiting)
+        val areas = homeSpec(HomeState(units = listOf(ok, work), now = Fx.now, zone = Fx.zone)).elements.filter { it.fact.startsWith("area:") }.map { it.text }
+        assertEquals(listOf("Work", "Money"), areas)
+    }
+
+    /** Every kind of job in each of its states: the words, the tone, and the rules. */
+    @Test fun everyJobKindAndStateIsSaidPlainly() {
+        data class Case(val part: ai.bench.app.data.LabPart, val rhythm: String, val status: String, val tone: Tone, val problem: Boolean = false)
+        val cases = listOf(
+            Case(Fx.agent("idle", "ok"), "Runs every 15 minutes", "Last ran 3m ago, ended well", Tone.Good),
+            Case(Fx.agent("idle", "failed"), "Runs every 15 minutes", "Last ran 3m ago, failed", Tone.Bad),
+            Case(Fx.agent("idle", null, ran = null), "Runs every 15 minutes", "Not run yet", Tone.Muted),
+            Case(Fx.agent("up", "ok"), "Runs every 15 minutes", "Running now", Tone.Good),
+            Case(Fx.agent("down", "ok"), "Runs every 15 minutes", "Held", Tone.Muted),
+            Case(Fx.agent("idle", "ok", every = null, wake = "promise_broken"), "Runs when a check fails", "Last ran 3m ago, ended well", Tone.Good),
+            Case(Fx.agent("idle", "ok", every = null, wake = "dependency_broken"), "Runs when something it uses fails", "Last ran 3m ago, ended well", Tone.Good),
+            Case(Fx.agent("idle", "ok", every = null, cron = "0 6 * * *"), "Runs daily at 06:00", "Last ran 3m ago, ended well", Tone.Good),
+            Case(Fx.agent("idle", "ok", every = "1h"), "Runs every hour", "Last ran 3m ago, ended well", Tone.Good),
+            Case(Fx.oneOff("up"), "Runs once", "Running", Tone.Good),
+            Case(Fx.oneOff("done", 0), "Runs once", "Done", Tone.Good),
+            Case(Fx.oneOff("failed", 3), "Runs once", "Failed (exit 3)", Tone.Bad),
+            Case(Fx.oneOff("failed"), "Runs once", "Failed", Tone.Bad),
+            Case(ai.bench.app.data.LabPart(name = "stream", kind = "service", state = ai.bench.app.data.LabPartState(status = "up")), "Always on", "Running", Tone.Good),
+            Case(ai.bench.app.data.LabPart(name = "stream", kind = "service", state = ai.bench.app.data.LabPartState(status = "down")), "Always on", "Stopped", Tone.Bad, problem = true),
+        )
+        var walked = 0
+        for (c in cases) for (paused in listOf(false, true)) for (health in listOf(HealthAxis.Ok, HealthAxis.Waiting)) {
+            val u = Fx.system(health = health, paused = paused).let { it.copy(parts = it.parts.filter { p -> p.name != "stream" } + c.part) }
+            val w = "job[${c.part.kind} ${c.part.state?.status} ${c.status} paused=$paused health=$health]"
+            assertEquals(w, c.rhythm, partRhythm(c.part))
+            assertEquals(w, c.status, partStatus(c.part, Fx.now))
+            assertEquals(w, c.tone, partTone(c.part))
+            val spec = systemSpec(SystemState(u, emptyList(), null, null, "", 0.0, Fx.now, zone = Fx.zone))
+            SpecRules.r1(spec, w); SpecRules.r2(spec, Fx.raw(u), w); SpecRules.r3(spec, w); SpecRules.r15(spec, w)
+            val chip = spec.elements.first { it.fact == "job:${c.part.name}" }
+            assertEquals(w, c.part.label, chip.text)
+            assertEquals(w, if (paused) "" else c.status, chip.detail)
+            assertEquals(w, if (paused) Tone.Muted else c.tone, chip.tone)
+            // A held agent, a failed run or a failed one-off is not the automation failing; a stopped service is.
+            val failingNow = !paused && c.problem
+            assertEquals(w, failingNow, spec.first(Role.StateLine)!!.tone == Tone.Bad)
+            if (!paused && health == HealthAxis.Waiting && !c.problem) assertEquals(w, "Waiting on Vault", spec.first(Role.StateLine)!!.text)
+            assertEquals(w, failingNow, homeSpec(HomeState(units = listOf(u), now = Fx.now, zone = Fx.zone)).of(Role.Needs).isNotEmpty())
+            // Its sheet: facts in plain words; the output only for a failed one-off, and only there.
+            val facts = jobFacts(c.part, u, Fx.now, Fx.zone)
+            val sheet = Spec("sheet", facts.map { (k, v) -> SpecElement(Role.Row, text = k, fact = k, detail = v) } + SpecElement(Role.Footnote, text = jobNote(c.part), fact = "note"))
+            SpecRules.r1(sheet, w); SpecRules.r2(sheet, Fx.raw(u), w)
+            assertEquals(w, c.part.kind == "job" && c.part.state?.status == "failed", jobTail(c.part) != null)
+            walked++
+        }
+        assertEquals(15 * 2 * 2, walked)
+        assertEquals("Next run" to "Today 09:53", jobFacts(Fx.agent("idle", "ok"), Fx.system(), Fx.now, Fx.zone).first { it.first == "Next run" })
+        assertTrue(jobFacts(Fx.agent("idle", "ok", every = null, wake = "promise_broken"), Fx.system(), Fx.now, Fx.zone).none { it.first == "Next run" })
     }
 
     @Test fun homeBeforeTheFirstReadStillHasItsFrame() {
@@ -478,9 +564,44 @@ class ScreenSpecTest {
         )
         for ((ev, want) in cases) assertEquals(want, eventWords(ev, u))
         val kinds = listOf("promise.at_risk", "promise.recovering", "part.failed", "part.restarted", "unit.changed", "unit.applied", "unit.paused", "unit.resumed",
-            "unit.restored", "unit.takeover", "unit.takeover_failed", "approval.asked", "approval.allowed", "approval.denied", "something.new")
+            "unit.restored", "unit.takeover", "unit.takeover_failed", "approval.asked", "approval.allowed", "approval.denied", "something.new",
+            "part.done", "part.skipped", "part.placed", "part.moved", "part.takeover_undone", "promise.recovered", "unit.degraded", "unit.recovered",
+            "unit.spent", "unit.spend_denied", "unit.created", "operator.woke", "operator.skipped", "operator.noted", "operator.acted", "operator.unrecorded", "events.summary")
         val spec = Spec("history", kinds.map { k -> SpecElement(Role.Row, text = eventWords(ai.bench.app.data.LabEvent(kind = k, part = "stream", summary = "Broken: $says"), u), fact = k) })
         SpecRules.r1(spec, "history")
+    }
+
+    @Test fun theNewEventsAreSaidInPlainWords() {
+        fun data(vararg kv: Pair<String, kotlinx.serialization.json.JsonElement>) = kotlinx.serialization.json.JsonObject(kv.toMap())
+        fun p(v: Any) = when (v) { is Number -> kotlinx.serialization.json.JsonPrimitive(v); else -> kotlinx.serialization.json.JsonPrimitive(v.toString()) }
+        fun names(vararg n: String) = kotlinx.serialization.json.JsonArray(n.map { data("name" to p(it), "slug" to p(it.lowercase())) })
+        val u = Fx.system().let { it.copy(parts = it.parts + Fx.agent("idle", "ok") + Fx.oneOff("failed", 3)) }
+        fun ev(kind: String, part: String = "", actor: String = "supervisor", d: kotlinx.serialization.json.JsonObject? = null, summary: String = "") =
+            ai.bench.app.data.LabEvent(kind = kind, part = part, actor_kind = actor, data = d, summary = summary)
+        val cases = listOf(
+            ev("part.done", "review", "schedule", summary = "The run of review ended well.") to "Morning review ran and ended well",
+            ev("part.done", "backfill", d = data("exit_code" to p(0))) to "Backfill prices finished",
+            ev("part.failed", "backfill", d = data("exit_code" to p(3), "log" to p("Error: ${Fx.PATH}"))) to "Backfill prices failed (exit 3)",
+            ev("part.failed", "review", "schedule", d = data("detail" to p("Its session ended in an error."))) to "Morning review failed",
+            ev("part.failed", "stream") to "Stream could not start",
+            ev("part.skipped", "review", "schedule", d = data("reason" to p("Meme hunter has spent \$5 of its \$5 daily cap today."))) to "Morning review did not run: Meme hunter has spent \$5 of its \$5 daily cap today",
+            ev("part.skipped", "review", "schedule", d = data("reason" to p("Not logged in: run CLAUDE_CONFIG_DIR=~/.claude claude /login"))) to "Morning review did not run",
+            ev("part.skipped", "review", "schedule", d = data("reason" to p("The unit's budget is spent."))) to "Morning review did not run",
+            ev("part.skipped", "review", "schedule", d = data("reason" to p("Its sessions have spent \$1.20 today, and its budget is \$1.00 a day."))) to "Morning review did not run: its sessions have spent \$1.20 today, and its budget is \$1.00 a day",
+            ev("unit.degraded", d = data("waiting_on" to names("Vault"))) to "Waiting on Vault, which is failing",
+            ev("unit.degraded", d = data("waiting_on" to names("Vault", "Feed"))) to "Waiting on Vault and Feed, which are failing",
+            ev("unit.recovered", d = data("waited_on" to kotlinx.serialization.json.JsonArray(listOf(p("Vault"))))) to "No longer waiting on Vault",
+            ev("unit.spent", d = data("amount" to p(0.42))) to "Spent \$0.42",
+            ev("unit.spend_denied", d = data("amount" to p(12))) to "Bench refused to spend \$12.00: over its limit",
+            ev("operator.woke", "", "operator") to "Its manager started looking into it",
+            ev("operator.noted", "", "operator") to "Its manager wrote in its notes",
+            ev("events.summary", d = data("total" to p(12), "counts" to data("part.started" to p(8), "promise.kept" to p(4)))) to "Quiet day: 12 events",
+            ev("events.summary", d = data("total" to p(40), "counts" to data("part.started" to p(30), "promise.broken" to p(2), "part.crashed" to p(1)))) to "Day with 3 problems: 40 events",
+            ev("events.summary", d = data("total" to p(1), "counts" to data("unit.indexed" to p(1)))) to "Quiet day: 1 event",
+        )
+        for ((e, want) in cases) assertEquals(e.kind, want, eventWords(e, u))
+        val spec = Spec("history", cases.mapIndexed { i, (e, _) -> SpecElement(Role.Row, text = eventWords(e, u), fact = "e$i", detail = eventSentence(e, u, Fx.now, Fx.zone)) })
+        SpecRules.r1(spec, "history"); SpecRules.r2(spec, Fx.raw(u), "history")
     }
 
     @Test fun aProvidersReasonIsSaidWithoutCommandsOrPaths() {

@@ -148,7 +148,7 @@ fun needsOf(units: List<LabUnit>, gate: List<LabApproval>, approvals: List<Appro
         .sortedBy { sev[it.second.severity] ?: 3 }
     return gate.map { Need.Gate(it) } +
         broken.map { Need.Promise(it.first, it.second) } +
-        systems.flatMap { u -> u.parts.filter { it.state?.status == "down" }.map { Need.Part(u, it) } } +
+        systems.flatMap { u -> u.parts.filter { it.isDown }.map { Need.Part(u, it) } } +
         approvals.map { Need.Ask(it) }
 }
 

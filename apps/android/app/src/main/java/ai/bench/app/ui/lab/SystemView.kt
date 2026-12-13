@@ -57,6 +57,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import ai.bench.app.data.lab.partStatus
+import ai.bench.app.data.lab.jobTail
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -129,6 +133,8 @@ fun SystemView(
     onNotes: () -> Unit,
     onCost: () -> Unit,
     onCompose: (ComposeTarget, String) -> Unit,
+    /** Another automation's page: the one this waits on. */
+    onUnit: (String) -> Unit = {},
 ) {
     val c = Bench.colors
     val scope = rememberCoroutineScope()
@@ -189,6 +195,7 @@ fun SystemView(
                 Act.Archive -> archiving = true
                 Act.ShowFile -> file = true
                 Act.OpenApp -> onApp(e.target)
+                Act.OpenUnit -> if (e.target.isNotBlank()) onUnit(e.target)
                 Act.OpenSession -> onOpen(e.target)
                 Act.OpenConversations -> onConversations()
                 Act.OpenHistory -> onHistory()
@@ -223,9 +230,27 @@ fun SystemView(
                     Glyph(st.tone, Size.iconSm, Modifier.padding(top = Space.xxs))
                     Spacer(Modifier.width(Space.sm))
                     Text(st.text, fontSize = Type.md, lineHeight = Leading.md, fontWeight = weightOf(st.type),
-                        color = when (st.tone) { Tone.Bad -> c.bad; Tone.Paused -> c.accent; Tone.Good -> c.text; else -> c.muted })
+                        color = when (st.tone) { Tone.Bad -> c.bad; Tone.WaitingOn -> c.warn; Tone.Paused -> c.accent; Tone.Good -> c.text; else -> c.muted })
                 }
-                (spec.first(Role.Cause) ?: spec.first(Role.Quote))?.let { cause ->
+                val cause = spec.first(Role.Cause)
+                if (cause != null && cause.act == Act.OpenUnit) {
+                    // "Vault, which it uses, is failing." The name is the link to its page.
+                    val name = u.waiting_on.firstOrNull()?.name.orEmpty()
+                    val text = androidx.compose.ui.text.buildAnnotatedString {
+                        val i = if (name.isBlank()) -1 else cause.text.indexOf(name)
+                        if (i < 0) append(cause.text) else {
+                            append(cause.text.substring(0, i))
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = c.accent, fontWeight = Weight.medium)); append(name); pop()
+                            append(cause.text.substring(i + name.length))
+                        }
+                    }
+                    Row(Modifier.padding(top = Space.s6).clip(RoundedCornerShape(Bench.spec.radiusSm.dp)).clickable { run(cause) }
+                        .padding(vertical = Space.xxs).testTag("system.cause"), verticalAlignment = Alignment.CenterVertically) {
+                        Text(text, fontSize = Type.md, lineHeight = Leading.md, fontWeight = weightOf(cause.type), color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false))
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Open ${name.ifBlank { "it" }}", tint = c.accent, modifier = Modifier.size(Size.iconSm))
+                    }
+                } else (cause ?: spec.first(Role.Quote))?.let { cause ->
                     Text(cause.text, fontSize = Type.md, lineHeight = Leading.md, fontWeight = weightOf(cause.type), color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = Space.s6))
                 }
@@ -427,7 +452,7 @@ private fun PieceSheet(e: SpecElement, u: LabUnit, onAsk: (String) -> Unit, onDo
     val check = if (e.act == Act.OpenCheck) u.promises.firstOrNull { it.name == e.target } else null
     val title = job?.label ?: check?.let { checkText(it) } ?: e.text
     val sub = when {
-        job != null -> listOf(if (job.isDown) "Stopped" else if (job.isUp) "Running" else "Not seen yet", jobRhythm(job).replaceFirstChar { it.lowercase() }).joinToString(" · ")
+        job != null -> listOf(if (u.isPaused) "Paused" else partStatus(job, now), jobRhythm(job).replaceFirstChar { it.lowercase() }).joinToString(" · ")
         check != null -> checkSeen(check, u, now)
         else -> ""
     }
@@ -435,6 +460,8 @@ private fun PieceSheet(e: SpecElement, u: LabUnit, onAsk: (String) -> Unit, onDo
     val facts = job?.let { jobFacts(it, u, now) } ?: check?.let { checkFacts(it, u, now) }.orEmpty()
     val question = when {
         job?.isDown == true -> "Why has the ${job.label.lowercase()} job stopped?"
+        job?.isFailed == true -> "Why did the ${job.label.lowercase()} job fail?"
+        job?.isAgent == true -> "How are the runs of ${job.label.lowercase()} going?"
         job != null -> "How is the ${job.label.lowercase()} job doing?"
         check != null && e.tone == Tone.Bad -> "Why is this check failing: ${checkText(check).replaceFirstChar { it.lowercase() }}?"
         else -> "What does this check watch for?"
@@ -446,13 +473,13 @@ private fun PieceSheet(e: SpecElement, u: LabUnit, onAsk: (String) -> Unit, onDo
         shape = RoundedCornerShape(topStart = (Bench.spec.radius * 2).dp, topEnd = (Bench.spec.radius * 2).dp),
         containerColor = c.surface1, dragHandle = { GrabHandle() },
     ) {
-        Column(Modifier.fillMaxWidth().tagsAsIds().padding(start = Space.s20, end = Space.s20, bottom = Space.s20).navigationBarsPadding().testTag("system.sheet")) {
+        Column(Modifier.fillMaxWidth().tagsAsIds().verticalScroll(rememberScrollState()).padding(start = Space.s20, end = Space.s20, bottom = Space.s20).navigationBarsPadding().testTag("system.sheet")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (job != null) Dot(if (job.isDown) c.bad else if (job.isUp) c.good else c.dotIdle) else Glyph(e.tone, Size.iconSm)
+                if (job != null) Dot(when (e.tone) { Tone.Bad -> c.bad; Tone.Good -> c.good; else -> c.dotIdle }) else Glyph(e.tone, Size.iconSm)
                 Spacer(Modifier.width(Space.md))
                 Column {
                     Text(title, fontSize = Type.lg, fontWeight = Weight.medium, color = c.text)
-                    if (sub.isNotBlank()) Text(sub, fontSize = Type.sm, color = if (e.tone == Tone.Bad && check != null) c.bad else c.muted)
+                    if (sub.isNotBlank()) Text(sub, fontSize = Type.sm, color = if (e.tone == Tone.Bad) c.bad else c.muted)
                 }
             }
             if (about.isNotBlank()) Text(about, fontSize = Type.md, lineHeight = Leading.md, color = c.text, modifier = Modifier.padding(top = Space.md))
@@ -466,6 +493,13 @@ private fun PieceSheet(e: SpecElement, u: LabUnit, onAsk: (String) -> Unit, onDo
                     }
                 }
                 if (facts.isNotEmpty()) Box(Modifier.fillMaxWidth().height(Size.hairline).background(c.line))
+            }
+            job?.let { jobTail(it) }?.let { tail ->
+                // How the failed run ended, in its own output: the only place it is shown.
+                Text("Its last output", fontSize = Type.sm, fontWeight = Weight.medium, color = c.muted, modifier = Modifier.padding(top = Space.lg, bottom = Space.xs))
+                Text(tail.lines().takeLast(12).joinToString("\n"), fontSize = Type.xs, lineHeight = Leading.sm, fontFamily = Mono, color = c.text,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Bench.spec.radiusSm.dp)).background(c.surface3)
+                        .horizontalScroll(rememberScrollState()).padding(Space.md).testTag("system.sheet.tail"), softWrap = false)
             }
             if (job != null) Text(jobNote(job), fontSize = Type.sm, lineHeight = Leading.md, color = c.muted, modifier = Modifier.padding(top = Space.md))
             Row(Modifier.padding(top = Space.lg)) { PrimaryButton("Ask about this") { onAsk(question) } }

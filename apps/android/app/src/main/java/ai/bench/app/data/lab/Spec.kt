@@ -51,7 +51,11 @@ fun typeOf(role: Role): TypeRole = when (role) {
 enum class Place { FirstScreen, Deeper, Menu }
 
 /** How it reads: its colour and glyph come from this, never from the view's own guess. */
-enum class Tone { Plain, Good, Bad, Muted, NotLive, Paused, Accent, Waiting, Done, Closed }
+enum class Tone {
+    Plain, Good, Bad, Muted, NotLive, Paused, Accent, Waiting, Done, Closed,
+    /** Fine itself, but something it uses is failing: calm, in the warn colour with a link glyph, never the failing red. */
+    WaitingOn,
+}
 
 /** What tapping it does. The view maps each to a navigation or a call. */
 enum class Act {
@@ -288,12 +292,37 @@ fun stoppedWords(stopped: List<LabPart>, withReach: Boolean): String {
     else " They run outside Bench, so Bench cannot restart them."
 }
 
+/** "Vault", "Vault and Feed", "Vault, Feed and Mail". */
+fun plainList(names: List<String>): String = when (names.size) {
+    0 -> ""
+    1 -> names[0]
+    else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
+}
+
+/** "Waiting on Vault": the state line and the row's pulse of an automation whose dependency fails. */
+fun waitingWords(u: LabUnit): String {
+    val names = u.waiting_on.map { it.name.ifBlank { it.slug } }.filter { it.isNotBlank() }
+    return if (names.isEmpty()) "Waiting on something it uses" else "Waiting on ${plainList(names)}"
+}
+
+/** "Vault, which it uses, is failing.": the cause on its page. */
+fun waitingCause(u: LabUnit): String {
+    val names = u.waiting_on.map { it.name.ifBlank { it.slug } }.filter { it.isNotBlank() }
+    return when (names.size) {
+        0 -> "Something it uses is failing."
+        1 -> "${names[0]}, which it uses, is failing."
+        else -> "${plainList(names)}, which it uses, are failing."
+    }
+}
+
 /** A row's pulse: "Book reconciled 3m ago", "Nothing new for 13 days", or what Bench knows instead. */
 fun pulseLine(u: LabUnit, now: Long): Pair<String, Tone> {
     if (u.isPaused) {
         val r = u.paused?.reason?.trim()?.trimEnd('.').orEmpty()
         return (if (r.isEmpty()) "Paused" else "Paused: $r") to Tone.Paused
     }
+    // Its own stopped job comes first: that one is its own to fix.
+    if (u.isWaiting && u.parts.none { it.isDown }) return waitingWords(u) to Tone.WaitingOn
     val p = pulseOf(u)
     if (p != null) {
         if (p.failing) {
@@ -322,7 +351,121 @@ fun draftLine(u: LabUnit): String = when {
 fun unitTone(u: LabUnit): Tone = when {
     u.isDraft -> Tone.NotLive
     u.isPaused -> Tone.Paused
-    pulseOf(u)?.failing == true || u.parts.any { it.isDown } -> Tone.Bad
+    u.parts.any { it.isDown } -> Tone.Bad
+    u.isWaiting -> Tone.WaitingOn
+    pulseOf(u)?.failing == true -> Tone.Bad
     u.pulse?.state == "ok" || healthOf(u.state) == Health.Kept -> Tone.Good
     else -> Tone.Muted
+}
+
+// -- words about a job's rhythm and state (the Mac says the same: LabWords.swift) --------------
+
+/** "Every 15 minutes", "Every hour", "Daily at 06:07", "Mondays at 06:40", or "On a schedule". */
+fun cronWords(c: String): String {
+    val f = c.trim().split(Regex("\\s+"))
+    if (f.size != 5) return "On a schedule"
+    val (min, hour, dom, mon, dow) = f
+    val days = mapOf("0" to "Sundays", "1" to "Mondays", "2" to "Tuesdays", "3" to "Wednesdays", "4" to "Thursdays", "5" to "Fridays", "6" to "Saturdays", "7" to "Sundays")
+    fun two(s: String) = if (s.length == 1) "0$s" else s
+    if (hour == "*" && dom == "*" && mon == "*" && dow == "*") {
+        if (min.startsWith("*/")) min.drop(2).toIntOrNull()?.let { n -> return if (n == 1) "Every minute" else "Every $n minutes" }
+        if (min.contains(",")) {
+            val k = min.split(",").size
+            return if (60 % k == 0) "Every ${60 / k} minutes" else "$k times an hour"
+        }
+        return "Every hour"
+    }
+    if (hour.startsWith("*/") && dom == "*" && mon == "*" && dow == "*") hour.drop(2).toIntOrNull()?.let { n -> return "Every $n hours" }
+    if (hour.toIntOrNull() != null && min.toIntOrNull() != null && dom == "*" && mon == "*") {
+        val at = "${two(hour)}:${two(min)}"
+        if (dow == "*") return "Daily at $at"
+        days[dow]?.let { return "$it at $at" }
+    }
+    return "On a schedule"
+}
+
+/** What starts an agent's run, as the end of "Runs when …". */
+fun wakeWords(wake: String): String = when (wake) {
+    "promise_broken" -> "a check fails"
+    "promise_at_risk" -> "a check is close to failing"
+    "part_crashed" -> "a job stops"
+    "part_failed" -> "a job fails"
+    "takeover_failed" -> "Bench cannot take over a job"
+    "dependency_broken" -> "something it uses fails"
+    else -> "something happens"
+}
+
+/** "Every 2 minutes", "Daily at 06:07", "Always on". */
+private fun cadence(p: LabPart): String {
+    val every = p.every?.trim().orEmpty()
+    if (every.isNotEmpty()) {
+        val m = Regex("^(\\d+)\\s*(s|m|min|h|d)$").find(every) ?: return "Every $every"
+        val n = m.groupValues[1].toInt()
+        val unit = mapOf("s" to "second", "m" to "minute", "min" to "minute", "h" to "hour", "d" to "day")[m.groupValues[2]]!!
+        return if (n == 1) "Every $unit" else "Every $n ${unit}s"
+    }
+    if (!p.cron.isNullOrBlank()) return cronWords(p.cron)
+    return "Always on"
+}
+
+/**
+ * How a job runs, as one line: "Every 2 minutes", "Always on"; an agent's "Runs every 15 minutes",
+ * "Runs daily at 06:00", "Runs when a check fails"; a one-off's "Runs once".
+ */
+fun partRhythm(p: LabPart): String = when {
+    p.isAgent && !p.wake.isNullOrBlank() -> "Runs when ${wakeWords(p.wake)}"
+    p.isAgent -> "Runs " + cadence(p).replaceFirstChar { it.lowercase() }
+    p.isOneOff -> "Runs once"
+    else -> cadence(p)
+}
+
+/**
+ * Where a job stands, in a few words. An agent: "Running now", "Held", "Last ran 3m ago, ended
+ * well", "Last ran 3m ago, failed", "Not run yet". A one-off: "Running", "Done", "Failed (exit 3)".
+ * Any other job: "Running", "Stopped", "Not seen yet".
+ */
+fun partStatus(p: LabPart, now: Long): String {
+    val st = p.state
+    if (p.isAgent) return when (st?.status) {
+        "up" -> "Running now"
+        "down" -> "Held"
+        "idle" -> {
+            val ago = agoWords(st.last_run, now)
+            val end = when (st.last_result) { "ok" -> ", ended well"; "failed" -> ", failed"; else -> "" }
+            if (ago.isEmpty()) "Not run yet" else "Last ran $ago$end"
+        }
+        else -> "Not seen yet"
+    }
+    if (p.isOneOff) return when (st?.status) {
+        "up", "running" -> "Running"
+        "done" -> "Done"
+        "failed" -> st.last_exit?.let { "Failed (exit $it)" } ?: "Failed"
+        else -> "Not run yet"
+    }
+    return when (st?.status) { "up" -> "Running"; "down" -> "Stopped"; else -> "Not seen yet" }
+}
+
+/** A job's tone: red when it stopped or failed, green while it runs or after it ended well, quiet otherwise. */
+fun partTone(p: LabPart): Tone = when {
+    p.isDown || p.isFailed -> Tone.Bad
+    p.isHeld -> Tone.Muted
+    p.isUp || p.state?.status == "running" || p.state?.status == "done" -> Tone.Good
+    p.isAgent && p.state?.last_result == "ok" -> Tone.Good
+    else -> Tone.Muted
+}
+
+/**
+ * Server text a person may read as it is: no Bench term, no path, no command. Anything else
+ * gives "" and the caller says it without the reason. The spec tests hold every state to the
+ * full rules; this is the same idea for words that come from the server at run time.
+ */
+fun plainOrEmpty(text: String?): String {
+    val t = text?.trim()?.trimEnd('.').orEmpty()
+    if (t.isEmpty()) return ""
+    val banned = Regex("(?i)(?<![A-Za-z0-9_])(promise|promises|kept|broken|at risk|part|parts|observed|operator|draft|runbook|manifest|degraded|inbox|unit|units)(?![A-Za-z0-9_])")
+    val cased = Regex("(?<![A-Za-z0-9_])(Lab|System|Systems|Unit|Units|Resource)(?![A-Za-z0-9_])")
+    val raw = listOf("CLAUDE_CONFIG_DIR", "/login", "run claude", "~/", ".json", ".log", ".yaml", "changed ", "http://", "https://", "state/", "null", "NaN", "`", "=", "/")
+    if (banned.containsMatchIn(t) || cased.containsMatchIn(t) || raw.any { t.contains(it) }) return ""
+    if (Regex("\\b(?=[0-9a-f]*\\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\\b").containsMatchIn(t)) return ""
+    return t
 }

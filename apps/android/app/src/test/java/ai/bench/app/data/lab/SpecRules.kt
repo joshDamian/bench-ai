@@ -59,8 +59,12 @@ object SpecRules {
     private fun wordRegex(form: String, cased: Boolean) =
         Regex("(?<![A-Za-z0-9_])" + Regex.escape(form) + "(?![A-Za-z0-9_])", if (cased) emptySet() else setOf(RegexOption.IGNORE_CASE))
 
+    /** API words the terms file does not list yet but the brief keeps off screen: the server's "degraded" and the kinds of job. */
+    val apiWords = listOf("degraded", "agent part", "job part", "events.summary", "part.", "unit.")
+
     /** R1: no Bench term on screen. */
     fun r1(spec: Spec, where: String) {
+        for (w in spec.words) for (a in apiWords) if (w.contains(a, ignoreCase = true)) fail("$where: R1 \"$a\" in \"$w\"")
         for (w in spec.words) for (b in banned) for (f in b.forms) {
             val hit = when (b.kind) {
                 "exact" -> w.trim().equals(f, ignoreCase = true)

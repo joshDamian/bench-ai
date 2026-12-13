@@ -172,7 +172,8 @@ private fun Signed(store: BenchStore, openSession: MutableStateFlow<String?>) {
                     onHistory = { nav.navigate("unit/$id/history") },
                     onNotes = { nav.navigate("unit/$id/notes") },
                     onCost = { nav.navigate("unit/$id/cost") },
-                    onCompose = onCompose)
+                    onCompose = onCompose,
+                    onUnit = { nav.navigate("unit/$it") })
             }
             composable("unit/{id}/conversations", arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
                 val id = e.arguments?.getString("id") ?: return@composable

@@ -122,6 +122,9 @@ enum LabSize {
     static let card: CGFloat = 164
     /// A Needs-you card's least height.
     static let need: CGFloat = 112
+    /// A failed job's output popover: room for its last lines.
+    static let popoverWidth: CGFloat = 480
+    static let popoverHeight: CGFloat = 200
     /// The text column of a cause, a purpose or a Needs-you line.
     static let line: CGFloat = 640
     /// A hairline, and a focus ring or a selected edge.

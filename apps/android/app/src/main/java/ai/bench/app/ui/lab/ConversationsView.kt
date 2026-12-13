@@ -194,7 +194,11 @@ fun HistoryView(store: BenchStore, lab: LabStore, ref: String, onBack: () -> Uni
     val sessions = store.state.value.sessions
     var events by remember(ref) { mutableStateOf<List<LabEvent>?>(null) }
     var next by remember(ref) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(ref) { runCatching { store.api.labEvents(ref, 50) }.onSuccess { events = it.events; next = it.next_before } }
+    LaunchedEffect(ref) {
+        runCatching { store.api.labEvents(ref, 50) }.onSuccess { r ->
+            events = ai.bench.app.data.LabStore.previewEvents?.invoke(unit?.slug ?: ref, r.events) ?: r.events; next = r.next_before
+        }.onFailure { ai.bench.app.data.LabStore.previewEvents?.let { f -> events = f(unit?.slug ?: ref, emptyList()) } }
+    }
     val now = ServerClock.now()
     DetailPage(unit?.name ?: "Back", "History", sub = "Who changed what, and why", onBack = onBack) {
         val list = events

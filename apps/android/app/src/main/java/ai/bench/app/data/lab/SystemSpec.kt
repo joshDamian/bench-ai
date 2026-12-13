@@ -59,21 +59,8 @@ fun checkSeen(p: LabPromise, u: LabUnit, now: Long): String {
     }
 }
 
-/** "Every 2 minutes", "Always on", "On a schedule". */
-fun jobRhythm(p: LabPart): String {
-    val every = p.every?.trim().orEmpty()
-    if (every.isNotEmpty()) {
-        val m = Regex("^(\\d+)\\s*([smhd])$").find(every)
-        if (m != null) {
-            val n = m.groupValues[1].toInt()
-            val unit = mapOf("s" to "second", "m" to "minute", "h" to "hour", "d" to "day")[m.groupValues[2]]!!
-            return if (n == 1) "Every $unit" else "Every $n ${unit}s"
-        }
-        return "Every $every"
-    }
-    if (!p.cron.isNullOrBlank()) return "On a schedule"
-    return "Always on"
-}
+/** "Every 2 minutes", "Always on", "Daily at 06:07"; an agent's "Runs every 15 minutes", a one-off's "Runs once". */
+fun jobRhythm(p: LabPart): String = partRhythm(p)
 
 /** The three suggestions under the composer set to this System. Each fills the text; none sends. */
 fun systemSuggestions(u: LabUnit): List<String> {
@@ -81,6 +68,7 @@ fun systemSuggestions(u: LabUnit): List<String> {
     return when {
         u.isDraft -> listOf("What does it need to go live?", "Add a check that it works", "What will it cost?")
         u.isPaused -> listOf("What should happen before it resumes?", "How did it do this week?", "Change a rule")
+        u.isWaiting && u.parts.none { it.isDown } -> listOf("What does it do while ${plainList(u.waiting_on.map { it.name.ifBlank { it.slug } }.filter { it.isNotBlank() }).ifBlank { "the other automation" }} is failing?", "How did it do this week?", "Change a rule")
         p?.failing == true -> listOf(problemQuestion(p, u.name), "How did it do this week?", "Change a rule")
         else -> listOf("How is it doing?", "What did it do this week?", "Change a rule")
     }
@@ -104,8 +92,10 @@ fun systemSpec(s: SystemState): Spec {
 
     out += SpecElement(Role.Name, text = u.name, fact = "name")
 
-    val pulse = pulseOf(u)
     val stopped = u.parts.filter { it.isDown }
+    // Waiting on a failing automation it uses: calm, its own words, and the fix is over there.
+    val waiting = u.isWaiting && stopped.isEmpty()
+    val pulse = pulseOf(u)?.takeIf { !waiting && !u.isWaiting }
     val failing = !u.isPaused && !u.isDraft && !u.isArchived && (pulse?.failing == true || stopped.isNotEmpty())
     val open = s.conversations?.let { openConversation(it) }
     val live = !u.isDraft && !u.isArchived
@@ -115,6 +105,7 @@ fun systemSpec(s: SystemState): Spec {
         u.isArchived -> "Archived" to Tone.Muted
         u.isDraft -> "Not live yet" to Tone.NotLive
         u.isPaused -> (whenWords(u.paused?.at, s.now, s.zone).let { if (it.isEmpty()) "Paused" else "Paused since $it" }) to Tone.Paused
+        waiting -> waitingWords(u) to Tone.WaitingOn
         pulse?.failing == true -> problemStateLine(pulse, s.now, s.zone) to Tone.Bad
         stopped.isNotEmpty() -> (whenWords(stopped[0].state?.since, s.now, s.zone).let { w -> "${stopped[0].label} stopped" + if (w.isEmpty()) "" else " since $w" }) to Tone.Bad
         else -> pulseLine(u, s.now).let { (t, tone) -> t to (if (tone == Tone.Good) Tone.Good else Tone.Muted) }
@@ -130,6 +121,8 @@ fun systemSpec(s: SystemState): Spec {
         failing && stopped.isNotEmpty() && stopped.all { it.isWatched } -> out += SpecElement(Role.Cause,
             text = if (stopped.size == 1) "The job runs outside Bench, so Bench cannot restart it." else "They run outside Bench, so Bench cannot restart them.", fact = "cause")
         failing -> {}
+        waiting -> out += SpecElement(Role.Cause, text = waitingCause(u), fact = "cause", tone = Tone.WaitingOn,
+            act = if (u.waiting_on.firstOrNull()?.ref.isNullOrBlank()) Act.None else Act.OpenUnit, target = u.waiting_on.firstOrNull()?.ref.orEmpty())
         u.purpose.isNotBlank() -> out += SpecElement(Role.Cause, text = u.purpose.trim(), fact = "purpose")
     }
 
@@ -170,9 +163,11 @@ fun systemSpec(s: SystemState): Spec {
                 detail = if (u.isPaused) "Not checked while paused" else "", target = p.name, act = Act.OpenCheck)
         }
         if (checks.isEmpty()) out += SpecElement(Role.Empty, text = "No checks yet", fact = "checks:none", group = "health", tone = Tone.Muted)
-        u.parts.sortedBy { if (it.isDown) 0 else 1 }.forEach { p ->
-            out += SpecElement(Role.Job, text = p.label, fact = "job:${p.name}", tone = if (p.isDown) Tone.Bad else if (p.isUp) Tone.Good else Tone.Muted,
-                group = "health", target = p.name, act = Act.OpenJob)
+        // A job's chip says its name; where it stands ("Last ran 3m ago, ended well", "Failed
+        // (exit 3)") is its detail, read in its sheet and by a screen reader.
+        u.parts.sortedBy { if (partTone(it) == Tone.Bad) 0 else 1 }.forEach { p ->
+            out += SpecElement(Role.Job, text = p.label, fact = "job:${p.name}", detail = if (u.isPaused) "" else partStatus(p, s.now),
+                tone = if (u.isPaused) Tone.Muted else partTone(p), group = "health", target = p.name, act = Act.OpenJob)
         }
 
         // Four tiles, each its own screen.
@@ -222,16 +217,37 @@ fun checkFor(job: LabPart, u: LabUnit): LabPromise? {
 }
 
 /** A job's sheet, as rows of a label and a value. */
-fun jobFacts(job: LabPart, u: LabUnit, now: Long): List<Pair<String, String>> = buildList {
+fun jobFacts(job: LabPart, u: LabUnit, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<Pair<String, String>> = buildList {
     checkFor(job, u)?.let { add("Its check" to checkSeen(it, u, now)) }
-    add("Run by" to if (job.isWatched) "Something outside Bench" else "Bench")
-    add("Restart" to if (job.isWatched) "Not from Bench yet" else "Bench restarts it")
+    val st = job.state
+    when {
+        job.isAgent -> {
+            add("Run by" to "Bench, as a conversation")
+            if (job.wake.isNullOrBlank() && !job.isHeld && !u.isPaused) st?.next_run?.let { dayTimeWords(it, now, zone) }?.takeIf { it.isNotBlank() }?.let { add("Next run" to it.replaceFirstChar { c -> c.uppercase() }) }
+        }
+        job.isOneOff -> {
+            add("Run by" to "Bench")
+            (st?.ended_at ?: st?.started_at)?.let { dayTimeWords(it, now, zone) }?.takeIf { it.isNotBlank() }?.let {
+                add((if (st?.ended_at != null) "Ended" else "Started") to it.replaceFirstChar { c -> c.uppercase() })
+            }
+        }
+        else -> {
+            add("Run by" to if (job.isWatched) "Something outside Bench" else "Bench")
+            add("Restart" to if (job.isWatched) "Not from Bench yet" else "Bench restarts it")
+        }
+    }
     if (job.spendsMoney) add("Money" to "Spends money")
 }
 
-fun jobNote(job: LabPart): String = if (job.isWatched)
-    "Bench watches this job and tells you when it stops. It can run the job itself once you move it into Bench; then it restarts it when it stops."
-else "Bench runs this job and restarts it when it stops."
+fun jobNote(job: LabPart): String = when {
+    job.isAgent -> "Bench starts each run as a conversation, from its notes, checks and recent history, and never starts one while the last is still going."
+    job.isOneOff -> "Bench runs this job once, to the end. It runs again when its file changes or you ask."
+    job.isWatched -> "Bench watches this job and tells you when it stops. It can run the job itself once you move it into Bench; then it restarts it when it stops."
+    else -> "Bench runs this job and restarts it when it stops."
+}
+
+/** The end of a failed one-off's output, for its sheet: behind a tap, the only place it is shown. */
+fun jobTail(job: LabPart): String? = job.state?.tail?.trimEnd()?.takeIf { job.isFailed && it.isNotBlank() }
 
 /** A check's sheet. */
 fun checkFacts(p: LabPromise, u: LabUnit, now: Long): List<Pair<String, String>> = buildList {
