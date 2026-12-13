@@ -34,7 +34,7 @@ struct LabHomeView: View {
                         needs(spec)
                         apps(spec)
                         grid(spec, section: "section:automations", group: "automations", id: "home.automations")
-                        grid(spec, section: "section:notlive", group: "notlive", id: nil)
+                        if let line = spec.element("notlive:line") { MoreLink(element: line) { act(target: line.target) } }
                         grid(spec, section: "section:code", group: "code", id: nil)
                     }
                     .padding(.top, Space.xxl + Space.lg)
@@ -126,6 +126,7 @@ struct LabHomeView: View {
                     NeedsCard(element: e, actions: s.items("needs:\(e.id)")) { act(target: $0) }
                         .uiCheck("home.needs", text: e.text)
                 }
+                if let more = s.element("needs:more") { MoreLink(element: more) { act(target: more.target) } }
             }
         }
     }
@@ -140,7 +141,10 @@ struct LabHomeView: View {
                 Grid(horizontalSpacing: Space.lg, verticalSpacing: Space.lg) {
                     ForEach(Array(chunks(tiles, 4).enumerated()), id: \.offset) { _, row in
                         GridRow {
-                            ForEach(row) { e in AppCard(element: e) { act(target: e.target) } }
+                            ForEach(row) { e in
+                                if e.id == "apps:all" { AllAppsCard(element: e) { act(target: e.target) } }
+                                else { AppCard(element: e) { act(target: e.target) } }
+                            }
                             ForEach(0..<(4 - row.count), id: \.self) { _ in Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
                         }
                     }
@@ -164,7 +168,7 @@ struct LabHomeView: View {
                     ForEach(Array(chunks(cards, 3).enumerated()), id: \.offset) { _, row in
                         GridRow {
                             ForEach(row) { e in
-                                if e.id == "code:all" {
+                                if e.id == "code:all" || e.id == "autos:all" {
                                     AllCodeCard(element: e) { act(target: e.target) }
                                 } else {
                                     AutomationCard(element: e, onOpen: { act(target: e.target) },
@@ -259,7 +263,7 @@ func homeInput(store: BenchStore, lab: LabStore, now: Date) -> HomeInput {
     let projects = store.projects.map { p in homeProject(p, store: store, lab: lab) }
     return HomeInput(units: lab.units, gate: lab.approvals, asks: asks, projects: projects,
                      choice: startChoice(providers: store.providers, defaults: store.defaults, picked: nil),
-                     loaded: lab.loaded, failed: lab.error, now: now)
+                     loaded: lab.loaded, failed: lab.error, now: now, pins: lab.pins, appOpened: AppOpened.all())
 }
 
 /// A codebase as Home weighs it: its open changes, the conversations working in it now, when
@@ -338,7 +342,7 @@ struct NeedsCard: View {
 }
 
 /// An App on Home: a 48pt icon, its name and what it belongs to.
-private struct AppCard: View {
+struct AppCard: View {
     @Environment(\.theme) private var theme
     let element: SpecElement
     let open: () -> Void
@@ -440,7 +444,7 @@ struct AllCodeCard: View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    LabGlyph(glyph: .code)
+                    LabGlyph(glyph: element.glyph ?? .code)
                     Spacer()
                     Image(systemName: "chevron.right").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.muted)
                 }
@@ -451,6 +455,51 @@ struct AllCodeCard: View {
             }
             .frame(maxWidth: .infinity, minHeight: LabSize.card - Space.xl * 2, alignment: .topLeading)
             .labSurface(interactive: true, padding: Space.lg + Space.half)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(element.text)
+    }
+}
+
+/// The last App card: "All Apps · 12", the size of an App card.
+struct AllAppsCard: View {
+    @Environment(\.theme) private var theme
+    let element: SpecElement
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Space.md + Space.half) {
+                Image(systemName: "square.grid.2x2").font(.bench(TypeScale.xl, .regular)).foregroundStyle(theme.colors.muted)
+                    .frame(width: LabSize.appIcon, height: LabSize.appIcon)
+                    .background(theme.colors.fill(0.06), in: RoundedRectangle(cornerRadius: theme.radius, style: .continuous))
+                Text(element.text).font(.bench(TypeScale.md, element.type.weight)).foregroundStyle(theme.colors.text).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.muted)
+            }
+            .labSurface(interactive: true, padding: Space.md + Space.half)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(element.text)
+    }
+}
+
+/// A quiet line that opens a full view: "2 more need you", "3 not live yet".
+struct MoreLink: View {
+    @Environment(\.theme) private var theme
+    let element: SpecElement
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Space.sm) {
+                if let g = element.glyph { LabGlyph(glyph: g, size: LabSize.glyphSmall) }
+                Text(element.text).font(.bench(TypeScale.md, element.type.weight))
+                Image(systemName: "chevron.right").font(.bench(TypeScale.xs, .medium))
+            }
+            .foregroundStyle(element.tone == .muted ? theme.colors.muted : theme.colors.accent)
+            .padding(.vertical, Space.xs)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

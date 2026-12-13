@@ -8,6 +8,8 @@ import Foundation
 /// and a one-off that failed with exit code 3.
 enum LabPreviewStates {
     static var on = false
+    /// Pinned to Home in the made-up lab (the phone's Preview.kt pins the same).
+    static var pins = ["unit:melee-farm", "unit:wallet", "project:moments"]
     static let waiter = "hyperliquid-trader"
 
     private static func ago(_ minutes: Double) -> String { LabDate.iso(Date().addingTimeInterval(-minutes * 60)) }
@@ -73,8 +75,39 @@ enum LabPreviewStates {
                    [check("round", "A round ran in the last 2 hours", "kept", 60 * 9)], [part("round", "Round", "up", every: "1h")]),
             system("delphi-agent", "Delphi agent", "Work", "Answers forecasting questions.", "unknown", nil, [], [], stage: "draft"),
             fx, stitch, portal, board, app, vault, kb,
-        ]
+        ] + more()
         return list.map(overlay)
+    }
+
+    /// More of everything than Home shows (Design-brief.md, "One rule for every section"):
+    /// two more failing automations, one ready to go live, quiet ones and twelve Apps in all.
+    private static func more() -> [LabUnit] {
+        func ok(_ slug: String, _ name: String, _ area: String, _ purpose: String, _ text: String, _ minutes: Double) -> LabUnit {
+            system(slug, name, area, purpose, "kept", LabPulse(state: "ok", text: text, at: ago(minutes)),
+                   [check("ran", "\(text) in the last day", "kept", 60)], [part("run", "Run", "up", every: "1h")])
+        }
+        func bad(_ slug: String, _ name: String, _ area: String, _ purpose: String, _ says: String, _ minutes: Double) -> LabUnit {
+            system(slug, name, area, purpose, "broken", LabPulse(state: "failing", text: "Nothing new", at: ago(minutes), promise: says),
+                   [check("fresh", says, "broken", minutes)], [part("run", "Run", "down")])
+        }
+        func app(_ slug: String, _ name: String, owner: String = "") -> LabUnit {
+            var a = LabUnit(); a.id = slug; a.slug = slug; a.name = name; a.kind = "app"; a.owner = owner; a.state = "kept"; return a
+        }
+        let ready = system("gas-station", "Gas station", "Money", "Keeps the trading wallets topped up with gas.", "unknown", nil,
+                           [check("gas", "Every wallet holds gas for a day", "unknown", 10)], [part("topup", "Top-up", "down", every: "30m")], stage: "draft")
+        let recorder = system("multichain-recorder", "Multichain recorder", "Lab", "Records fills across chains.", "unknown", nil, [], [], stage: "draft")
+        return [
+            bad("caller-watcher", "Caller watcher", "Lab", "Watches public callers and grades their picks.", "The callers feed wrote in the last hour", 60 * 5),
+            bad("price-feed", "Price feed", "Money", "Keeps the reference prices fresh.", "Prices were fetched in the last 10 minutes", 60 * 2),
+            ok("job-hunter", "Job hunter", "Work", "Reads the job sources every 3 hours and keeps the best openings.", "Hunter ran", 19),
+            ok("night-digest", "Night digest", "Lab", "Writes what happened overnight.", "Digest written", 60 * 9),
+            ok("inbox-sorter", "Inbox sorter", "Work", "Sorts the mail into what needs an answer.", "Mail sorted", 40),
+            ok("fills-reconciler", "Fills reconciler", "Money", "Matches every fill to its order.", "Fills matched", 6),
+            ready, recorder,
+            app("job-tracker", "Job tracker", owner: "job-hunter"), app("wallet", "Wallet"), app("fills-viewer", "Fills viewer", owner: "fills-reconciler"),
+            app("digest-reader", "Digest reader", owner: "night-digest"), app("postcards", "Postcards"), app("research-notes", "Research notes"),
+            app("price-board", "Price board", owner: "price-feed"), app("caller-board", "Caller board", owner: "caller-watcher"),
+        ]
     }
 
     /// Made-up code, as Joshua's server has it: many projects, a few of them busy (the phone's

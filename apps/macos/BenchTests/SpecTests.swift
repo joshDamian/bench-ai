@@ -226,7 +226,7 @@ final class HomeSpecTests: XCTestCase {
         XCTAssertEqual(spec.elements.filter { $0.type == .title }.map(\.id).count, 1, "\(label): one page title")
 
         // R5: every essential, in every state.
-        for id in ["date", "greeting", "search", "settings", "composer", "section:apps", "section:automations", "section:notlive", "section:code"] {
+        for id in ["date", "greeting", "search", "settings", "composer", "section:apps", "section:automations", "section:code"] {
             XCTAssertNotNil(spec.element(id), "\(label): no \(id)")
         }
         XCTAssertEqual(spec.element("greeting")?.ui, "home.header")
@@ -248,14 +248,22 @@ final class HomeSpecTests: XCTestCase {
         } else {
             XCTAssertNil(spec.element("need:meme"), "\(label): nothing about it needs you")
         }
-        XCTAssertEqual(spec.element("section:needs") != nil, failing || gate || ask, "\(label): Needs you only when something does")
-        XCTAssertEqual(spec.all(.needs).count, (failing ? 1 : 0) + (gate ? 1 : 0) + (ask ? 1 : 0), "\(label): one card per problem")
+        // Not live, with its jobs and checks written, it waits only for the person: it needs them.
+        XCTAssertEqual(spec.element("section:needs") != nil, failing || gate || ask || !live, "\(label): Needs you only when something does")
+        XCTAssertEqual(spec.all(.needs).count, (failing ? 1 : 0) + (gate ? 1 : 0) + (ask ? 1 : 0) + (live ? 0 : 1), "\(label): one card per problem")
+        if !live {
+            XCTAssertEqual(spec.element("ready:meme")?.text, "Meme hunter is ready to go live", label)
+            XCTAssertEqual(spec.items("needs:ready:meme").map(\.text), ["Set it up"], label)
+        }
         for n in spec.all(.needs) { XCTAssertEqual(n.ui, "home.needs"); XCTAssertFalse(spec.items("needs:\(n.id)").isEmpty, "\(label): \(n.id) has its actions") }
         // Every automation by area; not live ones apart; apps; code and knowledge.
-        XCTAssertEqual(spec.element(live ? "auto:meme" : "draft:meme") != nil, true, "\(label): the automation is listed")
-        XCTAssertNil(spec.element(live ? "draft:meme" : "auto:meme"))
+        XCTAssertEqual(spec.element(live ? "auto:meme" : "ready:meme") != nil, true, "\(label): the automation is listed")
+        XCTAssertNil(spec.element("draft:meme"), "\(label): no not-live cards on Home")
+        if !live { XCTAssertNil(spec.element("auto:meme")) }
         if full {
-            for id in ["auto:book", "app:board", "app:vault", "draft:gap", "knowledge:kb"] { XCTAssertNotNil(spec.element(id), "\(label): \(id)") }
+            for id in ["auto:book", "app:board", "app:vault", "notlive:line", "knowledge:kb", "apps:all"] { XCTAssertNotNil(spec.element(id), "\(label): \(id)") }
+            XCTAssertEqual(spec.element("notlive:line")?.text, "1 not live yet", label)
+            XCTAssertEqual(spec.element("notlive:line")?.target, "all:automations?state=notlive", label)
             XCTAssertEqual(spec.element("app:board")?.secondary, ["Book keeper"], "an App says what it belongs to")
             XCTAssertEqual(spec.element("auto:book")?.badge, "Scanner ran 3m ago")
         }
@@ -326,6 +334,142 @@ final class HomeSpecTests: XCTestCase {
             XCTAssertEqual(spec.element("start")?.tone, .muted)
         }
         XCTAssertEqual(spec.element("loading") != nil, !loaded)
+    }
+
+    /// The one rule for every section (Design-brief.md): limits, busiest first, pinned on top,
+    /// "All … · N" last, over health × live × paused × gate × ask × code × pinned × many.
+    func testEveryHomeSelectionHoldsTheRule() {
+        var states = 0
+        for health in Fixture.Health.allCases {
+            for live in [true, false] {
+                for paused in [false, true] {
+                    for gate in [false, true] {
+                        for ask in [false, true] {
+                            for code in Fixture.Code.allCases {
+                                for pinned in [false, true] {
+                                    for many in [false, true] {
+                                        states += 1
+                                        select(health: health, live: live, paused: paused, gate: gate, ask: ask, code: code, pinned: pinned, many: many)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(states, 4 * 2 * 2 * 2 * 2 * 4 * 2 * 2)
+    }
+
+    private func select(health: Fixture.Health, live: Bool, paused: Bool, gate: Bool, ask: Bool, code: Fixture.Code, pinned: Bool, many: Bool) {
+        let label = "\(health) live=\(live) paused=\(paused) gate=\(gate) ask=\(ask) code=\(code) pinned=\(pinned) many=\(many)"
+        let subject = Fixture.unit("Meme hunter", slug: "meme", health: health, live: live, paused: paused)
+        var units = [subject] + Fixture.others()
+        if many {
+            for i in 0..<10 { units.append(Fixture.unit("Quiet \(i)", slug: "quiet\(i)", health: .ok, area: i % 2 == 0 ? "Work" : "Play")) }
+            for i in 0..<2 { units.append(Fixture.unit("Stuck \(i)", slug: "stuck\(i)", health: .failing)) }
+            for i in 0..<2 { units.append(Fixture.unit("Ready \(i)", slug: "ready\(i)", health: .unknown, live: false, area: "Play")) }
+            for i in 0..<3 {
+                var d = Fixture.unit("Idea \(i)", slug: "idea\(i)", health: .unknown, live: false, area: "Work")
+                d.parts = []
+                units.append(d)
+            }
+            for i in 0..<12 {
+                var a = LabUnit(); a.id = "app\(i)"; a.slug = a.id; a.name = "App \(i)"; a.kind = "app"; a.state = "kept"
+                units.append(a)
+            }
+        }
+        let pins = pinned ? ["unit:quiet9", "unit:app11", "unit:book", "project:q2"] : []
+        var gates: [LabApproval] = []
+        if gate {
+            var a = LabApproval()
+            a.id = 7; a.unitId = subject.id; a.unitName = subject.name; a.action = "restart"; a.part = "stream"; a.actorKind = "agent"; a.at = ago(5)
+            gates = [a]
+        }
+        let asks = ask ? [HomeAsk(id: "s1", title: "Why is the launch stream silent?", unitName: subject.name, unitRef: subject.ref, at: ago(4))] : []
+        // Book keeper's App was opened here a minute ago: it comes first among the unpinned.
+        let spec = HomeSpec.of(HomeInput(units: units, gate: gates, asks: asks, projects: Fixture.code(code), choice: Fixture.choice(.ready),
+                                         now: now, pins: pins, appOpened: ["board": now.timeIntervalSince1970 - 60]))
+        let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
+        XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
+        XCTAssertEqual(spec.elements.filter { $0.type == .title }.count, 1, label)
+        XCTAssertEqual(spec.primary.map(\.text), ["Start"], label)
+
+        let live_ = units.filter { !$0.isArchived }
+        let autos = live_.filter { $0.kind == "system" && !$0.isDraft }
+        let apps = live_.filter { $0.isApp && !$0.isDraft }
+
+        // Needs you: at most three cards, then "N more need you".
+        let cards = spec.all(.needs)
+        let total = live_.filter { $0.kind == "system" && !$0.isDraft && !$0.isPaused && autoHealth($0) == .failing }.count
+            + (gate ? 1 : 0) + (ask ? 1 : 0) + live_.filter(HomeSpec.readyToGoLive).count
+        XCTAssertEqual(cards.count, min(total, 3), label)
+        if total > 3 {
+            XCTAssertEqual(spec.element("needs:more")?.text, total - 3 == 1 ? "1 more needs you" : "\(total - 3) more need you", label)
+            XCTAssertEqual(spec.element("needs:more")?.target, "all:needs", label)
+            XCTAssertEqual(HomeSpec.of(HomeInput(units: units, gate: gates, asks: asks, choice: Fixture.choice(.ready), now: now), full: true).all(.needs).count, total,
+                           "\(label): the full view has every card")
+        } else {
+            XCTAssertNil(spec.element("needs:more"), label)
+        }
+        // Apps: pinned first, then at most eight, then "All Apps · N" last.
+        let tiles = spec.items("apps").filter { $0.role == .tile }
+        let pinnedApps = pinned && many ? 1 : 0
+        XCTAssertEqual(tiles.count, min(apps.count - pinnedApps, 8) + pinnedApps, label)
+        if pinnedApps == 1 { XCTAssertEqual(tiles.first?.id, "app:app11", "\(label): the pinned App first") }
+        else { XCTAssertEqual(tiles.first?.id, "app:board", "\(label): the App opened last comes first") }
+        XCTAssertEqual(spec.items("apps").last?.id, "apps:all", label)
+        XCTAssertEqual(spec.element("apps:all")?.text, "All Apps · \(apps.count)", label)
+        // Paused Apps last among the unpinned (none in this fixture is paused, so: none before a running one).
+        // Automations: pinned first, then failing, waiting, the most recently active; at most six.
+        let rows = spec.items("automations").filter { $0.role == .row }
+        let pinnedAutos = pinned ? (many ? 2 : 1) : 0
+        XCTAssertEqual(rows.count, min(autos.count - pinnedAutos, 6) + pinnedAutos, label)
+        if pinned {
+            XCTAssertEqual(rows.first?.id, many ? "auto:quiet9" : "auto:book", "\(label): the first pin first")
+            if many { XCTAssertEqual(rows.dropFirst().first?.id, "auto:book", label) }
+        }
+        let order = rows.dropFirst(pinnedAutos).compactMap { r in autos.first { "auto:\($0.ref)" == r.id } }
+        let rank: (LabUnit) -> Int = { u in switch autoHealth(u) { case .failing: 0; case .waiting: 1; case .paused: 3; default: 2 } }
+        XCTAssertEqual(order.map(rank), order.map(rank).sorted(), "\(label): failing, waiting, the rest, paused")
+        XCTAssertEqual(spec.items("automations").last?.id, "autos:all", label)
+        XCTAssertEqual(spec.element("autos:all")?.text, "All automations · \(autos.count)", label)
+        // Not live yet: one line, never cards.
+        let quietDrafts = live_.filter { $0.isDraft && $0.kind != "app" && !HomeSpec.readyToGoLive($0) }.count
+        XCTAssertEqual(spec.element("notlive:line")?.text, quietDrafts == 0 ? nil : "\(quietDrafts) not live yet", label)
+        XCTAssertFalse(spec.elements.contains { $0.id.hasPrefix("draft:") }, label)
+        // Code: the pinned project first, even when it is quiet.
+        let code_ = spec.items("code").filter { $0.id.hasPrefix("project:") }
+        if pinned && code != .none { XCTAssertEqual(code_.first?.id, "project:q2", "\(label): the pinned project first") }
+        if !pinned && code == .quiet { XCTAssertTrue(code_.isEmpty, label) }
+        XCTAssertEqual(code_.count <= 6 + (pinned && code != .none ? 1 : 0), true, label)
+    }
+
+    func testAutomationsFiltersByAreaAndState() {
+        var units = [Fixture.unit("Meme hunter", slug: "meme", health: .failing), Fixture.unit("Job hunter", slug: "job", health: .ok, area: "Work"),
+                     Fixture.unit("Paused one", slug: "p", health: .ok, paused: true)]
+        var draft = Fixture.unit("Gap scanner", slug: "gap", health: .unknown, live: false, area: "Work")
+        draft.parts = []
+        units.append(draft)
+        let all = AutomationsSpec.of(units: units, area: nil, state: .any, now: now)
+        XCTAssertEqual(all.items("list").filter { $0.role == .section }.map(\.text), ["Money", "Work"])
+        XCTAssertEqual(all.items("area:Work").map(\.id), ["auto:job", "draft:gap"])
+        XCTAssertEqual(all.items("chips:state").map(\.text), ["Any state", "Failing", "Waiting", "Passing", "Paused", "Not live yet"])
+        XCTAssertEqual(all.items("chips:area").map(\.text), ["All areas", "Money", "Work"])
+        XCTAssertEqual(AutomationsSpec.of(units: units, area: nil, state: .notLive, now: now).elements.filter { $0.role == .row }.map(\.id), ["draft:gap"])
+        XCTAssertEqual(AutomationsSpec.of(units: units, area: nil, state: .failing, now: now).elements.filter { $0.role == .row }.map(\.id), ["auto:meme"])
+        XCTAssertEqual(AutomationsSpec.of(units: units, area: "Money", state: .paused, now: now).elements.filter { $0.role == .row }.map(\.id), ["auto:p"])
+        XCTAssertNotNil(AutomationsSpec.of(units: units, area: "Work", state: .failing, now: now).element("none"))
+        for f in AutoFilter.allCases {
+            let s = AutomationsSpec.of(units: units, area: nil, state: f, now: now)
+            XCTAssertTrue(SpecRules.defects(s).isEmpty, SpecRules.defects(s).joined(separator: "; "))
+        }
+    }
+
+    func testPinsReadFromTheServer() {
+        let d = #"{"pins":[{"kind":"project","id":"p1","at":"2026-12-13T10:00:00Z"},{"kind":"unit","id":"meme","at":"2026-12-12T10:00:00Z"}]}"#.data(using: .utf8)!
+        XCTAssertEqual(LabStore.pins(from: d), ["unit:meme", "project:p1"], "oldest pin first")
+        XCTAssertEqual(LabStore.pins(from: Data("not json".utf8)), [])
     }
 
     func testCodeActivityWords() {
@@ -818,7 +962,8 @@ final class NewStatesTests: XCTestCase {
         let units = [Fixture.unit("Alpha", slug: "alpha", health: .ok), Fixture.unit("Beta", slug: "beta", health: .waiting),
                      Fixture.unit("Gamma", slug: "gamma", health: .failing), Fixture.unit("Delta", slug: "delta", health: .unknown)]
         let spec = HomeSpec.of(HomeInput(units: units, choice: Fixture.choice(.ready), now: now))
-        XCTAssertEqual(spec.items("automations").filter { $0.role == .row }.map(\.text), ["Gamma", "Beta", "Delta", "Alpha"])
+        // Failing, waiting, then the most recently active (Alpha's pulse is 3m old, Delta has none).
+        XCTAssertEqual(spec.items("automations").filter { $0.role == .row }.map(\.text), ["Gamma", "Beta", "Alpha", "Delta"])
         XCTAssertEqual(spec.all(.needs).map(\.id), ["need:gamma"])
     }
 

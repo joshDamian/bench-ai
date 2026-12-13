@@ -190,6 +190,7 @@ struct LabUnitView: View {
                         .uiCheck("system.primary", text: p.text)
                 }
                 Menu {
+                    if let u = unit { PinButton(lab: lab, kind: "unit", id: u.id); Divider() }
                     ForEach(s.all(.menuItem)) { m in
                         Button(m.text, role: m.tone == .bad ? .destructive : nil) { tap(m.target) }
                     }

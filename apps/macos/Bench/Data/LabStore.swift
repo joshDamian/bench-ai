@@ -25,6 +25,39 @@ final class LabStore {
 
     private var inFlight = false
 
+    /// Pinned to Home, oldest pin first: "unit:<id>" and "project:<id>". Kept on the server, so
+    /// the phone and the Mac show the same; a server without pins (404) has none.
+    var pins: [String] = []
+
+    func isPinned(_ key: String) -> Bool { pins.contains(key) }
+
+    /// "Pin to Home" / "Unpin from Home". `kind` is "unit" or "project".
+    func setPinned(kind: String, id: String, _ on: Bool) async throws {
+        let key = "\(kind):\(id)"
+        #if DEBUG
+        if LabPreviewStates.on { pins = on ? pins.filter { $0 != key } + [key] : pins.filter { $0 != key }; LabPreviewStates.pins = pins; return }
+        #endif
+        let d = try await api.call("/api/v1/pins", method: "POST", body: ["kind": kind, "id": id, "pinned": on])
+        pins = Self.pins(from: d)
+    }
+
+    /// The pin list in the server's answer, oldest first.
+    nonisolated static func pins(from data: Data) -> [String] {
+        guard let v = try? JSONDecoder().decode(JSONValue.self, from: data), case .array(let list)? = v["pins"] else { return [] }
+        return list.compactMap { p -> (String, String)? in
+            guard let kind = p["kind"].string, let id = p["id"].string else { return nil }
+            return ("\(kind):\(id)", p["at"].string ?? "")
+        }
+        .sorted { $0.1 < $1.1 }
+        .map(\.0)
+    }
+
+    private func readPins() async {
+        do { pins = Self.pins(from: try await api.call("/api/v1/pins")) }
+        catch let e as BenchError where e.status == 404 { pins = [] }
+        catch {}
+    }
+
     init(api: BenchAPI) {
         self.api = api
     }
@@ -71,7 +104,7 @@ final class LabStore {
     func load(quiet: Bool = false) async {
         if inFlight { return }
         #if DEBUG
-        if LabPreviewStates.on { units = LabPreviewStates.lab(); loaded = true; error = nil; lastLoaded = Date(); return }
+        if LabPreviewStates.on { units = LabPreviewStates.lab(); pins = LabPreviewStates.pins; loaded = true; error = nil; lastLoaded = Date(); return }
         #endif
         inFlight = true
         if !quiet { loading = true }
@@ -96,6 +129,7 @@ final class LabStore {
         // failure here keeps what was there.
         if let a = try? await asked { approvals = a.sorted { $0.id < $1.id } }
         if let w = try? await machines { workers = w }
+        await readPins()
     }
 
     /// One Unit, whole: the page's read, which carries the manifest the list leaves out.

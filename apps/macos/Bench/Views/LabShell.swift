@@ -27,6 +27,9 @@ extension AppModel {
         }
         if id == Place.lab.rawValue { return [CrumbStep(title: "Home")] }
         if id == "projects" { return [home, CrumbStep(title: "All code")] }
+        if id == "all:needs" { return [home, CrumbStep(title: "Needs you")] }
+        if id == "all:apps" { return [home, CrumbStep(title: "Apps")] }
+        if id.hasPrefix("all:automations") { return [home, CrumbStep(title: "Automations")] }
         if id == "archived" { return [home, CrumbStep(title: "Archived")] }
         if let p = Place(rawValue: id) { return [home, CrumbStep(title: p.title)] }
         if id.hasPrefix("conversations:") {
@@ -95,6 +98,15 @@ struct LabTopBar: View {
             crumb.padding(.leading, Space.xs)
             Spacer(minLength: Space.md)
             if model.selection?.hasPrefix("app:") == true {
+                if let lab = model.lab, let u = lab.find(String((model.selection ?? "").dropFirst(4))) {
+                    Menu { PinButton(lab: lab, kind: "unit", id: u.id) } label: {
+                        Image(systemName: "ellipsis").font(.bench(TypeScale.md, .medium))
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .tint(theme.colors.text)
+                    .frame(width: LabSize.chip, height: LabSize.chip)
+                    .help("Pin to Home")
+                }
                 barButton("arrow.clockwise", help: "Reload (⌘R)", enabled: true) { model.appReload += 1 }
                     .keyboardShortcut("r", modifiers: .command)
                 Button { model.appBrowser += 1 } label: {

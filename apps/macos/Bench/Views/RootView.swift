@@ -114,8 +114,13 @@ struct MainView: View {
             LabAppFrameView(lab: lab, ref: String(id.dropFirst("app:".count)),
                             onOpen: { model.goLab($0) }, onBack: { model.go(Place.lab.rawValue) })
                 .id(id)
+                // Home orders Apps by when this Mac last opened them.
+                .onAppear { AppOpened.record(lab.find(String(id.dropFirst("app:".count)))?.id ?? String(id.dropFirst("app:".count))) }
         } else if model.selection == "archived", let lab = model.lab {
             ArchivedView(lab: lab)
+        } else if let id = model.selection, id.hasPrefix("all:"), let lab = model.lab {
+            HomeAllView(store: store, lab: lab, place: id, onOpen: { model.goLab($0) })
+                .id(id)
         } else if model.selection == "projects", let lab = model.lab {
             AllProjectsView(store: store, lab: lab)
         } else if let id = model.selection, let place = Place(rawValue: id), place == .schedules {
@@ -374,18 +379,27 @@ enum DebugLinks {
             model.debugModelMenu = item("menu") == "model"
             if item("start") == "1" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.homeStartRequest += 1 } }
         case "wheel":
-            // A scroll wheel turn at a point of the window (points, top-left origin), sent to the
-            // view under it: shows what scrolls there (the model menu, not the page behind it).
+            // A scroll wheel turn at a point of the window (points, top-left origin), given to the
+            // innermost scroll view under it, as the wheel would: shows what scrolls there (the
+            // model menu's list, not the page behind it).
             let x = Double(item("x") ?? "") ?? 640, y = Double(item("y") ?? "") ?? 400
             let dy = Int32(item("dy") ?? "") ?? -600
-            guard let win = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) ?? NSApp.mainWindow,
-                  let frame = win.contentView?.superview ?? win.contentView else { return }
-            let point = NSPoint(x: x, y: frame.bounds.height - y)
-            guard let target = frame.hitTest(point) else { return }
-            for _ in 0..<12 {
-                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy / 12, wheel2: 0, wheel3: 0),
-                      let e = NSEvent(cgEvent: cg) else { return }
-                target.scrollWheel(with: e)
+            DispatchQueue.main.async {
+                guard let win = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) ?? NSApp.mainWindow,
+                      let root = win.contentView else { return }
+                let point = NSPoint(x: x, y: root.bounds.height - y)
+                func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
+                let under = scrolls(root).filter { !$0.isHidden && $0.convert($0.bounds, to: nil).contains(point) }
+                // The innermost: the one with the most scroll views around it.
+                guard let target = under.max(by: { a, b in
+                    func depth(_ v: NSView) -> Int { var n = 0, s = v.superview; while let p = s { if p is NSScrollView { n += 1 }; s = p.superview }; return n }
+                    return depth(a) < depth(b)
+                }) else { return }
+                for _ in 0..<12 {
+                    guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy / 12, wheel2: 0, wheel3: 0),
+                          let e = NSEvent(cgEvent: cg) else { return }
+                    target.scrollWheel(with: e)
+                }
             }
         case "search":
             model.showQuickOpen = item("open") != "0"
