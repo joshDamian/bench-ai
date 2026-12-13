@@ -89,7 +89,7 @@ func (m *UnitMatch) empty() bool {
 // UnitPart is one runnable thing in a Unit.
 type UnitPart struct {
 	Name, Kind, Says, Run, Listen, Every, Cron, Restart, On, Prompt, Spends, Timeout, TakeoverAfter string
-	MoveAfter                                                                                       string
+	MoveAfter, Model, Wake                                                                          string
 	Needs                                                                                           []string
 	Match                                                                                           *UnitMatch
 }
@@ -270,7 +270,7 @@ func partFrom(name string, o *Obj) *UnitPart {
 	p := &UnitPart{Name: name, Kind: o.Str("kind"), Says: o.Str("says"), Run: o.Str("run"), Listen: o.Str("listen"), Every: o.Str("every"),
 		Cron: o.Str("cron"), Restart: o.Str("restart"), On: o.Str("on"), Prompt: o.Str("prompt"), Spends: o.Str("spends"),
 		Timeout: o.Str("timeout"), TakeoverAfter: o.Str("takeover_after"), Needs: objStrings(o, "needs"),
-		MoveAfter: o.Str("move_after")}
+		MoveAfter: o.Str("move_after"), Model: o.Str("model"), Wake: o.Str("wake")}
 	if m := o.ObjAt("match"); m != nil {
 		p.Match = &UnitMatch{Process: m.Str("process"), Cwd: m.Str("cwd"), Cron: m.Str("cron"), Systemd: m.Str("systemd")}
 	}
@@ -455,6 +455,7 @@ func validatePart(pl *problemList, at string, p *UnitPart) {
 		}
 	case "agent":
 		need("prompt", p.Prompt)
+		validateAgentPart(pl, at, p)
 	case "observed":
 		if p.Match.empty() {
 			pl.errorf(at+".match", "an observed part says how to find it: process, cron or systemd")

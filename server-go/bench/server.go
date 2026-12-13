@@ -1780,6 +1780,11 @@ func (s *Server) labRoutes() {
 		}
 		return lab.Takeover(c.params[0], q(c, "project"), c.params[1], req, ctxtActor(c))
 	})
+	// Undo a takeover: the saved cron lines (or systemd units) back, the part Bench started
+	// stopped, and the part observed again in the manifest, in one step through the gate.
+	s.route("POST", "/api/v1/units/:id/parts/:name/takeover/undo", func(c *ctxt) (any, error) {
+		return lab.UndoTakeover(c.params[0], q(c, "project"), c.params[1], ctxtActor(c))
+	})
 	// The person answers an approval. An agent cannot: there is no tool for this and the
 	// handler refuses a caller that is not the person.
 	s.route("GET", "/api/v1/approvals", func(c *ctxt) (any, error) {

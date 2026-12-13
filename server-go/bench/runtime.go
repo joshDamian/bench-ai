@@ -1511,6 +1511,11 @@ func (r *Runtime) beforeTool(sid string, in *Obj) *Obj {
 			return O("hookSpecificOutput", O("hookEventName", "PreToolUse", "permissionDecision", "ask", "permissionDecisionReason", "Asks first: this share on the device"))
 		}
 	}
+	// A manifest changes only through the gate (lab_manifest_guard.go), in every permission mode.
+	if deny, why := manifestWriteDenied(in.Str("tool_name"), in.ObjAt("tool_input")); deny {
+		r.Notice(sid, "Stopped a direct write to a unit manifest: manifests change through unit_apply.")
+		return O("hookSpecificOutput", O("hookEventName", "PreToolUse", "permissionDecision", "deny", "permissionDecisionReason", why))
+	}
 	// The person's Never list: stopped here, before the tool runs, in every permission mode.
 	rule, value := r.Rules().Decide(in.Str("tool_name"), in.ObjAt("tool_input"))
 	// Asks first: put to the person even in a mode that would let it run.

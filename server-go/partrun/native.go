@@ -4,7 +4,8 @@ package partrun
 // (docs/SYSTEMS.md section 14a). Each part runs in its own process group. A service is started
 // again by its restart policy, with a wait that doubles from MinBackoff to MaxBackoff. A
 // schedule runs on `every` or `cron`, never two runs at once, and a run that takes longer than
-// its timeout is stopped. Output goes to one log file per part.
+// its timeout is stopped. A job runs once, to the end or its timeout, and is never started
+// again by the runner: it ends done (exit 0) or failed. Output goes to one log file per part.
 //
 // A pid file per part records what runs, so when Bench or the worker restarts, the next
 // Status takes the live process back instead of starting a second one. The file exists only
@@ -113,6 +114,8 @@ func (n *Native) Apply(ctx context.Context, s *Spec) State {
 	case "schedule":
 		n.saveLocked(p)
 		go n.scheduleLoop(name, p.gen, p.stop)
+	case "job":
+		n.startJobLocked(p)
 	default:
 		n.startLocked(p)
 	}
@@ -121,6 +124,14 @@ func (n *Native) Apply(ctx context.Context, s *Spec) State {
 
 // prepare reads the schedule's timing once, so a bad expression is said at Apply.
 func (n *Native) prepare(p *nativePart) string {
+	if p.spec.Kind == "job" {
+		// A job has no timeout unless it names one: the 7-day recorder must not be stopped
+		// after an hour.
+		if d, ok := ParseDuration(p.spec.Timeout); ok && d > 0 {
+			p.timeout = d
+		}
+		return ""
+	}
 	if p.spec.Kind != "schedule" {
 		return ""
 	}
@@ -214,12 +225,25 @@ func (n *Native) spawn(p *nativePart) (*exec.Cmd, error) {
 	if fi, err := os.Stat(logPath); err == nil && fi.Size() > maxLogSize {
 		os.Rename(logPath, logPath+".1")
 	}
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if p.spec.Kind == "job" {
+		// A job's log is its one run, so the last lines of a failure are that run's lines.
+		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	logf, err := os.OpenFile(logPath, flags, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	defer logf.Close() // the child holds its own copy
 	cmd := exec.Command("/bin/sh", "-c", p.spec.Run)
+	if p.spec.Kind == "job" {
+		// The job writes its own exit code to a file as it ends, so a job that ends while
+		// Bench or the worker is restarting still says how it ended.
+		exitPath := n.exitPath(p.spec.UnitName())
+		os.Remove(exitPath)
+		cmd = exec.Command("/bin/sh", "-c", `/bin/sh -c "$1"; c=$?; printf '%s' "$c" > "$2"; exit "$c"`,
+			"sh", p.spec.Run, exitPath)
+	}
 	cmd.Dir = p.spec.Root
 	env := os.Environ()
 	for _, k := range sortedKeys(p.spec.Env) {
@@ -267,11 +291,17 @@ func (n *Native) exited(name string, gen, pid, code int) {
 		return
 	}
 	p.pid, p.pgid = 0, 0
+	if code == -1 && p.spec.Kind == "job" {
+		// A job taken back after a restart is not this runner's child; its code is in its file.
+		if c, ok := n.readExit(name); ok {
+			code = c
+		}
+	}
 	c := code
 	p.lastExit = &c
 	p.exitAt = time.Now()
 	n.saveLocked(p)
-	if p.spec.Kind == "schedule" {
+	if p.spec.Kind == "schedule" || p.spec.Kind == "job" {
 		return
 	}
 	n.afterExitLocked(p, code)
@@ -435,6 +465,7 @@ func (n *Native) Stop(ctx context.Context, s *Spec) State {
 	n.init()
 	pgid := n.endLocked(s.UnitName())
 	n.mu.Unlock()
+	os.Remove(n.exitPath(s.UnitName()))
 	n.killGroup(pgid)
 	return st("down", "Stopped.", 0)
 }
@@ -470,6 +501,10 @@ func (n *Native) adoptLocked(s *Spec) *nativePart {
 	if f == nil {
 		return nil
 	}
+	if s.Kind == "job" && (f.Fingerprint != s.Fingerprint || f.Applied != s.Applied) {
+		// The record is of another run of the job; this one has not started.
+		return nil
+	}
 	n.seq++
 	p := &nativePart{spec: *s, stop: make(chan struct{}), lastExit: f.LastExit, adopted: true, gen: n.seq}
 	if err := n.prepare(p); err != "" {
@@ -485,6 +520,15 @@ func (n *Native) adoptLocked(s *Spec) *nativePart {
 	if alive(f.Pid, f.Pgid) {
 		p.pid, p.pgid = f.Pid, f.Pgid
 		go n.watch(name, p.gen, f.Pid, f.Pgid, p.stop)
+	} else if s.Kind == "job" {
+		// It ended while nothing watched it; its file says how, when it had time to write it.
+		if p.lastExit == nil && f.Pid != 0 {
+			c := -1
+			if code, ok := n.readExit(name); ok {
+				c = code
+			}
+			p.lastExit = &c
+		}
 	} else if s.Kind != "schedule" {
 		// It ended while nothing watched it; its exit code is not known.
 		n.afterExitLocked(p, -1)
@@ -517,6 +561,8 @@ func (n *Native) stateLocked(p *nativePart) State {
 	var out State
 	out.LastExit = p.lastExit
 	switch {
+	case p.spec.Kind == "job":
+		return jobState(p)
 	case p.spec.Kind == "schedule":
 		detail := "The schedule is armed"
 		if !p.nextRun.IsZero() {
@@ -656,4 +702,84 @@ func (n *Native) Close() {
 		p.gen = -1
 		delete(n.parts, name)
 	}
+}
+
+// --- jobs -----------------------------------------------------------------------------------
+
+func (n *Native) exitPath(name string) string { return filepath.Join(n.Dir, name+".exit") }
+
+// readExit reads the exit code a job wrote as it ended.
+func (n *Native) readExit(name string) (int, bool) {
+	raw, err := os.ReadFile(n.exitPath(name))
+	if err != nil {
+		return 0, false
+	}
+	c, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	return c, err == nil
+}
+
+// startJobLocked starts the one run of a job, and stops it when it outlives its timeout. A job
+// that cannot start has failed; the runner never starts it again by itself.
+func (n *Native) startJobLocked(p *nativePart) {
+	name, gen := p.spec.UnitName(), p.gen
+	cmd, err := n.spawn(p)
+	p.startedAt = time.Now()
+	if err != nil {
+		p.failed = "Could not start: " + err.Error()
+		c := -1
+		p.lastExit = &c
+		n.saveLocked(p)
+		return
+	}
+	p.failed, p.timedOut = "", false
+	pid := cmd.Process.Pid
+	p.pid, p.pgid = pid, pid
+	n.saveLocked(p)
+	done := make(chan struct{})
+	go func() {
+		code := exitCode(cmd.Wait())
+		close(done)
+		n.exited(name, gen, pid, code)
+	}()
+	if p.timeout > 0 {
+		timeout := p.timeout
+		go func() {
+			select {
+			case <-done:
+			case <-time.After(timeout):
+				n.mu.Lock()
+				if q := n.parts[name]; q != nil && q.gen == gen && q.pid == pid {
+					q.timedOut = true
+				}
+				n.mu.Unlock()
+				n.killGroup(pid)
+			}
+		}()
+	}
+}
+
+// jobState says how a job's one run stands: up while it runs, then done or failed.
+func jobState(p *nativePart) State {
+	out := State{LastExit: p.lastExit, Pid: p.pid}
+	switch {
+	case p.pid != 0:
+		out.Status, out.Detail = "up", "Running as process "+strconv.Itoa(p.pid)+"."
+		if p.adopted {
+			out.Detail = "Running as process " + strconv.Itoa(p.pid) + ", taken back after a restart."
+		}
+	case p.failed != "":
+		out.Status, out.Detail = "failed", p.failed+"."
+	case p.lastExit == nil:
+		out.Status, out.Detail = "down", "Not started."
+	case *p.lastExit == 0:
+		out.Status, out.Detail = "done", "Finished with exit code 0."
+	case *p.lastExit == -1:
+		out.Status, out.Detail = "failed", "Ended while Bench was not watching it, so how it ended is not known."
+	default:
+		out.Status, out.Detail = "failed", "Exited with code "+strconv.Itoa(*p.lastExit)+"."
+		if p.timedOut {
+			out.Detail = "It ran longer than its timeout and was stopped (code " + strconv.Itoa(*p.lastExit) + ")."
+		}
+	}
+	return out
 }

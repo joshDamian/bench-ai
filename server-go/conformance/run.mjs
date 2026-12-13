@@ -572,6 +572,10 @@ async function scenario(srv, repo, root) {
   // The spend action, gated by the Unit's daily cap and the lab's unattended caps.
   await step('lab: a spend by the person', () => api('POST', '/api/v1/units/vault/spend', { amount: 2.5, note: 'a test' }));
   await step('lab: a spend of nothing', () => api('POST', '/api/v1/units/vault/spend', { amount: 0 }));
+  // Undoing a takeover (docs/SYSTEMS.md section 14b): refused, with why, when there is nothing to undo.
+  await step('lab: takeover undo of an unknown unit', () => api('POST', '/api/v1/units/nope/parts/trader/takeover/undo', {}));
+  await step('lab: takeover undo of an unknown part', () => api('POST', '/api/v1/units/hyperliquid-trader/parts/nope/takeover/undo', {}));
+  await step('lab: takeover undo of a part never taken over', () => api('POST', '/api/v1/units/hyperliquid-trader/parts/trader/takeover/undo', {}));
 
   return out;
 }

@@ -1264,6 +1264,10 @@ func (s *Service) CreateSession(o *Obj) (*Obj, error) {
 	if unitCtxSummary != nil {
 		ss = s.Store.UpdateSession(ss.Str("id"), O("unit_context", unitCtxSummary))
 	}
+	// A run Bench starts on its own (an agent part's) carries its spending cap from the start.
+	if b := o.Num("budget"); b > 0 {
+		ss = s.Store.UpdateSession(ss.Str("id"), O("budget", b))
+	}
 	s.Runtime.Emit("session", ss)
 	if startedOn != "" {
 		s.Runtime.Record(ss.Str("id"), "notice", O("text", startedOn))

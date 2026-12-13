@@ -331,13 +331,16 @@ func (r *Registry) reconcileWorkerPart(lp *livePart, sup *supervisedRow, local P
 			return r.blockPart(lp, action, decision, reason)
 		}
 		r.upsertSupervised(lp, runnerName, spec.unitName())
+		if lp.kind == "job" {
+			r.jobBegan(lp)
+		}
 		summary := "Sent " + lp.partName + " to " + lp.workerName + " to run."
 		if action == "restart" {
 			summary = "Sent the changed " + lp.partName + " to " + lp.workerName + ": its manifest changed."
 		}
 		r.recordEvent(events, newEvent(lp.unitID, lp.partName, "part.placed", "supervisor", r.machine, summary,
 			O("worker", lp.workerName, "worker_id", lp.workerID, "fingerprint", lp.fingerprint)))
-	} else if last := r.wp.lastReported(key); last != nil && last.Str("status") == "down" {
+	} else if last := r.wp.lastReported(key); last != nil && last.Str("status") == "down" && lp.kind != "job" {
 		// The worker's runner restarts a service by its policy. Like the supervisor here, Bench
 		// asks for a start again only when the part stays down, and not too often.
 		if since, ok := parseISO(sup.appliedAt); !ok || time.Since(since) >= 2*time.Minute {
@@ -578,7 +581,7 @@ func (r *Registry) recordWorkerStates(workerID string, items []*Obj) {
 			continue
 		}
 		status := it.Str("status")
-		if status != "up" && status != "down" {
+		if status != "up" && status != "down" && status != "done" && status != "failed" {
 			status = "unknown"
 		}
 		var pid any
@@ -617,6 +620,13 @@ func (r *Registry) recordWorkerStates(workerID string, items []*Obj) {
 			}
 			events = append(events, newEvent(unitID, part, "part.crashed", "supervisor", workerID,
 				part+" stopped on "+name+": "+it.Str("detail"), data))
+		}
+		if status == "done" || status == "failed" {
+			// A job on the worker ended: recorded once, with its last lines.
+			r.workerJobReport(unitKey, unitID, u.Str("name"), part, workerID, name, st, it.Str("log"))
+			if pr := r.partRun(key); pr != nil && pr.tail != "" {
+				st.Set("tail", pr.tail)
+			}
 		}
 		r.wp.mu.Lock()
 		r.wp.reported[key] = st.Clone()

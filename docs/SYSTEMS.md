@@ -374,6 +374,7 @@ All of it goes under `/api/v1/`, so the API can change later without breaking cl
 | `POST /units` | `unit_create` | Creates a draft, optionally from a type, with its runbook from the type's outline; through the gate. With no project, Bench makes a repository for it under the projects folder and adds it as a project |
 | `POST /units/{id}/spend` | none | A spend of `amount` dollars, gated against the Unit's daily cap and the lab's unattended caps; a body that names a `part` reports as that part. An allowed spend is a `unit.spent` event |
 | `POST /units/{id}/parts/{p}/{restart,stop,start}` | `part_control` | Through the gate |
+| `POST /units/{id}/parts/{p}/takeover/undo` | `takeover_undo` | Puts back the saved cron lines or systemd units, stops the part Bench started, sets it observed again; through the gate |
 | `GET /units/{id}/parts/{p}/logs` | `part_logs` | From the runner |
 | `GET /events?unit=&kind=&since=` and a live stream | `events_query` | History and live updates |
 | `POST /check` | none | Runs the checks that are due now, without waiting for the loop |

@@ -9177,6 +9177,10 @@
          "type": "string",
          "description": "Pin the part to a machine."
         },
+        "wake": {
+         "type": "string",
+         "description": "For an agent part: the event that starts a run, one of promise_broken, promise_at_risk, part_crashed, part_failed, takeover_failed or dependency_broken."
+        },
         "move_after": {
          "type": "string",
          "pattern": "^([0-9]+(s|m|h|d))+$",
@@ -9185,6 +9189,10 @@
         "prompt": {
          "type": "string",
          "description": "What an agent part asks Claude to do."
+        },
+        "model": {
+         "type": "string",
+         "description": "The model an agent part runs on, by its id or name. The default model when not set."
         },
         "spends": {
          "type": "string",
@@ -9751,11 +9759,17 @@
         "on": {
          "description": "Pin the part to a machine."
         },
+        "wake": {
+         "description": "For an agent part: the event that starts a run, one of promise_broken, promise_at_risk, part_crashed, part_failed, takeover_failed or dependency_broken."
+        },
         "move_after": {
          "description": "How long the machine a part runs on may be gone before Bench moves the part to another one that has its needs. Off when not set."
         },
         "prompt": {
          "description": "What an agent part asks Claude to do."
+        },
+        "model": {
+         "description": "The model an agent part runs on, by its id or name. The default model when not set."
         },
         "spends": {
          "description": "Marks a part that can spend, such as money."
@@ -10455,6 +10469,45 @@
    "status": 400,
    "body": {
     "error": "Give the amount to spend in dollars: more than 0 and at most 1,000,000."
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: takeover undo of an unknown unit",
+  "value": {
+   "status": 404,
+   "body": {
+    "error": "No unit named nope"
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: takeover undo of an unknown part",
+  "value": {
+   "status": 404,
+   "body": {
+    "error": "There is no part named nope in The trader."
+   },
+   "headers": {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8"
+   }
+  }
+ },
+ {
+  "name": "lab: takeover undo of a part never taken over",
+  "value": {
+   "status": 409,
+   "body": {
+    "error": "trader is an observed part already; there is no takeover to undo."
    },
    "headers": {
     "cache-control": "no-store",

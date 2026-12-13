@@ -884,7 +884,7 @@
           },
           {
             "name": "part_control",
-            "description": "Start, restart or stop one part of a unit, through the gate. A service or schedule part is run by the machine's runner; an observed part belongs to whatever already runs it. If the gate answers ask, the action waits for the person's answer and nothing runs yet; a spending part always asks for anyone but the person. Do not retry an ask.",
+            "description": "Start, restart or stop one part of a unit, through the gate. A service, schedule or job part is run by the machine's runner, and start runs a job again; start runs an agent part now and stop holds it; an observed part belongs to whatever already runs it. If the gate answers ask, the action waits for the person's answer and nothing runs yet; a spending part always asks for anyone but the person. Do not retry an ask.",
             "inputSchema": {
               "$schema": "http://json-schema.org/draft-07/schema#",
               "type": "object",
@@ -915,6 +915,41 @@
                 "unit",
                 "part",
                 "action"
+              ]
+            },
+            "annotations": {
+              "readOnlyHint": false
+            },
+            "execution": {
+              "taskSupport": "forbidden"
+            },
+            "_meta": {
+              "anthropic/alwaysLoad": true
+            }
+          },
+          {
+            "name": "takeover_undo",
+            "description": "Undo a takeover: put back the cron lines (or the systemd units) Bench removed when it took the part over, stop the part Bench started, and set the part back to observed in the manifest, in one step through the gate. If the gate answers ask, nothing changes until the person answers; do not retry an ask.",
+            "inputSchema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "unit": {
+                  "type": "string",
+                  "description": "The unit's id or slug"
+                },
+                "part": {
+                  "type": "string",
+                  "description": "The part that was taken over"
+                },
+                "project": {
+                  "type": "string",
+                  "description": "A project's id or name, when the slug is ambiguous"
+                }
+              },
+              "required": [
+                "unit",
+                "part"
               ]
             },
             "annotations": {
@@ -1143,6 +1178,9 @@
         },
         {
           "name": "part_control"
+        },
+        {
+          "name": "takeover_undo"
         },
         {
           "name": "part_logs"

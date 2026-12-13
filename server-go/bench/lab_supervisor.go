@@ -196,6 +196,9 @@ func (r *Registry) reconcilePart(lp *livePart, sup *supervisedRow, runner PartRu
 	if lp.workerID != "" {
 		return r.reconcileWorkerPart(lp, sup, runner, events)
 	}
+	if lp.kind == "job" {
+		return r.reconcileJob(lp, sup, runner, events)
+	}
 	spec := lp.spec(runner.Name())
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -295,7 +298,7 @@ func (r *Registry) liveParts() (map[string]*livePart, map[string]*Unit) {
 		}
 		root = strings.TrimSuffix(root, "/")
 		for _, p := range u.Parts {
-			if p.Kind != "service" && p.Kind != "schedule" {
+			if p.Kind != "service" && p.Kind != "schedule" && p.Kind != "job" {
 				continue
 			}
 			lp := &livePart{key: key, unitID: u.ID, unitName: u.Name, slug: u.Slug, partName: p.Name,

@@ -38,7 +38,20 @@ func (Systemd) Apply(ctx context.Context, s *Spec) State {
 	for _, k := range sortedKeys(s.Env) {
 		args = append(args, "--setenv="+k+"="+s.Env[k])
 	}
-	if s.Kind == "schedule" {
+	if s.Kind == "job" {
+		// One run, never restarted. RemainAfterExit keeps a run that ended well as
+		// active (exited), and without --collect a failed run stays failed, so how the job
+		// ended can still be read after Bench restarts.
+		args = []string{"--user", "--unit=" + name, "--working-directory=" + s.Root,
+			"--property=Restart=no", "--property=RemainAfterExit=yes", "--property=TimeoutStopSec=15s"}
+		for _, k := range sortedKeys(s.Env) {
+			args = append(args, "--setenv="+k+"="+s.Env[k])
+		}
+		if d, ok := ParseDuration(s.Timeout); ok && d > 0 {
+			args = append(args, "--property=RuntimeMaxSec="+strconv.Itoa(int(d/time.Second)))
+		}
+		args = append(args, "/bin/sh", "-lc", s.Run)
+	} else if s.Kind == "schedule" {
 		if s.Cron != "" {
 			cal, err := CalendarFromCron(s.Cron)
 			if err != nil {
@@ -101,6 +114,9 @@ func stopSystemd(ctx context.Context, name string) {
 // Status says whether the part runs. A schedule is "up" when its timer is armed. Neither reads
 // the part's own logs: a promise does that.
 func (Systemd) Status(ctx context.Context, s *Spec) State {
+	if s.Kind == "job" {
+		return systemdJobStatus(ctx, s)
+	}
 	name := s.UnitName()
 	unit := name
 	detail := ""
@@ -178,4 +194,49 @@ func busDown(errText string) bool {
 	return strings.Contains(errText, "Failed to connect to bus") ||
 		strings.Contains(errText, "System has not been booted") ||
 		strings.Contains(errText, "No medium found")
+}
+
+// systemdJobStatus reads how a job's one run stands from systemd's own record of the unit.
+func systemdJobStatus(ctx context.Context, s *Spec) State {
+	name := s.UnitName()
+	out, errOut, err := runLimited(ctx, "systemctl", "--user", "show", "-p", "LoadState", "-p", "ActiveState",
+		"-p", "SubState", "-p", "Result", "-p", "ExecMainStatus", "-p", "ExecMainCode", "-p", "MainPID", name)
+	if busDown(errOut) {
+		return st("unknown", "systemd is not running for this user.", 0)
+	}
+	if err != nil {
+		return st("unknown", "systemctl did not answer: "+strings.TrimSpace(firstLine(errOut)), 0)
+	}
+	props := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			props[k] = v
+		}
+	}
+	code, _ := strconv.Atoi(props["ExecMainStatus"])
+	pid, _ := strconv.Atoi(props["MainPID"])
+	switch {
+	case props["LoadState"] == "not-found":
+		return st("down", "systemd does not know the unit "+name+".", 0)
+	case props["ActiveState"] == "active" && props["SubState"] == "exited":
+		c := code
+		got := st("done", "Finished with exit code "+strconv.Itoa(code)+".", 0)
+		got.LastExit = &c
+		return got
+	case props["ActiveState"] == "active" || props["ActiveState"] == "activating" || props["ActiveState"] == "reloading":
+		return st("up", "systemd unit "+name+" is running.", pid)
+	case props["ActiveState"] == "failed":
+		c := code
+		detail := "Exited with code " + strconv.Itoa(code) + "."
+		switch props["Result"] {
+		case "timeout":
+			detail = "It ran longer than its timeout and was stopped."
+		case "signal", "core-dump":
+			detail = "It was ended by a signal (" + props["ExecMainCode"] + ", status " + strconv.Itoa(code) + ")."
+		}
+		got := st("failed", detail, 0)
+		got.LastExit = &c
+		return got
+	}
+	return st("down", "systemd unit "+name+" is "+dash(props["ActiveState"])+".", 0)
 }

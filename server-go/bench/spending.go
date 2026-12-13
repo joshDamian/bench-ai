@@ -81,8 +81,11 @@ func StartOfDay(at time.Time) string {
 	return isoTime(time.Date(y, m, d, 0, 0, 0, 0, at.Location()))
 }
 
+// UnattendedSince is what the runs Bench started on its own cost since a time: the sessions of
+// standalone schedules, and the runs of agent parts (started by schedule, purpose agent).
 func (s *Store) UnattendedSince(since string) (float64, int) {
-	r := s.one("SELECT COALESCE(SUM(cost),0) AS spent, COUNT(*) AS runs FROM sessions WHERE schedule_id IS NOT NULL AND created_at >= ?", since)
+	r := s.one(`SELECT COALESCE(SUM(cost),0) AS spent, COUNT(*) AS runs FROM sessions
+		WHERE (schedule_id IS NOT NULL OR (purpose='agent' AND started_by_session='schedule')) AND created_at >= ?`, since)
 	if r == nil {
 		return 0, 0
 	}

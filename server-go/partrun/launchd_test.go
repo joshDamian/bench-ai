@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 var update = flag.Bool("update", false, "write the golden files again")
@@ -162,4 +163,71 @@ func (failingLaunchctl) Run(ctx context.Context, args ...string) (string, string
 		return "", "Bootstrap failed: 5: Input/output error\n", fmt.Errorf("exit status 5")
 	}
 	return "", "", nil
+}
+
+// A job is one run when it is loaded and is never kept alive; launchctl print says how it ended.
+func TestLaunchdJobRunsOnceAndSaysHowItEnded(t *testing.T) {
+	spec := &Spec{Slug: "rec", Name: "record", Kind: "job", Run: "./record.sh", Root: "/Users/me/lab/rec"}
+	body, err := Plist(spec, "/Users/me", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	if !strings.Contains(text, "<key>RunAtLoad</key>\n\t<true/>") || !strings.Contains(text, "<key>KeepAlive</key>\n\t<false/>") ||
+		strings.Contains(text, "StartInterval") || strings.Contains(text, "ThrottleInterval") {
+		t.Fatalf("job plist:\n%s", text)
+	}
+	fake := &fakeLaunchctl{loaded: map[string]bool{}, print: "gui/501/bench.rec.record = {\n\tstate = running\n\tpid = 77\n}\n"}
+	l := &Launchd{Home: t.TempDir(), UID: 501, Ctl: fake}
+	ctx := context.Background()
+	if st := l.Apply(ctx, spec); st.Status != "up" || st.Pid != 77 {
+		t.Fatalf("running job %+v", st)
+	}
+	fake.print = "gui/501/bench.rec.record = {\n\tstate = not running\n\tlast exit code = 0\n}\n"
+	if st := l.Status(ctx, spec); st.Status != "done" {
+		t.Fatalf("job that ended well %+v", st)
+	}
+	fake.print = "gui/501/bench.rec.record = {\n\tstate = not running\n\tlast exit code = 2\n}\n"
+	if st := l.Status(ctx, spec); st.Status != "failed" || st.LastExit == nil || *st.LastExit != 2 {
+		t.Fatalf("job that failed %+v", st)
+	}
+}
+
+// launchd has no limit on how long a run takes: a job looked at past its timeout is booted out
+// and has failed, and stays failed after launchd lets go of it.
+func TestLaunchdJobPastItsTimeoutIsStoppedAndFails(t *testing.T) {
+	spec := &Spec{Slug: "rec", Name: "record", Kind: "job", Run: "./record.sh", Root: "/Users/me/lab/rec", Timeout: "10m"}
+	fake := &fakeLaunchctl{loaded: map[string]bool{}, print: "gui/501/bench.rec.record = {\n\tstate = running\n\tpid = 77\n}\n"}
+	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	l := &Launchd{Home: t.TempDir(), UID: 501, Ctl: fake, Now: func() time.Time { return now }}
+	ctx := context.Background()
+	if st := l.Apply(ctx, spec); st.Status != "up" {
+		t.Fatalf("apply %+v", st)
+	}
+	now = now.Add(9 * time.Minute)
+	if st := l.Status(ctx, spec); st.Status != "up" {
+		t.Fatalf("within its timeout %+v", st)
+	}
+	before := len(fake.calls)
+	now = now.Add(2 * time.Minute)
+	st := l.Status(ctx, spec)
+	if st.Status != "failed" || !strings.Contains(st.Detail, "Timed out after 10m") {
+		t.Fatalf("past its timeout %+v", st)
+	}
+	booted := false
+	for _, c := range fake.calls[before:] {
+		if c == "bootout gui/501/bench.rec.record" {
+			booted = true
+		}
+	}
+	if !booted || fake.loaded["gui/501/bench.rec.record"] {
+		t.Fatalf("the job was not booted out: %v", fake.calls[before:])
+	}
+	if st := l.Status(ctx, spec); st.Status != "failed" || !strings.Contains(st.Detail, "Timed out after 10m") {
+		t.Fatalf("after launchd let go %+v", st)
+	}
+	// A new run starts clean.
+	if st := l.Apply(ctx, spec); st.Status != "up" {
+		t.Fatalf("a new run %+v", st)
+	}
 }
