@@ -219,6 +219,7 @@ private struct AppWebView: NSViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator.dialogs
         web.allowsBackForwardNavigationGestures = false
         web.load(URLRequest(url: url))
         return web
@@ -235,6 +236,8 @@ private struct AppWebView: NSViewRepresentable {
         let gateway: AppGateway
         var onFail: (String) -> Void
         var reloadID = 0
+        /// Held here: a web view keeps its uiDelegate weakly.
+        let dialogs = AppWebDialogs()
 
         init(gateway: AppGateway, onFail: @escaping (String) -> Void, reloadID: Int) {
             self.gateway = gateway

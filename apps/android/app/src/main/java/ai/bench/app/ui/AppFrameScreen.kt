@@ -84,6 +84,7 @@ fun AppFrameScreen(
     var attempt by remember(ref) { mutableIntStateOf(0) }
     var loaded by remember(ref) { mutableStateOf(false) }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    val dialogs = remember(ref) { AppWebDialogs() }
 
     LaunchedEffect(ref) {
         if (unit == null) runCatching { store.api.labUnit(ref) }.onSuccess { unit = it }
@@ -154,6 +155,7 @@ fun AppFrameScreen(
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = false
                                 settings.mediaPlaybackRequiresUserGesture = true
+                                webChromeClient = dialogs.client
                                 webViewClient = object : WebViewClient() {
                                     override fun onPageFinished(view: WebView, url: String) {
                                         loaded = true
@@ -184,6 +186,7 @@ fun AppFrameScreen(
                             }
                         },
                         onRelease = { w ->
+                            dialogs.cancelAll()
                             if (webView === w) webView = null
                             w.stopLoading()
                             w.destroy()
@@ -191,6 +194,7 @@ fun AppFrameScreen(
                     )
                 }
             }
+            AppWebDialogHost(dialogs, unit?.name ?: "App")
             if (error != null) DownState(
                 name = unit?.name ?: "App",
                 unit = unit,
