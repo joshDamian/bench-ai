@@ -278,6 +278,25 @@ final class AppGatewayTests: XCTestCase {
         XCTAssertEqual(seen?.headers["cookie"], "app-cookie=1")
     }
 
+    func testAPageCannotReplaceTheTokenOrTheTicket() async throws {
+        guard let fake = FakeBench() else { return XCTFail("could not bind a socket") }
+        fake.answer = { (200, ["Content-Type": "text/plain"], Data("ok".utf8)) }
+        fake.start()
+        let api = BenchAPI(config: ServerConfig(baseURL: "http://127.0.0.1:\(fake.port)", token: "tok"))
+        guard let gateway = AppGateway(api: api, ref: "u", ticket: "tkt-1") else { return XCTFail("no gateway") }
+        gateway.start()
+        defer { gateway.close() }
+
+        var r = URLRequest(url: gateway.url("/x"))
+        r.setValue("Bearer page", forHTTPHeaderField: "Authorization")
+        r.setValue("forged", forHTTPHeaderField: "X-Bench-App-Ticket")
+        let (_, res) = try await URLSession.shared.data(for: r)
+        XCTAssertEqual((res as? HTTPURLResponse)?.statusCode, 200)
+        let seen = fake.requests().last
+        XCTAssertEqual(seen?.headers["authorization"], "Bearer tok")
+        XCTAssertEqual(seen?.headers["x-bench-app-ticket"], "tkt-1")
+    }
+
     func testAnythingWithoutTheNonceIsNotFound() async throws {
         guard let fake = FakeBench() else { return XCTFail("could not bind a socket") }
         fake.start()

@@ -98,7 +98,8 @@ class AppGateway(
                         "transfer-encoding" -> chunked = value.contains("chunked", true)
                         "content-type" -> contentType = value
                         "upgrade" -> upgrade = value
-                        "host", "connection", "accept-encoding" -> Unit
+                        // The gateway sets the token and the ticket itself; a page never replaces them.
+                        "host", "connection", "accept-encoding", "authorization", "x-bench-app-ticket" -> Unit
                         "cookie" -> {
                             if (cookieNonce(value) != null) gatewayCookie = cookieNonce(value)
                             // The App's own cookies go on; the gateway's does not.

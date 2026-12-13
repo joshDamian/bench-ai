@@ -111,6 +111,25 @@ class AppGatewayTest {
         }
     }
 
+    @Test fun aPageCannotReplaceTheTokenOrTheTicket() {
+        val fake = FakeServer()
+        val api = BenchApi(ServerConfig("http://127.0.0.1:${fake.port}", "tok"))
+        val gateway = AppGateway(api, "u1", "vault", "t0k")
+        try {
+            gateway.start()
+            val conn = URL(gateway.url("/echo")).openConnection() as HttpURLConnection
+            conn.setRequestProperty("Authorization", "Bearer page")
+            conn.setRequestProperty("X-Bench-App-Ticket", "forged")
+            assertEquals(201, conn.responseCode)
+            val req = fake.seen.single()
+            assertEquals("Bearer tok", req.authorization)
+            assertEquals("t0k", req.ticket)
+        } finally {
+            gateway.close()
+            fake.close()
+        }
+    }
+
     @Test fun refusesAPathOutsideItsNonce() {
         val fake = FakeServer()
         val api = BenchApi(ServerConfig("http://127.0.0.1:${fake.port}", "tok"))

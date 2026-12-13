@@ -184,7 +184,9 @@ final class AppGateway: @unchecked Sendable {
         for (name, value) in headers {
             switch name {
             case "host", "connection", "content-length", "transfer-encoding", "upgrade",
-                 "accept-encoding", "expect", "keep-alive", "proxy-connection":
+                 "accept-encoding", "expect", "keep-alive", "proxy-connection",
+                 // The gateway sets the token and the ticket itself; a page never replaces them.
+                 "authorization", "x-bench-app-ticket":
                 continue
             case "cookie":
                 // The App's own cookies go on; the gateway's does not.

@@ -345,7 +345,7 @@ The design that fixes all four: each embedded App gets its own origin. In the na
 
 The ticket is 32 random bytes, made by `POST /units/{id}/open` or the `app_open` tool. It names one App, lives 12 hours, and lives in Bench's memory only, so a restart revokes every ticket. A browser can start with `?bench_app_ticket=`; the proxy moves it into the HttpOnly cookie `bench_app_ticket` and takes it out of the URL. A native client may send `X-Bench-App-Ticket` instead. The proxy forwards the ticket to no App and removes it from every request it proxies; every other cookie passes both ways.
 
-The proxy reaches a part on the Bench host directly, and a part placed on a worker through the worker link's byte tunnel (section 14b). The worker opens a tunnel only to the listen address of a part placed on it, on its own machine. When that worker is not linked, the App shows a page that names the machine. A part pinned to a machine that is not an enrolled worker is refused with a message that names the machine. The native clients carry the HTTP proxy through their loopback gateway; a WebSocket inside a native App frame is not carried yet.
+The proxy reaches a part on the Bench host directly, and a part placed on a worker through the worker link's byte tunnel (section 14b). The worker opens a tunnel only to the listen address of a part placed on it, on its own machine. When that worker is not linked, the App shows a page that names the machine. A part pinned to a machine that is not an enrolled worker is refused with a message that names the machine. The native clients carry the HTTP proxy and the App's WebSockets through their loopback gateway.
 
 ## 11. Lifecycle and migration
 
