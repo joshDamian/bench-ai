@@ -788,7 +788,6 @@ struct ConversationsInput {
     var approvals: [Approval] = []
     var selected: String?
     var query = ""
-    var modelLabel: String?
     var now: Date
 }
 
@@ -831,8 +830,9 @@ enum ConversationsSpec {
         }
         let started = whenWords(c.created_at, now: s.now)
         let closedWhen = whenWords(c.archived_at, now: s.now)
-        let meta = [st == .closed || started.isEmpty ? nil : "Started \(started)", s.modelLabel].compactMap { $0 }
-        out.append(SpecElement(id: "pane:state", role: .stateLine, text: st == .closed && !closedWhen.isEmpty ? "Closed \(closedWhen)" : st.label, secondary: [meta.joined(separator: " · ")].filter { !$0.isEmpty },
+        // The model and effort are the composer's, as in any session: not repeated here.
+        let meta = st == .closed || started.isEmpty ? [] : ["Started \(started)"]
+        out.append(SpecElement(id: "pane:state", role: .stateLine, text: st == .closed && !closedWhen.isEmpty ? "Closed \(closedWhen)" : st.label, secondary: meta,
                                fact: "pane-state", tone: st == .waiting ? .accent : st == .failed ? .bad : .muted, glyph: glyph(st), group: "pane"))
         out.append(SpecElement(id: "pane:title", role: .name, text: conversationTitle(c), fact: "pane-title", group: "pane"))
         let approvals = s.approvals.filter { $0.session_id == c.id }
@@ -846,18 +846,21 @@ enum ConversationsSpec {
         if let ctx = unitContextWords(c.unit_context) {
             out.append(SpecElement(id: "pane:context", role: .meta, text: ctx, fact: "unit-context", place: .deeper, group: "pane"))
         }
-        for (i, a) in approvals.enumerated() {
-            out.append(SpecElement(id: "approval:\(a.id)", role: .card, text: a.title ?? "\(s.unitName) asks to go ahead",
+        // The conversation is a session, drawn by the session view: a request for the person's
+        // yes is the session's own card (ApprovalCard), first one only, in place of the composer.
+        if let a = approvals.first {
+            out.append(SpecElement(id: "approval:\(a.id)", role: .card, text: ApprovalCard.ask(a),
                                    secondary: (a.reason ?? "").isEmpty ? [] : [a.reason!], fact: "approval:\(a.id)", place: .deeper,
                                    tone: .accent, group: "approvals"))
-            out.append(SpecElement(id: "approval:\(a.id):allow", role: i == 0 ? .primaryAction : .action, text: "Allow", place: .deeper, target: "allow:\(a.id)", group: "approval:\(a.id)"))
-            out.append(SpecElement(id: "approval:\(a.id):always", role: .action, text: "Always allow fixes like this", place: .deeper, target: "always:\(a.id)", group: "approval:\(a.id)"))
-            out.append(SpecElement(id: "approval:\(a.id):deny", role: .action, text: "Deny", place: .deeper, target: "deny:\(a.id)", group: "approval:\(a.id)"))
+            out.append(SpecElement(id: "approval:\(a.id):deny", role: .action, text: "Deny", place: .deeper, group: "approval:\(a.id)"))
+            out.append(SpecElement(id: "approval:\(a.id):always", role: .action, text: ApprovalCard.always(a), place: .deeper, group: "approval:\(a.id)"))
+            out.append(SpecElement(id: "approval:\(a.id):allow", role: .primaryAction, text: "Allow", place: .deeper, group: "approval:\(a.id)"))
         }
         if st == .closed {
             out.append(SpecElement(id: "pane:closed", role: .notice, text: "This conversation is closed. Reopen it to continue, or start a new one from \(s.unitName)'s page.",
                                    fact: "closed-note", group: "pane"))
-        } else {
+        } else if approvals.isEmpty {
+            // The session's own composer: attach, @ files, / commands, model and effort, Stop while it works.
             out.append(SpecElement(id: "pane:reply", role: .composer, text: "Reply to \(s.unitName)", fact: "reply", group: "pane"))
         }
         return ScreenSpec(screen: "conversations", elements: out)

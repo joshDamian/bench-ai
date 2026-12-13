@@ -420,7 +420,7 @@ final class ConversationsSpecTests: XCTestCase {
         if others { sessions += [Fixture.session("c2", .done, unit: "u")!, Fixture.session("c3", .closed, unit: "u")!] }
         let approvals = st == .asking ? [Fixture.approval("c1")] : []
         let spec = ConversationsSpec.of(ConversationsInput(unitName: "Meme hunter", sessions: sessions, approvals: approvals,
-                                                           selected: "c1", query: query, modelLabel: "Opus 5.5", now: now))
+                                                           selected: "c1", query: query, now: now))
         let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
         XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
         // R15: one page title, bold; every state, sentence and value regular.
@@ -452,12 +452,18 @@ final class ConversationsSpecTests: XCTestCase {
         case .asking: XCTAssertEqual(primary, ["Allow"], label)
         default: XCTAssertEqual(primary, ["Close conversation"], label)
         }
-        // R7: a closed one is read-only; an open one has the reply box; what it started from.
+        // R7: a closed one is read-only; an open one has the session's composer, unless a
+        // request for a yes stands in its place, as in any session; what it started from.
         XCTAssertEqual(spec.element("pane:closed") != nil, st == .closed, label)
-        XCTAssertEqual(spec.element("pane:reply") != nil, st != .closed, label)
+        XCTAssertEqual(spec.element("pane:reply") != nil, st != .closed && st != .asking, label)
+        if st != .closed && st != .asking { XCTAssertEqual(spec.element("pane:reply")?.text, "Reply to Meme hunter", label) }
+        // The model is the composer's, not repeated in the header.
+        XCTAssertFalse(spec.element("pane:state")?.secondary.joined().contains("Opus") ?? false, label)
         XCTAssertEqual(spec.element("pane:context")?.text, context ? "Started from its notes, 3 checks and the last 20 events" : nil, label)
         if st == .asking {
-            XCTAssertEqual(spec.items("approval:a1").map(\.text), ["Allow", "Always allow fixes like this", "Deny"])
+            // The session's own request card: its words and its buttons.
+            XCTAssertEqual(spec.element("approval:a1")?.text, "Run a command", label)
+            XCTAssertEqual(spec.items("approval:a1").map(\.text), ["Deny", "Allow for This Session", "Allow"])
         }
         let expected: String
         switch st {
@@ -561,9 +567,23 @@ final class GalleryWordsTests: XCTestCase {
 
 #if DEBUG
 final class FakeConversationTests: XCTestCase {
+    /// The header follows the session's real state: a reply sent turns an answered
+    /// conversation to Working, in the pane and in its row, with the same words.
+    func testTheHeaderFollowsTheLiveSession() {
+        let listed = Fixture.session("c1", .done, unit: "u")!
+        var running = listed
+        running.status = "running"
+        let sessions = withLiveState([listed]) { $0 == "c1" ? running : nil }
+        let spec = ConversationsSpec.of(ConversationsInput(unitName: "Meme hunter", sessions: sessions, selected: "c1", now: now))
+        XCTAssertEqual(spec.element("pane:state")?.text, "Working")
+        XCTAssertEqual(spec.element("row:c1")?.secondary.first?.hasPrefix("Working"), true)
+        XCTAssertEqual(withLiveState([listed]) { _ in nil }.first?.status, listed.status, "not in the store: as listed")
+    }
+
     /// The debug pictures' made-up conversations read as real ones would.
     func testTheFakeConversationsRead() {
-        XCTAssertEqual(FakeConversations.sessions(unitId: "u").count, 4)
+        XCTAssertEqual(FakeConversations.sessions(unitId: "u").count, 5)
+        XCTAssertEqual(FakeConversations.events("fake-run").count, 4, "a working one: no reply yet")
         XCTAssertEqual(FakeConversations.approvals.count, 1)
         XCTAssertEqual(FakeConversations.events("fake-wait").count, 4)
         XCTAssertFalse(Transcript.blocks(Transcript.rows(FakeConversations.events("fake-done"))).isEmpty)

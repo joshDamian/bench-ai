@@ -435,6 +435,20 @@ func conversationState(_ s: Session, approvals: [Approval] = []) -> Conversation
     }
 }
 
+/// Conversations as their System's list read them, with each one's state as the store has
+/// it now: a reply sent from the pane turns it to Working at once, in the header and the list.
+func withLiveState(_ listed: [Session], _ now: (String) -> Session?) -> [Session] {
+    listed.map { s in
+        guard let l = now(s.id) else { return s }
+        var m = s
+        m.status = l.status
+        m.archived_at = l.archived_at
+        m.title = l.title
+        m.updated_at = l.updated_at ?? s.updated_at
+        return m
+    }
+}
+
 /// "Started from its notes, 3 checks and 20 events": what the server gave the session.
 func unitContextWords(_ c: UnitContext?) -> String? {
     guard let c else { return nil }

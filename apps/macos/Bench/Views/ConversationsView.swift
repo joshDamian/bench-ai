@@ -2,10 +2,12 @@ import SwiftUI
 
 // A System's conversations (Design-brief.md, "View: Conversations", Mac): the list on the
 // left (search, Open, Done, Closed; Close on hover) and the selected conversation on the
-// right: its state, when it started and the model, Close conversation or Reopen; under the
-// first message what it started from; a request for the person's yes in place; the reply box
-// at the foot. A closed one is read-only. Closing archives the session; nothing is deleted.
-// The transcript is the session view's own (Transcript, UserMessage, TurnView).
+// right: its state and when it started, Close conversation or Reopen, and under them the
+// conversation itself. A conversation is a session, so it is the session view, embedded: the
+// same thread (streaming, steps, the request for a yes) and the same composer (attach, @, /,
+// model and effort, Stop) as any session. What is the System's own: the header, what it
+// started from under the first message, "Reply to <System>", and a closed one being
+// read-only. Closing archives the session; nothing is deleted.
 
 struct ConversationsView: View {
     @Environment(\.theme) private var theme
@@ -17,12 +19,9 @@ struct ConversationsView: View {
     var onOpen: (String) -> Void
 
     @State private var sessions: [Session] = []
-    @State private var fakeApprovals: [Approval] = []
     @State private var selected: String?
     @State private var query = ""
-    @State private var reply = ""
     @State private var failed: String?
-    @FocusState private var replying: Bool
 
     private var fake: Bool {
         #if DEBUG
@@ -32,12 +31,20 @@ struct ConversationsView: View {
         #endif
     }
     private var unitName: String { lab.find(ref)?.name ?? "it" }
-    private var approvals: [Approval] { fake ? fakeApprovals : store.approvals }
+    /// Made-up ones (debug pictures) live in their seeded session models, answered there.
+    private var approvals: [Approval] {
+        fake ? sessions.flatMap { SessionModel.of(sessionId: $0.id, store: store).approvals } : store.approvals
+    }
+
+    /// The list as last read, kept current by the store: a reply sent here turns its
+    /// conversation to Working at once, in the header and in the list alike.
+    private var live: [Session] { withLiveState(sessions) { store.session($0) } }
 
     var body: some View {
+        let sessions = live
         let chosen = sessions.first { $0.id == selected }
         let spec = ConversationsSpec.of(ConversationsInput(unitName: unitName, sessions: sessions, approvals: approvals,
-                                                           selected: selected, query: query, modelLabel: chosen.flatMap(modelLabel), now: Date()))
+                                                           selected: selected, query: query, now: Date()))
         HStack(spacing: 0) {
             list(spec)
                 .frame(width: LabSize.list)
@@ -51,11 +58,6 @@ struct ConversationsView: View {
         .navigationTitle("Conversations")
         .task(id: ref) { await load() }
         .onChange(of: model.fakeConversations) { _, _ in Task { await load() } }
-    }
-
-    private func modelLabel(_ s: Session) -> String? {
-        guard let id = s.model_id else { return nil }
-        return store.providers.flatMap(\.models).first { $0.id == id }?.label
     }
 
     // MARK: the list
@@ -111,38 +113,20 @@ struct ConversationsView: View {
                         Button(b.text) { tap(b.target) }.buttonStyle(TonalButton(height: LabSize.controlLarge))
                     }
                 }
+                // The session thread's own column (680 inside the composer's 720), so the
+                // header, the messages and the composer share one left edge.
+                .padding(.horizontal, Space.lg + Space.xs)
+                .frame(maxWidth: LabSize.composer)
                 .padding(.horizontal, Space.xxl + Space.sm)
+                .frame(maxWidth: .infinity)
                 .padding(.top, Space.xl)
                 .padding(.bottom, Space.lg + Space.xs)
                 LabRule()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.lg) {
-                        if let failed { LabNotice(text: failed) }
-                        ConversationTranscript(store: store, session: c, fake: fake, context: s.element("pane:context")?.text)
-                        ForEach(s.items("approvals")) { a in approvalCard(a, s) }
-                    }
-                    .frame(maxWidth: LabSize.reading, alignment: .leading)
-                    .padding(.horizontal, Space.xxl + Space.sm)
-                    .padding(.vertical, Space.xl)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if let closed = s.element("pane:closed") {
-                    Text(closed.text).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Space.lg)
-                        .background(theme.colors.fill(0.06), in: RoundedRectangle(cornerRadius: theme.radiusSm))
-                        .frame(maxWidth: LabSize.reading, alignment: .leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Space.xxl + Space.sm)
-                        .padding(.bottom, Space.lg)
-                } else if let r = s.element("pane:reply") {
-                    // The message column's own leading edge and width.
-                    replyBox(r.text, c)
-                        .frame(maxWidth: LabSize.reading, alignment: .leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Space.xxl + Space.sm)
-                        .padding(.bottom, Space.lg)
-                }
+                SessionView(store: store, sessionId: c.id, embedded: true,
+                            context: s.element("pane:context")?.text,
+                            placeholder: s.element("pane:reply")?.text,
+                            closedNote: s.element("pane:closed")?.text)
+                    .overlay(alignment: .top) { if let failed { LabNotice(text: failed).padding(Space.lg) } }
             }
             .id(c.id)
         } else {
@@ -154,55 +138,6 @@ struct ConversationsView: View {
         }
     }
 
-    private func approvalCard(_ a: SpecElement, _ s: ScreenSpec) -> some View {
-        let id = String(a.id.dropFirst("approval:".count))
-        return VStack(alignment: .leading, spacing: Space.sm) {
-            Text(a.text).font(.bench(TypeScale.md, a.type.weight)).foregroundStyle(theme.colors.text)
-            ForEach(a.secondary, id: \.self) { Text($0).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.text.opacity(0.82)) }
-            HStack(spacing: Space.sm) {
-                ForEach(s.items("approval:\(id)")) { b in
-                    Button(b.text) { tap(b.target) }.actionButton(primary: b.role == .primaryAction, height: LabSize.controlLarge)
-                }
-            }
-            .padding(.top, Space.sm)
-        }
-        .padding(Space.lg + Space.xs)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surface1, in: RoundedRectangle(cornerRadius: theme.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: theme.radius, style: .continuous).strokeBorder(theme.colors.accent.opacity(0.4)))
-    }
-
-    private func replyBox(_ placeholder: String, _ c: Session) -> some View {
-        let shape = RoundedRectangle(cornerRadius: theme.radius, style: .continuous)
-        return VStack(alignment: .leading, spacing: Space.md) {
-            TextField(placeholder, text: $reply, axis: .vertical)
-                .textFieldStyle(.plain).font(.bench(TypeScale.lg)).lineLimit(1...6)
-                .focused($replying)
-            HStack(spacing: Space.sm) {
-                Text("/").font(.benchMono(TypeScale.xs, .medium)).foregroundStyle(theme.colors.muted)
-                    .frame(width: LabSize.chip - Space.sm, height: LabSize.chip - Space.sm)
-                    .background(theme.colors.fill(0.08), in: Capsule())
-                    .help("Its own commands")
-                Spacer()
-                if let m = modelLabel(c) {
-                    Text(m).font(.bench(TypeScale.sm)).padding(.horizontal, Space.md - Space.xs)
-                        .frame(height: LabSize.control).background(theme.colors.fill(0.06), in: Capsule())
-                }
-                Button { send(c) } label: {
-                    HStack(spacing: Space.xs + Space.half) { Text("Send"); Text("⌘↵").font(.bench(TypeScale.xs)).opacity(0.62) }
-                }
-                .buttonStyle(PrimaryButton(height: LabSize.control))
-                .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .keyboardShortcut(.return, modifiers: .command)
-            }
-        }
-        .padding(.horizontal, Space.lg + Space.xs)
-        .padding(.vertical, Space.md + Space.half)
-        .background(theme.colors.surface1, in: shape)
-        .overlay(shape.strokeBorder(replying ? theme.colors.accent.opacity(0.82) : theme.colors.fill(0.12), lineWidth: replying ? LabSize.ring - 0.5 : LabSize.hairline))
-        .shadow(color: .black.opacity(theme.dark ? 0 : 0.1), radius: LabSize.shadowLift, y: LabSize.shadowYLift)
-    }
-
     // MARK: acting
 
     private func tap(_ target: String?) {
@@ -212,7 +147,6 @@ struct ConversationsView: View {
         case "select": withAnimation(labMotion(Motion.fast, reduce: reduce)) { selected = id }
         case "close": archive(id, true)
         case "reopen": archive(id, false)
-        case "allow", "always", "deny": answer(id, verb)
         default: break
         }
     }
@@ -231,31 +165,17 @@ struct ConversationsView: View {
         }
     }
 
-    private func answer(_ id: String, _ verb: String) {
-        let body: [String: Any] = verb == "deny" ? ["allow": false, "message": "The person said no. Do not take that step; ask them what to do instead."]
-            : verb == "always" ? ["allow": true, "always": true] : ["allow": true]
-        if fake { fakeApprovals.removeAll { $0.id == id }; return }
-        guard let a = store.approvals.first(where: { $0.id == id }) else { return }
-        Task { @MainActor in
-            do { try await store.answer(a, body) } catch { failed = error.shown ?? "That did not work." }
-        }
-    }
-
-    private func send(_ c: Session) {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        if fake { reply = ""; return }
-        Task { @MainActor in
-            if await SessionModel.of(sessionId: c.id, store: store).send(text) { reply = "" }
-        }
-    }
-
     private func load() async {
         #if DEBUG
         if model.fakeConversations {
             let u = lab.find(ref)
-            sessions = FakeConversations.sessions(unitId: u?.id ?? ref)
-            fakeApprovals = FakeConversations.approvals
+            let made = FakeConversations.sessions(unitId: u?.id ?? ref)
+            // Seeded before the session view opens them, so none of them reaches the server.
+            for c in made {
+                SessionModel.of(sessionId: c.id, store: store)
+                    .seed(FakeConversations.events(c.id), session: c, approvals: FakeConversations.approvals.filter { $0.session_id == c.id })
+            }
+            sessions = made
             if selected == nil || !sessions.contains(where: { $0.id == selected }) { selected = model.conversationSelection ?? sessions.first?.id }
             model.conversationSelection = nil
             return
@@ -307,69 +227,6 @@ private struct ConversationRow: View {
     }
 }
 
-/// The conversation itself, drawn as the session view draws it, with what it started from
-/// under the first message.
-private struct ConversationTranscript: View {
-    @Environment(\.theme) private var theme
-    let store: BenchStore
-    let session: Session
-    let fake: Bool
-    let context: String?
-    @State private var model: SessionModel?
-
-    var body: some View {
-        // A stack, not a Group: an empty Group never appears, so its task would never run.
-        VStack(alignment: .leading, spacing: 0) {
-            if let m = model {
-                let blocks = drawn(m)
-                if m.loading && blocks.isEmpty {
-                    TranscriptSkeleton()
-                } else {
-                    VStack(alignment: .leading, spacing: Space.lg) {
-                        let firstUser = blocks.first { if case .user = $0 { true } else { false } }?.id
-                        ForEach(blocks) { b in
-                            switch b {
-                            case .user(let r):
-                                if case .user(let id, let text, let attachments) = r {
-                                    UserMessage(id: id, text: text, attachments: attachments, model: m)
-                                    if b.id == firstUser, let context {
-                                        Text(context).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted)
-                                            .frame(maxWidth: .infinity, alignment: .trailing)
-                                    }
-                                }
-                            case .turn(let id, let steps, let reply, let label, let ok, let cost):
-                                TurnView(steps: steps, reply: reply, label: label, ok: ok, cost: cost,
-                                         live: session.status == "running" && b.id == blocks.last?.id, cwd: session.cwd ?? "", model: m, id: id)
-                            case .note(let r):
-                                RowView(row: r, cwd: session.cwd ?? "", model: m)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .task(id: session.id) { await start() }
-    }
-
-    /// The blocks to draw: the session's own, or (debug builds) the made-up ones.
-    private func drawn(_ m: SessionModel) -> [Block] {
-        #if DEBUG
-        if fake { return Transcript.blocks(Transcript.rows(FakeConversations.events(session.id))) }
-        #endif
-        return m.blocks
-    }
-
-    private func start() async {
-            let m = SessionModel.of(sessionId: session.id, store: store)
-            #if DEBUG
-            if fake { m.seed(FakeConversations.events(session.id)) } else { m.open() }
-            #else
-            m.open()
-            #endif
-            model = m
-    }
-}
-
 #if DEBUG
 /// Debug builds only: made-up conversations, so the pictures of Conversations never start a
 /// real one on the test server (`bench://go?to=conversations:<ref>&fake=1`).
@@ -378,6 +235,8 @@ enum FakeConversations {
 
     static func sessions(unitId: String) -> [Session] {
         let rows: [[String: Any]] = [
+            ["id": "fake-run", "title": "Why was the proposal made three times?", "status": "running", "created_at": iso(4), "updated_at": iso(1),
+             "model_id": "claude-opus-5-5", "unit_context": ["notes": true, "checks": 3, "events": 20]],
             ["id": "fake-wait", "title": "Why is the launch stream silent?", "status": "waiting", "created_at": iso(38), "updated_at": iso(30),
              "model_id": "claude-opus-5-5", "unit_context": ["notes": true, "checks": 3, "events": 20],
              "last_said": "I can make the stream retry on that error and start it again. May I?"],
@@ -401,7 +260,8 @@ enum FakeConversations {
     static var approvals: [Approval] {
         let r: [String: Any] = ["id": "fake-approval", "session_id": "fake-wait", "tool": "Bash",
                                 "title": "Meme hunter asks to change the Launch stream job",
-                                "reason": "Retry when the websocket closes with 1008, then start the stream. Restarts and changes ask you first."]
+                                "reason": "Retry when the websocket closes with 1008, then start the stream. Restarts and changes ask you first.",
+                                "input": ["command": "bench part restart launch-stream"]]
         guard let d = try? JSONSerialization.data(withJSONObject: r), let a = try? JSONDecoder().decode(Approval.self, from: d) else { return [] }
         return [a]
     }
@@ -410,6 +270,18 @@ enum FakeConversations {
         let ask: String
         let said: [String]
         switch id {
+        case "fake-run":
+            // Working: its first step done, the second still running, no reply yet.
+            let rows: [[String: Any]] = [
+                ["id": 1, "session_id": id, "kind": "user", "data": ["text": "Why was the proposal made three times?"]],
+                ["id": 2, "session_id": id, "kind": "assistant", "data": ["content": [["type": "tool_use", "id": "t1", "name": "Read", "input": ["file_path": "the proposals log"]]]]],
+                ["id": 3, "session_id": id, "kind": "tool_result", "data": ["results": [["tool_use_id": "t1", "content": "ok"]]]],
+                ["id": 4, "session_id": id, "kind": "assistant", "data": ["content": [["type": "tool_use", "id": "t2", "name": "Grep", "input": ["pattern": "repost"]]]]],
+            ]
+            return rows.compactMap { r in
+                guard let d = try? JSONSerialization.data(withJSONObject: r) else { return nil }
+                return try? JSONDecoder().decode(SessionEvent.self, from: d)
+            }
         case "fake-wait":
             ask = "Why is the launch stream silent?"
             said = ["The stream job stopped on 30 November at 02:14, after the websocket closed with a 1008 policy error. The job exits on that code instead of retrying, so it never came back.",
