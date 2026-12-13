@@ -45,6 +45,8 @@ struct SpecElement: Hashable, Identifiable {
     var badge: String?
     /// An App's slug, for its tint.
     var slug: String?
+    /// Pinned to Home: an App's card carries the pin mark (a mark, not words).
+    var pinned = false
 
     /// Every word the element puts on screen.
     var words: [String] { [text] + secondary + [trailing, badge].compactMap { $0 } }
@@ -145,6 +147,18 @@ func appPauseLine(_ a: LabUnit) -> String? {
     }
 }
 
+/// The All Apps entry's second line (the phone says the same): "Meme dashboard is paused",
+/// "Meme dashboard and Stitch board are paused", "4 Apps are paused", or nil when none is.
+func pausedAppsLine(_ apps: [LabUnit]) -> String? {
+    let names = apps.filter { appPause($0) != .none }.map(\.name).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    switch names.count {
+    case 0: return nil
+    case 1: return "\(names[0]) is paused"
+    case 2: return "\(names[0]) and \(names[1]) are paused"
+    default: return "\(names.count) Apps are paused"
+    }
+}
+
 /// The App frame (Design-brief.md, "View: an App", "Its automation paused"): kept open, the App
 /// opens with a slim note; stopped with its automation (or paused on its own), the frame shows a
 /// calm paused state whose one action resumes it, never the down page.
@@ -212,8 +226,8 @@ struct HomeProject: Hashable {
 /// Home's code list (Design-brief.md, "Code and knowledge", 2026-12-13): only the projects
 /// doing something, busiest first, then "All code · N". The phone has the same words.
 enum HomeCode {
-    /// At most this many busy projects on Home: two rows of three.
-    static let limit = 6
+    /// At most this many code and knowledge cards on Home, the phone's limit too.
+    static let limit = 5
     /// Worked on within this long counts as doing something.
     static let recent: TimeInterval = 7 * 24 * 3600
 
@@ -284,13 +298,14 @@ enum ComposerTarget: Hashable {
 }
 
 enum HomeSpec {
-    /// Home's limits on the Mac (Design-brief.md, "One rule for every section"); pinned items
-    /// come on top of them.
+    /// Home's limits (Design-brief.md, "One rule for every section"), the same on the phone:
+    /// pinned items come first and count against them; each section then ends with its
+    /// "All … · N" entry. Code and knowledge share HomeCode.limit.
     /// What an empty lab puts in the composer and offers first.
     static let emptyFill = "Find what already runs on this machine and add it"
     static let needsLimit = 3
-    static let appsLimit = 8
-    static let automationsLimit = 6
+    static let appsLimit = 4
+    static let automationsLimit = 5
 
     /// An automation that is not live yet and waits only for the person's approval: it needs them.
     static func readyToGoLive(_ u: LabUnit) -> Bool { u.isDraft && u.kind != "app" && draftLine(u) == "Waiting for your approval" }
@@ -413,20 +428,24 @@ enum HomeSpec {
             if ta != tb { return ta > tb }
             return a.name.localizedCompare(b.name) == .orderedAscending
         }
-        let shownApps = full ? orderedApps : orderedApps.filter { pin($0) != nil } + orderedApps.filter { pin($0) == nil }.prefix(appsLimit)
+        // On Home a paused App is said once, in the All Apps entry: it is left out unless it is
+        // pinned, and its card has no pause line and is not faded (it keeps the pause mark).
+        let shownApps = full ? orderedApps : Array(orderedApps.filter { pin($0) != nil || appPause($0) == .none }.prefix(appsLimit))
         for a in shownApps {
             // No owner is no owner: an empty one must not match a Unit whose key is empty too.
             let owner = a.owner.isEmpty ? nil : live.first { $0.slug == a.owner || $0.id == a.owner || $0.key == a.owner }
-            // An App whose automation is paused carries the pause mark and says so, in place of
-            // what it belongs to; one stopped with it is quieter (tone muted).
+            // In the Apps view an App whose automation is paused says so, in place of what it
+            // belongs to; one stopped with it is quieter (tone muted).
             let pause = appPause(a)
-            out.append(SpecElement(id: "app:\(a.ref)", role: .tile, text: a.name, secondary: [appPauseLine(a) ?? appBelongs(a, owner: owner)],
+            out.append(SpecElement(id: "app:\(a.ref)", role: .tile, text: a.name,
+                                   secondary: [(full ? appPauseLine(a) : nil) ?? appBelongs(a, owner: owner)],
                                    fact: "app:\(a.ref)", target: "app:\(a.ref)",
-                                   tone: pause == .stoppedWith || pause == .paused ? .muted : .plain,
-                                   glyph: pause == .none ? .app : .paused, group: "apps", slug: a.slug))
+                                   tone: full && (pause == .stoppedWith || pause == .paused) ? .muted : .plain,
+                                   glyph: pause == .none ? .app : .paused, group: "apps", slug: a.slug, pinned: !full && pin(a) != nil))
         }
         if !apps.isEmpty && !full {
-            out.append(SpecElement(id: "apps:all", role: .action, text: "All Apps · \(apps.count)", fact: "apps:all", target: "all:apps", glyph: .app, group: "apps"))
+            out.append(SpecElement(id: "apps:all", role: .action, text: "All Apps · \(apps.count)", secondary: pausedAppsLine(apps).map { [$0] } ?? [],
+                                   fact: "apps:all", target: "all:apps", glyph: .app, group: "apps"))
         }
 
         // Automations: one grid, worst first.
@@ -444,7 +463,7 @@ enum HomeSpec {
             if ta != tb { return ta > tb }
             return a.name.localizedCompare(b.name) == .orderedAscending
         }
-        let sorted = full ? ordered : ordered.filter { pin($0) != nil } + ordered.filter { pin($0) == nil }.prefix(automationsLimit)
+        let sorted = full ? ordered : Array(ordered.prefix(automationsLimit))
         if sorted.isEmpty {
             out.append(SpecElement(id: "automations:none", role: .meta,
                                    text: empty ? "Nothing runs here yet. Tell Bench what you want, or ask it to find what already runs."
@@ -468,13 +487,15 @@ enum HomeSpec {
             out.append(SpecElement(id: "code:none", role: .meta, text: "No code or knowledge yet.", place: .deeper, group: "code"))
         }
         // Only the code doing something, busiest first; the rest is one tap away in All code.
+        // At most HomeCode.limit cards in all: the pinned code, the busy code, then the knowledge.
         let pinnedCode = s.projects.filter { pinOrder["project:\($0.id)"] != nil }.sorted { pinOrder["project:\($0.id)"]! < pinOrder["project:\($1.id)"]! }
-        for p in pinnedCode + HomeCode.busy(s.projects.filter { pinOrder["project:\($0.id)"] == nil }, now: s.now) {
+        let shownCode = Array((pinnedCode + HomeCode.busy(s.projects.filter { pinOrder["project:\($0.id)"] == nil }, now: s.now)).prefix(HomeCode.limit))
+        for p in shownCode {
             out.append(SpecElement(id: "project:\(p.id)", role: .row, text: p.name, secondary: HomeCode.runs(p.runs).map { [$0] } ?? [],
                                    fact: "code:\(p.id)", place: .deeper, target: "project:\(p.id)", glyph: .code, group: "code",
                                    badge: HomeCode.activity(p, now: s.now)))
         }
-        for k in knowledge {
+        for k in knowledge.prefix(max(0, HomeCode.limit - shownCode.count)) {
             let users = live.filter { u in u.links?.uses.contains { $0.found && ($0.id == k.id || $0.slug == k.slug) } == true }.count
             out.append(SpecElement(id: "knowledge:\(k.ref)", role: .row, text: k.name, secondary: k.purpose.isEmpty ? [] : [k.purpose],
                                    fact: "knowledge:\(k.ref)", place: .deeper, target: "unit:\(k.ref)", glyph: .knowledge, group: "code",

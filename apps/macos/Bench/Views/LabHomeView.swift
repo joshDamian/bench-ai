@@ -374,6 +374,11 @@ struct AppCard: View {
                     Text(element.secondary.first ?? "").font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                // Pinned to Home: the pin mark, as on the phone.
+                if element.pinned {
+                    Image(systemName: "pin.fill").font(.bench(TypeScale.xs, .regular)).foregroundStyle(theme.colors.muted)
+                        .accessibilityLabel("Pinned")
+                }
             }
             .labSurface(interactive: true, padding: Space.md + Space.half)
         }
@@ -482,14 +487,20 @@ struct AllAppsCard: View {
                 Image(systemName: "square.grid.2x2").font(.bench(TypeScale.xl, .regular)).foregroundStyle(theme.colors.muted)
                     .frame(width: LabSize.appIcon, height: LabSize.appIcon)
                     .background(theme.colors.fill(0.06), in: RoundedRectangle(cornerRadius: theme.radius, style: .continuous))
-                Text(element.text).font(.bench(TypeScale.md, element.type.weight)).foregroundStyle(theme.colors.text).lineLimit(1)
+                VStack(alignment: .leading, spacing: Space.half) {
+                    Text(element.text).font(.bench(TypeScale.md, element.type.weight)).foregroundStyle(theme.colors.text).lineLimit(1)
+                    // Which Apps are paused, said once (the phone says the same).
+                    if let line = element.secondary.first {
+                        Text(line).font(.bench(TypeScale.sm)).foregroundStyle(theme.colors.muted).lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.bench(TypeScale.sm, .medium)).foregroundStyle(theme.colors.muted)
             }
             .labSurface(interactive: true, padding: Space.md + Space.half)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(element.text)
+        .accessibilityLabel(([element.text] + element.secondary).joined(separator: ". "))
     }
 }
 

@@ -339,6 +339,7 @@ enum DebugLinks {
         case "states":
             // Made-up waiting, agent and one-off states (Data/LabPreviewStates.swift).
             LabPreviewStates.on = item("on") != "0"
+            LabPreviewStates.appsPaused = Int(item("paused") ?? "") ?? 2
             if LabPreviewStates.on, let store = model.store {
                 store.projects = LabPreviewStates.projects()
                 store.tasks = LabPreviewStates.tasks()

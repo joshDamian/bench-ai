@@ -11,6 +11,9 @@ enum LabPreviewStates {
     /// Pinned to Home in the made-up lab (the phone's Preview.kt pins the same).
     static var pins = ["unit:melee-farm", "unit:wallet", "project:moments"]
     static let waiter = "hyperliquid-trader"
+    /// How many of the made-up Apps a pause reaches (2, 1 or 0), for pictures of Home's Apps:
+    /// `bench://states?on=1&paused=1`. At 1 Textile Stitch bot (and Stitch board) stays paused.
+    static var appsPaused = 2
 
     private static func ago(_ minutes: Double) -> String { LabDate.iso(Date().addingTimeInterval(-minutes * 60)) }
 
@@ -76,7 +79,12 @@ enum LabPreviewStates {
             system("delphi-agent", "Delphi agent", "Work", "Answers forecasting questions.", "unknown", nil, [], [], stage: "draft"),
             fx, stitch, portal, board, app, vault, kb,
         ] + more()
-        return list.map(overlay)
+        let unpause: Set<String> = appsPaused <= 0 ? ["hyperfx-simplex-node", "hyperfx-portal", "textile-stitch-bot", "stitch-board"]
+            : appsPaused == 1 ? ["hyperfx-simplex-node", "hyperfx-portal"] : []
+        return list.map { u in
+            guard unpause.contains(u.slug) else { return u }
+            var v = u; v.paused = nil; v.systemPaused = nil; v.state = "kept"; return v
+        }.map(overlay)
     }
 
     /// More of everything than Home shows (Design-brief.md, "One rule for every section"):
@@ -105,7 +113,7 @@ enum LabPreviewStates {
             ok("fills-reconciler", "Fills reconciler", "Money", "Matches every fill to its order.", "Fills matched", 6),
             ready, recorder,
             app("job-tracker", "Job tracker", owner: "job-hunter"), app("wallet", "Wallet"), app("fills-viewer", "Fills viewer", owner: "fills-reconciler"),
-            app("digest-reader", "Digest reader", owner: "night-digest"), app("postcards", "Postcards"), app("research-notes", "Research notes"),
+            app("digest-reader", "Digest reader", owner: "night-digest"), app("postcards", "Postcards"), app("research-notes", "Research notes and reading list"),
             app("price-board", "Price board", owner: "price-feed"), app("caller-board", "Caller board", owner: "caller-watcher"),
         ]
     }

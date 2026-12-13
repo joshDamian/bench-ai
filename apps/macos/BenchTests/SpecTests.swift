@@ -261,7 +261,7 @@ final class HomeSpecTests: XCTestCase {
         XCTAssertNil(spec.element("draft:meme"), "\(label): no not-live cards on Home")
         if !live { XCTAssertNil(spec.element("auto:meme")) }
         if full {
-            for id in ["auto:book", "app:board", "app:vault", "notlive:line", "knowledge:kb", "apps:all"] { XCTAssertNotNil(spec.element(id), "\(label): \(id)") }
+            for id in ["auto:book", "app:board", "app:vault", "notlive:line", "apps:all"] { XCTAssertNotNil(spec.element(id), "\(label): \(id)") }
             // The line counts every automation not live yet, the ready one included when it is a draft.
             XCTAssertEqual(spec.element("notlive:line")?.text, live ? "1 not live yet" : "2 not live yet", label)
             XCTAssertEqual(spec.element("notlive:line")?.target, "all:automations?state=notlive", label)
@@ -285,7 +285,7 @@ final class HomeSpecTests: XCTestCase {
             XCTAssertEqual(spec.element("project:p2")?.secondary, [], "\(label): nothing runs from it, so no line")
             XCTAssertEqual(all?.text, "All code · 5", label)
         case .many:
-            XCTAssertEqual(codeCards.map(\.id), ["project:m5", "project:m6", "project:m4", "project:m3", "project:m9", "project:m1"], "\(label): six, busiest first")
+            XCTAssertEqual(codeCards.map(\.id), ["project:m5", "project:m6", "project:m4", "project:m3", "project:m9"], "\(label): five, busiest first")
             XCTAssertEqual(spec.element("project:m5")?.badge, "1 change fails its checks", label)
             XCTAssertEqual(spec.element("project:m5")?.secondary, ["Runs Meme hunter, Book keeper and 1 more"], label)
             XCTAssertEqual(spec.element("project:m4")?.badge, "Bench is changing it now", label)
@@ -299,10 +299,23 @@ final class HomeSpecTests: XCTestCase {
         // R3: no line is the same on two code cards.
         let lines = codeCards.flatMap(\.secondary)
         XCTAssertEqual(lines.count, Set(lines).count, "\(label): a line repeated across code cards: \(lines)")
-        if full { XCTAssertEqual(spec.items("code").filter { $0.id.hasPrefix("knowledge:") }.count, 1, "\(label): knowledge stays") }
-        // An App whose automation is paused: the pause mark and its line; stopped, quieter.
+        // The knowledge fills what the code leaves of the five cards.
+        if full { XCTAssertEqual(spec.items("code").filter { $0.id.hasPrefix("knowledge:") }.count, min(1, HomeCode.limit - codeCards.count), "\(label): knowledge in what is left") }
+        XCTAssertLessThanOrEqual(spec.items("code").filter { $0.role == .row && $0.id != "code:all" }.count, 5, label)
+        // An App whose automation is paused: on Home, said once in the All Apps entry (no card,
+        // no pause line); in the Apps view, the pause mark and its line, and stopped, quieter.
         if full {
-            let tile = spec.element("app:meme-board")
+            let home = spec.element("app:meme-board")
+            if paused {
+                XCTAssertNil(home, "\(label): a paused App is not on Home")
+                XCTAssertEqual(spec.element("apps:all")?.secondary, ["Meme board is paused"], label)
+                XCTAssertFalse(spec.elements.flatMap(\.words).contains { $0 == "Meme hunter is paused" || $0.hasPrefix("Paused with") }, "\(label): no pause line on Home")
+            } else {
+                XCTAssertEqual(home?.secondary, ["Meme hunter"], "\(label): what it belongs to")
+                XCTAssertEqual(home?.tone, .plain, label)
+                XCTAssertEqual(spec.element("apps:all")?.secondary, [], "\(label): nothing paused, no line")
+            }
+            let tile = HomeSpec.of(HomeInput(units: units, choice: Fixture.choice(.ready), now: now), full: true).element("app:meme-board")
             XCTAssertEqual(tile?.target, "app:meme-board", label)
             switch (paused, stop) {
             case (false, _): XCTAssertEqual(tile?.glyph, .app, label); XCTAssertEqual(tile?.tone, .plain, label); XCTAssertEqual(tile?.secondary, ["Meme hunter"], label)
@@ -337,8 +350,12 @@ final class HomeSpecTests: XCTestCase {
         XCTAssertEqual(spec.element("loading") != nil, !loaded)
     }
 
-    /// The one rule for every section (Design-brief.md): limits, busiest first, pinned on top,
-    /// "All … · N" last, over health × live × paused × gate × ask × code × pinned × many.
+    /// Nothing pinned; one of each kind pinned; more of each kind pinned than Home has room for.
+    enum Pins: CaseIterable { case none, one, moreThanFit }
+
+    /// The one rule for every section (Design-brief.md): limits, busiest first, pinned first and
+    /// inside the limit, "All … · N" last, over health × live × paused × gate × ask × code ×
+    /// pins × many × Apps paused (0, 1, 2, 3 or more).
     func testEveryHomeSelectionHoldsTheRule() {
         var states = 0
         for health in Fixture.Health.allCases {
@@ -347,10 +364,12 @@ final class HomeSpecTests: XCTestCase {
                     for gate in [false, true] {
                         for ask in [false, true] {
                             for code in Fixture.Code.allCases {
-                                for pinned in [false, true] {
+                                for pins in Pins.allCases {
                                     for many in [false, true] {
-                                        states += 1
-                                        select(health: health, live: live, paused: paused, gate: gate, ask: ask, code: code, pinned: pinned, many: many)
+                                        for appsPaused in 0...3 {
+                                            states += 1
+                                            select(health: health, live: live, paused: paused, gate: gate, ask: ask, code: code, pins: pins, many: many, appsPaused: appsPaused)
+                                        }
                                     }
                                 }
                             }
@@ -359,11 +378,12 @@ final class HomeSpecTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(states, 4 * 2 * 2 * 2 * 2 * 4 * 2 * 2)
+        XCTAssertEqual(states, 4 * 2 * 2 * 2 * 2 * 4 * 3 * 2 * 4)
     }
 
-    private func select(health: Fixture.Health, live: Bool, paused: Bool, gate: Bool, ask: Bool, code: Fixture.Code, pinned: Bool, many: Bool) {
-        let label = "\(health) live=\(live) paused=\(paused) gate=\(gate) ask=\(ask) code=\(code) pinned=\(pinned) many=\(many)"
+    private func select(health: Fixture.Health, live: Bool, paused: Bool, gate: Bool, ask: Bool, code: Fixture.Code, pins pinAxis: Pins, many: Bool, appsPaused: Int) {
+        let pinned = pinAxis != .none
+        let label = "\(health) live=\(live) paused=\(paused) gate=\(gate) ask=\(ask) code=\(code) pins=\(pinAxis) many=\(many) appsPaused=\(appsPaused)"
         let subject = Fixture.unit("Meme hunter", slug: "meme", health: health, live: live, paused: paused)
         var units = [subject] + Fixture.others()
         if many {
@@ -380,7 +400,31 @@ final class HomeSpecTests: XCTestCase {
                 units.append(a)
             }
         }
-        let pins = pinned ? ["unit:quiet9", "unit:app11", "unit:book", "project:q2"] : []
+        // The first Apps are reached by a pause, each a different way: kept open, stopped with
+        // Book keeper, paused on their own; "3 or more" is four when there are enough.
+        let appAt = units.indices.filter { units[$0].isApp }
+        for (n, i) in appAt.prefix(appsPaused >= 3 ? 4 : appsPaused).enumerated() {
+            let book = units.first { $0.slug == "book" }!
+            switch n % 3 {
+            case 0: units[i].systemPaused = LabPauseRef(id: book.id, slug: book.slug, name: book.name, at: ago(30), reason: "")
+            case 1: units[i].state = "paused"; units[i].paused = LabPause(at: ago(30), by: "person", reason: "Paused with Book keeper.",
+                                                                          with: LabPauseRef(id: book.id, slug: book.slug, name: book.name))
+            default: units[i].state = "paused"; units[i].paused = LabPause(at: ago(30), by: "person", reason: "")
+            }
+        }
+        let projects = Fixture.code(code)
+        let pins: [String]
+        switch pinAxis {
+        case .none: pins = []
+        case .one: pins = ["unit:quiet9", "unit:app11", "unit:book", "project:q2"]
+        case .moreThanFit:
+            // Six Apps from the last (the first, maybe paused, among them), seven automations
+            // from the last, every project: more than each section has room for.
+            let a = units.filter(\.isApp)
+            let appPins = (Array(a.reversed().prefix(5)) + [a[0]]).map { "unit:\($0.id)" }
+            let autoPins = units.filter { $0.kind == "system" && !$0.isDraft }.reversed().prefix(7).map { "unit:\($0.id)" }
+            pins = Array(NSOrderedSet(array: appPins + autoPins).array as! [String]) + projects.map { "project:\($0.id)" }
+        }
         var gates: [LabApproval] = []
         if gate {
             var a = LabApproval()
@@ -389,7 +433,7 @@ final class HomeSpecTests: XCTestCase {
         }
         let asks = ask ? [HomeAsk(id: "s1", title: "Why is the launch stream silent?", unitName: subject.name, unitRef: subject.ref, at: ago(4))] : []
         // Book keeper's App was opened here a minute ago: it comes first among the unpinned.
-        let spec = HomeSpec.of(HomeInput(units: units, gate: gates, asks: asks, projects: Fixture.code(code), choice: Fixture.choice(.ready),
+        let spec = HomeSpec.of(HomeInput(units: units, gate: gates, asks: asks, projects: projects, choice: Fixture.choice(.ready),
                                          now: now, pins: pins, appOpened: ["board": now.timeIntervalSince1970 - 60]))
         let defects = SpecRules.defects(spec) + Fixture.leaked(spec)
         XCTAssertTrue(defects.isEmpty, "\(label): \(defects.joined(separator: "; "))")
@@ -413,20 +457,39 @@ final class HomeSpecTests: XCTestCase {
         } else {
             XCTAssertNil(spec.element("needs:more"), label)
         }
-        // Apps: pinned first, then at most eight, then "All Apps · N" last.
+        // Apps: the pinned ones first (in pin order), then the one opened here last, then by
+        // name; a paused one only when pinned; at most four in all, then "All Apps · N" last.
         let tiles = spec.items("apps").filter { $0.role == .tile }
-        let pinnedApps = pinned && many ? 1 : 0
-        XCTAssertEqual(tiles.count, min(apps.count - pinnedApps, 8) + pinnedApps, label)
-        if pinnedApps == 1 { XCTAssertEqual(tiles.first?.id, "app:app11", "\(label): the pinned App first") }
-        else { XCTAssertEqual(tiles.first?.id, "app:board", "\(label): the App opened last comes first") }
+        let pinnedApps = pins.compactMap { p in apps.first { "unit:\($0.id)" == p } }
+        let opened: (LabUnit) -> Bool = { $0.id == "board" }
+        let restApps = apps.filter { a in !pinnedApps.contains { $0.id == a.id } && appPause(a) == .none }.sorted { a, b in
+            if opened(a) != opened(b) { return opened(a) }
+            return a.name.localizedCompare(b.name) == .orderedAscending
+        }
+        let expectedApps = Array((pinnedApps + restApps).prefix(4))
+        XCTAssertEqual(tiles.map(\.id), expectedApps.map { "app:\($0.ref)" }, label)
+        for (t, a) in zip(tiles, expectedApps) {
+            let owner = a.owner.isEmpty ? nil : live_.first { $0.slug == a.owner }
+            XCTAssertEqual(t.secondary, [appBelongs(a, owner: owner)], "\(label): \(a.name) says what it belongs to")
+            XCTAssertEqual(t.pinned, pinnedApps.contains { $0.id == a.id }, "\(label): \(a.name) pin mark")
+            XCTAssertEqual(t.tone, .plain, "\(label): \(a.name) is not faded on Home")
+            XCTAssertEqual(t.glyph, appPause(a) == .none ? .app : .paused, "\(label): \(a.name) pause mark")
+        }
+        if pinAxis == .moreThanFit { XCTAssertEqual(tiles.map(\.id), pinnedApps.prefix(4).map { "app:\($0.ref)" }, "\(label): the first four pins") }
         XCTAssertEqual(spec.items("apps").last?.id, "apps:all", label)
         XCTAssertEqual(spec.element("apps:all")?.text, "All Apps · \(apps.count)", label)
-        // Paused Apps last among the unpinned (none in this fixture is paused, so: none before a running one).
-        // Automations: pinned first, then failing, waiting, the most recently active; at most six.
+        let pausedNames = apps.filter { appPause($0) != .none }.map(\.name).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        let pausedWords: [String] = pausedNames.isEmpty ? [] : pausedNames.count == 1 ? ["\(pausedNames[0]) is paused"]
+            : pausedNames.count == 2 ? ["\(pausedNames[0]) and \(pausedNames[1]) are paused"] : ["\(pausedNames.count) Apps are paused"]
+        XCTAssertEqual(spec.element("apps:all")?.secondary, pausedWords, label)
+        XCTAssertEqual(pausedNames.count, min(appAt.count, appsPaused >= 3 ? 4 : appsPaused), label)
+        // Automations: pinned first, then failing, waiting, the most recently active; at most five in all.
         let rows = spec.items("automations").filter { $0.role == .row }
-        let pinnedAutos = pinned ? (many ? 2 : 1) : 0
-        XCTAssertEqual(rows.count, min(autos.count - pinnedAutos, 6) + pinnedAutos, label)
-        if pinned {
+        let pinnedAutoList = pins.compactMap { p in autos.first { "unit:\($0.id)" == p } }
+        let pinnedAutos = pinnedAutoList.count
+        XCTAssertEqual(rows.count, min(autos.count, 5), label)
+        XCTAssertEqual(rows.prefix(min(5, pinnedAutos)).map(\.id), pinnedAutoList.prefix(5).map { "auto:\($0.ref)" }, "\(label): the pins first, in pin order")
+        if pinAxis == .one {
             XCTAssertEqual(rows.first?.id, many ? "auto:quiet9" : "auto:book", "\(label): the first pin first")
             if many { XCTAssertEqual(rows.dropFirst().first?.id, "auto:book", label) }
         }
@@ -439,11 +502,33 @@ final class HomeSpecTests: XCTestCase {
         let quietDrafts = live_.filter { $0.isDraft && $0.kind != "app" }.count
         XCTAssertEqual(spec.element("notlive:line")?.text, quietDrafts == 0 ? nil : "\(quietDrafts) not live yet", label)
         XCTAssertFalse(spec.elements.contains { $0.id.hasPrefix("draft:") }, label)
-        // Code: the pinned project first, even when it is quiet.
+        // Code and knowledge: the pinned code first, even when it is quiet, then the busy code,
+        // then the knowledge; at most five cards in all.
         let code_ = spec.items("code").filter { $0.id.hasPrefix("project:") }
-        if pinned && code != .none { XCTAssertEqual(code_.first?.id, "project:q2", "\(label): the pinned project first") }
+        let pinnedCode = pins.compactMap { p in projects.first { "project:\($0.id)" == p } }
+        let expectedCode = Array((pinnedCode + HomeCode.busy(projects.filter { p in !pinnedCode.contains { $0.id == p.id } }, now: now)).prefix(5))
+        XCTAssertEqual(code_.map(\.id), expectedCode.map { "project:\($0.id)" }, label)
+        if pinAxis == .one && code != .none { XCTAssertEqual(code_.first?.id, "project:q2", "\(label): the pinned project first") }
         if !pinned && code == .quiet { XCTAssertTrue(code_.isEmpty, label) }
-        XCTAssertEqual(code_.count <= 6 + (pinned && code != .none ? 1 : 0), true, label)
+        let knowledgeCards = spec.items("code").filter { $0.id.hasPrefix("knowledge:") }
+        XCTAssertEqual(knowledgeCards.count, min(live_.filter { $0.kind == "resource" }.count, 5 - code_.count), "\(label): knowledge in what the code leaves")
+    }
+
+    /// The All Apps entry says the paused Apps once, in the phone's words.
+    func testThePausedAppsAreSaidOnceInTheSameWords() {
+        let sys = Fixture.unit("Meme hunter", slug: "meme", health: .ok, paused: true)
+        func lab(_ n: Int) -> [LabUnit] {
+            ["Stitch board", "Meme dashboard", "Vault", "Atlas"].enumerated().map { i, name in
+                var a = LabUnit(); a.id = name.lowercased(); a.slug = a.id; a.name = name; a.kind = "app"; a.state = "kept"
+                if i < n { a.systemPaused = LabPauseRef(id: sys.id, slug: sys.slug, name: sys.name, at: ago(5), reason: "") }
+                return a
+            }
+        }
+        XCTAssertNil(pausedAppsLine(lab(0)))
+        XCTAssertEqual(pausedAppsLine(lab(1)), "Stitch board is paused")
+        XCTAssertEqual(pausedAppsLine(lab(2)), "Meme dashboard and Stitch board are paused")
+        XCTAssertEqual(pausedAppsLine(lab(3)), "3 Apps are paused")
+        XCTAssertEqual(pausedAppsLine(lab(4)), "4 Apps are paused")
     }
 
     func testAutomationsFiltersByAreaAndState() {
