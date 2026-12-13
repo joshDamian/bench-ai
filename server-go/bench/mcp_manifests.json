@@ -823,6 +823,67 @@
             }
           },
           {
+            "name": "unit_create",
+            "description": "Make a new unit as a draft. From a type (name@version) it pins the type, holds the inputs you give, takes its promises and parts from the type, and gets a runbook at .bench/runbooks/<slug>.md from the type outline; without a type it is a plain draft with a name, kind and purpose. The slug must be free in the lab, the project must exist, and every required input must be given. It is gated as unit_create: if the gate answers ask, nothing is written and you get the approval that waits for the person; do not retry until they answer.",
+            "inputSchema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "type": "object",
+              "properties": {
+                "project": {
+                  "type": "string",
+                  "description": "The project it goes in, by id or name"
+                },
+                "slug": {
+                  "type": "string",
+                  "description": "The file name and short name: lower-case words joined by dashes"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "What you say out loud"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "system",
+                    "app",
+                    "resource"
+                  ],
+                  "description": "What the unit is; taken from the type when it names one"
+                },
+                "area": {
+                  "type": "string",
+                  "description": "A group for the home screen, such as Money"
+                },
+                "purpose": {
+                  "type": "string",
+                  "description": "What the unit is for, in a sentence"
+                },
+                "type": {
+                  "type": "string",
+                  "description": "A type to make it from, as name@version, such as fx-liquidity-node@1"
+                },
+                "inputs": {
+                  "type": "object",
+                  "description": "What the type asks each unit for, by input name"
+                }
+              },
+              "required": [
+                "project",
+                "slug",
+                "name"
+              ]
+            },
+            "annotations": {
+              "readOnlyHint": false
+            },
+            "execution": {
+              "taskSupport": "forbidden"
+            },
+            "_meta": {
+              "anthropic/alwaysLoad": true
+            }
+          },
+          {
             "name": "part_control",
             "description": "Start, restart or stop one part of a unit, through the gate. A service or schedule part is run by the machine's runner; an observed part belongs to whatever already runs it. If the gate answers ask, the action waits for the person's answer and nothing runs yet; a spending part always asks for anyone but the person. Do not retry an ask.",
             "inputSchema": {
@@ -1043,6 +1104,9 @@
         },
         {
           "name": "unit_apply"
+        },
+        {
+          "name": "unit_create"
         },
         {
           "name": "part_control"

@@ -76,6 +76,16 @@ func labTools(svc *Service, tools map[string]func(context.Context, *Obj) *Obj, s
 		return labApplyText(res), nil
 	})
 
+	tools["unit_create"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
+		req := unitCreateFrom(a)
+		req.ID = ""
+		res, err := lab.CreateUnit(req, agent)
+		if err != nil {
+			return "", err
+		}
+		return labCreateText(res), nil
+	})
+
 	tools["part_control"] = toolFn(func(ctx context.Context, a *Obj) (string, error) {
 		ref := a.Str("unit")
 		if ref == "" {
@@ -460,4 +470,18 @@ func shortTime(at string) string {
 		return at[11:16]
 	}
 	return at
+}
+
+// labCreateText says what unit_create did: made the Unit, or asked the person.
+func labCreateText(res *Obj) string {
+	if res.Str("decision") == "ask" {
+		ap := res.ObjAt("approval")
+		return fmt.Sprintf("Nothing is created yet. Making %s (%s) needs the person's answer: %s The approval is %v and waits for them; do not ask again until they answer.",
+			res.Str("unit"), res.Str("slug"), res.Str("reason"), ap.Get("id"))
+	}
+	out := fmt.Sprintf("Created %s as a draft: %s, id %s, commit %s.", res.Str("unit"), res.Str("path"), res.Str("id"), res.Str("commit"))
+	if rb := res.Str("runbook"); rb != "" {
+		out += " Its runbook is " + rb + "."
+	}
+	return out
 }

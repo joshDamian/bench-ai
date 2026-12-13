@@ -428,6 +428,11 @@ func ParseUnitType(text []byte) (*UnitType, []UnitProblem) {
 		if p.Says == "" {
 			pl.errorf("promises."+p.Name+".says", "required")
 		}
+		// A template with no check was allowed before types gave their promises to Units. It
+		// stays valid, but it is not given to Units: a promise needs a check to be kept.
+		if raw.ObjAt("promises").ObjAt(p.Name).ObjAt("check") == nil {
+			pl.warnf("promises."+p.Name+".check", "a promise template with no check is not given to the type's Units")
+		}
 	}
 	t.Problems = pl.list
 	return t, pl.list

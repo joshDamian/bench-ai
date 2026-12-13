@@ -359,8 +359,10 @@ func checkUnitRefs(units []*parsedUnit, types []*parsedType) {
 			if t, msg := typeSet.resolve(pu.projectID, u.Type); msg != "" {
 				pl.errorf("type", "%s", msg)
 			} else if t != nil {
+				kindOK := true
 				if t.Kind != "" && u.Kind != "" && t.Kind != u.Kind {
 					pl.errorf("type", "%s makes a %s, not a %s", u.Type, t.Kind, u.Kind)
+					kindOK = false
 				}
 				given := map[string]bool{}
 				if u.Inputs != nil {
@@ -381,6 +383,11 @@ func checkUnitRefs(units []*parsedUnit, types []*parsedType) {
 							pl.warnf("inputs."+k, "%s does not ask for this input", u.Type)
 						}
 					}
+				}
+				if kindOK {
+					// The Unit takes the type's promises and parts (lab_types.go).
+					u = inheritType(u, t, pl)
+					pu.u = u
 				}
 			}
 		}

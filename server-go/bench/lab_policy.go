@@ -354,6 +354,18 @@ func (r *Registry) performApproved(row *Obj) (string, error) {
 			return "", err
 		}
 		return "applied: " + v.Str("commit"), nil
+	case "unit_create":
+		request, _ := ParseJSON(row.Str("request")).(*Obj)
+		if request == nil {
+			return "", fmt.Errorf("the approval carries no unit to create")
+		}
+		c := unitCreateFrom(request)
+		c.ID = row.Str("unit_id")
+		v, err := r.CreateUnit(c, personActor())
+		if err != nil {
+			return "", err
+		}
+		return "created: " + v.Str("commit"), nil
 	case "takeover":
 		request, _ := ParseJSON(row.Str("request")).(*Obj)
 		if request == nil {

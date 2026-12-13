@@ -1729,6 +1729,12 @@ func (s *Server) labRoutes() {
 		}
 		return lab.applyPatch(c.params[0], text, ctxtActor(c))
 	})
+	// A new Unit: a draft manifest, from a type or plain, gated as unit_create and committed.
+	s.route("POST", "/api/v1/units", func(c *ctxt) (any, error) {
+		req := unitCreateFrom(c.body)
+		req.ID = "" // a fresh id, always; only an approved ask carries one
+		return lab.CreateUnit(req, ctxtActor(c))
+	})
 	// start, restart and stop go through the gate; an ask comes back with the approval.
 	s.route("POST", "/api/v1/units/:id/parts/:name/:action", func(c *ctxt) (any, error) {
 		return lab.Control(c.params[0], q(c, "project"), c.params[1], c.params[2], ctxtActor(c))
