@@ -1754,10 +1754,6 @@ func (s *Server) labRoutes() {
 		}
 		return lab.Spend(c.params[0], q(c, "project"), part, amount, c.body.Str("note"), act)
 	})
-	// start, restart and stop go through the gate; an ask comes back with the approval.
-	s.route("POST", "/api/v1/units/:id/parts/:name/:action", func(c *ctxt) (any, error) {
-		return lab.Control(c.params[0], q(c, "project"), c.params[1], c.params[2], ctxtActor(c))
-	})
 	s.route("GET", "/api/v1/units/:id/parts/:name/logs", func(c *ctxt) (any, error) {
 		lines, err := intParam(c, "lines")
 		if err != nil {
@@ -1784,6 +1780,11 @@ func (s *Server) labRoutes() {
 	// stopped, and the part observed again in the manifest, in one step through the gate.
 	s.route("POST", "/api/v1/units/:id/parts/:name/takeover/undo", func(c *ctxt) (any, error) {
 		return lab.UndoTakeover(c.params[0], q(c, "project"), c.params[1], ctxtActor(c))
+	})
+	// start, restart and stop go through the gate; an ask comes back with the approval. It is
+	// registered after takeover: the first route that matches answers, and :action would take it.
+	s.route("POST", "/api/v1/units/:id/parts/:name/:action", func(c *ctxt) (any, error) {
+		return lab.Control(c.params[0], q(c, "project"), c.params[1], c.params[2], ctxtActor(c))
 	})
 	// The person answers an approval. An agent cannot: there is no tool for this and the
 	// handler refuses a caller that is not the person.

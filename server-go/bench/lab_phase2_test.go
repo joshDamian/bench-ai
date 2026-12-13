@@ -6,6 +6,9 @@ package bench
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -677,5 +680,41 @@ func TestApplyPatchWritesANewNestedMapping(t *testing.T) {
 	d := unitBySlug(t, svc, "farm").ObjAt("declared")
 	if !d.ObjAt("operator").Bool("on") || len(arr(d.ObjAt("operator").Get("wake"))) != 2 {
 		t.Fatalf("the index reads operator %v", ToJSON(d.Get("operator")))
+	}
+}
+
+// The takeover route answers over HTTP. It was registered after /parts/:name/:action, which
+// matched first and refused "takeover" as an action, so the step was reachable only in Go.
+func TestTakeoverRouteAnswersOverHTTP(t *testing.T) {
+	svc := labService(t)
+	fr := newFakeRunner()
+	svc.Lab.SetRunner(fr)
+	fakeCrontab(t, []string{"41 */3 * * * cd /x/farm && node farm.mjs >> cron.log 2>&1"})
+	labProject(t, svc, "lab", map[string]string{".bench/units/farm.yaml": observedFarm})
+	svc.Lab.CheckDue()
+	ts := httptest.NewServer(NewServer(svc, AppRoot))
+	defer ts.Close()
+
+	post := func(path, body string) (int, *Obj) {
+		resp, err := http.Post(ts.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		o, _ := ParseJSON(string(b)).(*Obj)
+		return resp.StatusCode, o
+	}
+	code, res := post("/api/v1/units/farm/parts/farm/takeover",
+		`{"become":{"kind":"schedule","run":"node farm.mjs","cron":"41 */3 * * *"},"force":true}`)
+	if code != 200 || res.Str("state") != "up" {
+		t.Fatalf("takeover over HTTP: %d %s", code, ToJSON(res))
+	}
+	if fr.applied["bench-farm-farm"] == nil {
+		t.Fatal("the part was not started")
+	}
+	// start, restart and stop still reach Control.
+	if code, res := post("/api/v1/units/farm/parts/farm/stop", `{}`); code != 200 || res.Str("action") != "stop" {
+		t.Fatalf("stop over HTTP: %d %s", code, ToJSON(res))
 	}
 }
