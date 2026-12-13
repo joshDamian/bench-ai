@@ -172,11 +172,31 @@ func writeMachineOffline(w http.ResponseWriter, r *http.Request, machine string)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(503)
 	name := html.EscapeString(machine)
+	// The page is served on the App's own origin, so it cannot load Bench's stylesheet; the values
+	// are design-tokens.json's, under the same names (UI-RULES R11, R13, R15).
 	fmt.Fprintf(w, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%s is not connected</title></head>
-<body><main><h1>%s is not connected</h1>
-<p>This App runs on %s. Bench cannot reach it until %s links to Bench again.</p>
-<p>Reload this page when %s is back.</p></main></body></html>
-`, name, name, name, name, name)
+<meta name="color-scheme" content="light dark">
+<title>%[1]s is not connected</title>
+<style>
+:root{--bg:#f7f8fb;--surface:#ffffff;--text:#1f2228;--muted:#5f6371;--line:#e1e3e8;--accent:#5a6882;--on-accent:#ffffff;--warn:#865b00;
+--font-ui:-apple-system,BlinkMacSystemFont,"Inter",ui-sans-serif,system-ui,sans-serif;--text-sm:12.5px;--text-md:14px;--text-2xl:28px;
+--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-7:32px;--radius:10px}
+@media (prefers-color-scheme:dark){:root{--bg:#0a0c10;--surface:#11151b;--text:#edf2f7;--muted:#8e9aaa;--line:#29313c;--accent:#9fb9ff;--on-accent:#0b0d10;--warn:#ffd37a}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:400 var(--text-md)/1.5 var(--font-ui);padding:var(--space-6)}
+main{max-width:440px;text-align:center}
+.mark{width:48px;height:48px;margin:0 auto var(--space-4);border-radius:50%%;display:grid;place-items:center;background:var(--surface);box-shadow:0 0 0 1px var(--line);color:var(--warn)}
+h1{font-size:var(--text-2xl);font-weight:650;letter-spacing:-.02em;line-height:1.2;margin:0 0 var(--space-3)}
+p{margin:0 0 var(--space-6);color:var(--muted)}
+a{display:inline-flex;align-items:center;min-height:44px;padding:0 var(--space-6);border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:600;text-decoration:none}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+</style></head>
+<body><main>
+<div class="mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M9 16.2a5 5 0 0 1 6 0"/><path d="M12 20h.01"/><path d="M3 3l18 18"/></svg></div>
+<h1>%[1]s is not connected</h1>
+<p>This App runs on %[1]s. It opens again when %[1]s links to Bench.</p>
+<a href="">Reload</a>
+</main></body></html>
+`, name)
 }
