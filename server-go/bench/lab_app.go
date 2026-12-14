@@ -70,12 +70,28 @@ func (r *Registry) OpenApp(ref, project, scheme, requestHost string) (*Obj, erro
 		return nil, err
 	}
 
-	host := appOriginHost(u.Slug, requestHost)
-	if host == "" {
-		return nil, fail("The Bench address is not known, so an App origin cannot be built", 400)
+	// On a tailnet the App has its own HTTPS port on the machine name (lab_app_ports.go);
+	// elsewhere it is <slug>.apps.<host>.
+	r.appMu.Lock()
+	tailnetOrigin := r.appOrigin
+	r.appMu.Unlock()
+	origin := ""
+	if tailnetOrigin != nil {
+		o, err := tailnetOrigin(u.Slug, requestHost)
+		if err != nil {
+			return nil, fail("The App's address on the tailnet could not be made: "+err.Error(), 502)
+		}
+		origin = o
 	}
-	if scheme == "" {
-		scheme = "http"
+	if origin == "" {
+		host := appOriginHost(u.Slug, requestHost)
+		if host == "" {
+			return nil, fail("The Bench address is not known, so an App origin cannot be built", 400)
+		}
+		if scheme == "" {
+			scheme = "http"
+		}
+		origin = scheme + "://" + host
 	}
 	token, err := newAppToken()
 	if err != nil {
@@ -87,7 +103,6 @@ func (r *Registry) OpenApp(ref, project, scheme, requestHost string) (*Obj, erro
 	r.appTickets[token] = &appTicket{slug: u.Slug, unitKey: view.Str("key"), expires: expires}
 	r.appMu.Unlock()
 
-	origin := scheme + "://" + host
 	start := u.Open.Path
 	if start == "" {
 		start = "/"
@@ -106,6 +121,13 @@ func (r *Registry) OpenApp(ref, project, scheme, requestHost string) (*Obj, erro
 func (r *Registry) SetPublicHost(host string) {
 	r.appMu.Lock()
 	r.publicHost = host
+	r.appMu.Unlock()
+}
+
+// SetAppOrigin gives the registry the server's way to make an App's tailnet origin.
+func (r *Registry) SetAppOrigin(f func(slug, requestHost string) (string, error)) {
+	r.appMu.Lock()
+	r.appOrigin = f
 	r.appMu.Unlock()
 }
 
@@ -291,7 +313,9 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
 	token := r.URL.Query().Get(appTicketParam)
 	bootstrap := token != ""
 	if token == "" {
-		if c, err := r.Cookie(appCookieName); err == nil {
+		if c, err := r.Cookie(appCookieFor(slug)); err == nil {
+			token = c.Value
+		} else if c, err := r.Cookie(appCookieName); err == nil {
 			token = c.Value
 		}
 	}
@@ -323,7 +347,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
 		q.Del(appTicketParam)
 		r.URL.RawQuery = q.Encode()
 		cookie = (&http.Cookie{
-			Name: appCookieName, Value: token, Path: "/", HttpOnly: true,
+			Name: appCookieFor(slug), Value: token, Path: "/", HttpOnly: true,
 			SameSite: http.SameSiteLaxMode, MaxAge: int(appTicketTTL / time.Second),
 			Secure: r.TLS != nil,
 		}).String()
@@ -340,10 +364,10 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, slug string) {
 			req.URL.Scheme = "http"
 			req.URL.Host = route.dial
 			req.Host = route.host
-			// Bench's own ticket is not the App's business. Every other cookie passes: an App
-			// with its own login must keep it.
+			// Bench's own cookies (its tickets and its login) are not the App's business. Every
+			// other cookie passes: an App with its own login must keep it.
 			if ck := req.Header.Get("Cookie"); ck != "" {
-				if rest := withoutCookie(ck, appCookieName); rest != "" {
+				if rest := withoutBenchCookies(ck); rest != "" {
 					req.Header.Set("Cookie", rest)
 				} else {
 					req.Header.Del("Cookie")
@@ -419,7 +443,9 @@ func (s *Server) serveNativeApp(w http.ResponseWriter, r *http.Request, ref, res
 	}
 	token := r.Header.Get("X-Bench-App-Ticket")
 	if token == "" {
-		if c, err := r.Cookie(appCookieName); err == nil {
+		if c, err := r.Cookie(appCookieFor(u.Slug)); err == nil {
+			token = c.Value
+		} else if c, err := r.Cookie(appCookieName); err == nil {
 			token = c.Value
 		}
 	}
@@ -450,7 +476,7 @@ func (s *Server) serveNativeApp(w http.ResponseWriter, r *http.Request, ref, res
 			req.Header.Del("Authorization")
 			req.Header.Del("X-Bench-App-Ticket")
 			if ck := req.Header.Get("Cookie"); ck != "" {
-				if kept := withoutCookie(ck, appCookieName); kept != "" {
+				if kept := withoutBenchCookies(ck); kept != "" {
 					req.Header.Set("Cookie", kept)
 				} else {
 					req.Header.Del("Cookie")
@@ -481,6 +507,26 @@ func (s *Server) serveNativeApp(w http.ResponseWriter, r *http.Request, ref, res
 		ErrorHandler: route.proxyError,
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// appCookieFor is one App's ticket cookie. On a tailnet every App on the machine shares one
+// cookie jar (cookies ignore the port), so each App's ticket needs a name of its own.
+func appCookieFor(slug string) string { return appCookieName + "_" + slug }
+
+// withoutBenchCookies removes Bench's own cookies from a Cookie header: every App ticket and
+// Bench's login cookies (bench, aic), which a browser also sends to an App on another port of
+// the same machine name. The App's own cookies stay as they were.
+func withoutBenchCookies(header string) string {
+	parts := strings.Split(header, ";")
+	kept := parts[:0]
+	for _, p := range parts {
+		name := strings.TrimSpace(strings.SplitN(p, "=", 2)[0])
+		if name == "bench" || name == "aic" || name == appCookieName || strings.HasPrefix(name, appCookieName+"_") {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return strings.TrimSpace(strings.Join(kept, ";"))
 }
 
 // withoutCookie removes one cookie from a Cookie header and leaves the rest as they were.

@@ -33,6 +33,7 @@ import (
 // hub and the terminals, answering exactly as the Node server does.
 
 type Server struct {
+	appPorts   *appPorts // one HTTPS port per App on a tailnet (lab_app_ports.go)
 	Svc        *Service
 	Terms      *Terminals
 	Root       string
@@ -140,6 +141,13 @@ func NewServer(svc *Service, root string) *Server {
 	s := &Server{Svc: svc, Terms: NewTerminals(reap), Root: root, Port: port, Host: host, started: time.Now(),
 		webDir: filepath.Join(AppRoot, "web"), modulesDir: filepath.Join(AppRoot, "node_modules"), clients: map[*client]bool{}, deltas: map[string]*pendingDelta{},
 		pairFails: map[string]*pairFail{}, pathCache: map[string]pathEntry{}, reachCache: map[int]reachEntry{}, Done: make(chan struct{})}
+	s.appPorts = newAppPorts()
+	svc.Lab.SetAppOrigin(func(slug, requestHost string) (string, error) {
+		if !isTailnetHost(requestHost) {
+			return "", nil
+		}
+		return s.appPortOrigin(slug, requestHost)
+	})
 	s.Version = "2.0.0"
 	if pkg, ok := ParseJSON(readFile(AppRoot, "package.json")).(*Obj); ok && pkg.Str("version") != "" {
 		s.Version = pkg.Str("version")
@@ -2723,6 +2731,7 @@ func (s *Server) Listen() error {
 		fmt.Println("Other devices: run `bench share`, then pair from Settings or `bench pair`.")
 	}
 	s.Svc.Lab.Start()
+	s.reopenAppPorts()
 	go func() {
 		s.http.Serve(ln)
 	}()
@@ -2731,6 +2740,7 @@ func (s *Server) Listen() error {
 
 func (s *Server) Shutdown() {
 	s.closing.Do(func() {
+		s.closeAppPorts()
 		s.Svc.Shutdown()
 		s.Terms.KillAll()
 		s.hubMu.Lock()

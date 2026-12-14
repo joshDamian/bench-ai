@@ -171,7 +171,7 @@ func NewStore(root string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + labSchema + pauseSchema + operatorSchema + placementSchema + depsSchema + partRunSchema + pinsSchema); err != nil {
+	if _, err := db.Exec(schema + labSchema + pauseSchema + operatorSchema + placementSchema + depsSchema + partRunSchema + pinsSchema + appPortsSchema); err != nil {
 		return nil, err
 	}
 	// A pause can carry the System's Apps with it (lab_pause.go); older tables get the columns.

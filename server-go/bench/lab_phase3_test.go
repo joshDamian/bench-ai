@@ -686,7 +686,8 @@ open: { mode: embed, part: web }
 	}
 }
 
-func benchAppCookie() string { return appCookieName }
+// benchAppCookie is the demo App's own ticket cookie: each App has its own (lab_app_ports.go).
+func benchAppCookie() string { return appCookieFor("demo") }
 
 // --- the schema -----------------------------------------------------------------------------
 

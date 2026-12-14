@@ -122,6 +122,8 @@ type Registry struct {
 	appMu      sync.Mutex
 	appTickets map[string]*appTicket
 	publicHost string // the host an agent's App link should name, set by the server at start
+	// appOrigin gives an App its tailnet origin (lab_app_ports.go); "" when the host is not a tailnet name.
+	appOrigin func(slug, requestHost string) (string, error)
 
 	// Facts about the machine that many checks share, read at most once in a while.
 	tailnet    string

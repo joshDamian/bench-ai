@@ -112,7 +112,7 @@ open: { mode: embed, part: web }
 func (rig *tunnelRig) request(t *testing.T, method, path string, body io.Reader, cookie string) *http.Response {
 	t.Helper()
 	req, _ := http.NewRequest(method, rig.front.URL+path, body)
-	ck := benchAppCookie() + "=" + rig.ticket
+	ck := appCookieFor("far-desk") + "=" + rig.ticket
 	if cookie != "" {
 		ck = cookie + "; " + ck
 	}
@@ -238,7 +238,7 @@ func TestAnAppOnAWorkerOpensThroughTheTunnel(t *testing.T) {
 		seenMu.Lock()
 		cookie, host := seenCookie, seenHost
 		seenMu.Unlock()
-		if !strings.Contains(cookie, "app_session=abc") || strings.Contains(cookie, benchAppCookie()) {
+		if !strings.Contains(cookie, "app_session=abc") || strings.Contains(cookie, appCookieFor("far-desk")) {
 			t.Fatalf("the App saw cookies %q", cookie)
 		}
 		if host != rig.listen {
@@ -253,7 +253,7 @@ func TestAnAppOnAWorkerOpensThroughTheTunnel(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(rig.front.URL, "http")+"/socket", &websocket.DialOptions{
-			HTTPHeader: http.Header{"Cookie": {benchAppCookie() + "=" + rig.ticket}},
+			HTTPHeader: http.Header{"Cookie": {appCookieFor("far-desk") + "=" + rig.ticket}},
 		})
 		if err != nil {
 			t.Fatalf("dial: %v", err)
@@ -283,7 +283,7 @@ func TestAnAppOnAWorkerOpensThroughTheTunnel(t *testing.T) {
 			go func(i int) {
 				defer wg.Done()
 				req, _ := http.NewRequest("GET", fmt.Sprintf("%s/n/%d", rig.front.URL, i), nil)
-				req.Header.Set("Cookie", benchAppCookie()+"="+rig.ticket)
+				req.Header.Set("Cookie", appCookieFor("far-desk")+"="+rig.ticket)
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					errs <- err
@@ -396,7 +396,7 @@ func TestDroppingTheWorkerClosesItsTunnelsAndSaysSo(t *testing.T) {
 
 	// The App now shows a page that names the machine.
 	req, _ := http.NewRequest("GET", rig.front.URL+"/", nil)
-	req.Header.Set("Cookie", benchAppCookie()+"="+rig.ticket)
+	req.Header.Set("Cookie", appCookieFor("far-desk")+"="+rig.ticket)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	page, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -409,7 +409,7 @@ func TestDroppingTheWorkerClosesItsTunnelsAndSaysSo(t *testing.T) {
 	}
 	// A client that asks for JSON gets the same words and a code it can act on.
 	req, _ = http.NewRequest("GET", rig.front.URL+"/api/thing", nil)
-	req.Header.Set("Cookie", benchAppCookie()+"="+rig.ticket)
+	req.Header.Set("Cookie", appCookieFor("far-desk")+"="+rig.ticket)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
