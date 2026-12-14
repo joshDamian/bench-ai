@@ -211,7 +211,7 @@ func (r *Registry) placeOne(lp *livePart, prev *Obj, infos []*workerInfo, now ti
 		for _, w := range infos {
 			if strings.EqualFold(w.name, lp.on) {
 				if w.online && !w.runsParts {
-					lp.pinned = "Pinned to " + w.name + ", but its worker is too old to run parts. Update the worker there."
+					lp.pinned = "Pinned to " + w.name + ", but its worker is too old to run parts. Update it on that machine: get the latest Bench source, run \"go build -o ~/bin/bench-worker ./cmd/bench-worker\" in server-go, then restart the worker."
 					onServer()
 					return
 				}

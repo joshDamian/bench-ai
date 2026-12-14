@@ -25,7 +25,7 @@ import (
 )
 
 // Version is what the worker tells the server it runs.
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 // Config is one worker's settings.
 type Config struct {
