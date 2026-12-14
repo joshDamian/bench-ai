@@ -267,6 +267,8 @@ enum ServerMessage {
     case approval(Approval)
     case approvalDone(id: String, sessionId: String)
     case suggestion(sessionId: String, text: String)
+    /// The project list changed on the server (added, renamed, removed): read it again.
+    case projectsChanged
     case pong
 
     static func parse(_ data: Data) -> ServerMessage? {
@@ -292,6 +294,7 @@ enum ServerMessage {
         case "suggestion":
             guard let id = raw["session_id"].string else { return nil }
             return .suggestion(sessionId: id, text: raw["text"].string ?? "")
+        case "projects": return .projectsChanged
         case "pong": return .pong
         default: return nil
         }

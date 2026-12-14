@@ -58,6 +58,8 @@ final class TranscriptTests: XCTestCase {
         guard case .delta(let id, let text, let thinking)? = ServerMessage.parse(Data(#"{"type":"delta","session_id":"s1","text":"hi","thinking":true}"#.utf8)) else { return XCTFail() }
         XCTAssertEqual(id, "s1"); XCTAssertEqual(text, "hi"); XCTAssertTrue(thinking)
         XCTAssertNil(ServerMessage.parse(Data(#"{"type":"nope"}"#.utf8)))
+        // The project list changed on the server: the store reads it again.
+        guard case .projectsChanged? = ServerMessage.parse(Data(#"{"type":"projects"}"#.utf8)) else { return XCTFail("projects") }
     }
 }
 

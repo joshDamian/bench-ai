@@ -498,6 +498,8 @@ func (s *Server) wire() {
 	s.Svc.On("workers", func(any) { s.broadcast(O("type", "workers"), "") })
 	s.Svc.On("task", func(t any) { s.broadcast(O("type", "task", "task", t), "") })
 	s.Svc.On("git", func(p any) { s.broadcast(O("type", "git", "project_id", p), "") })
+	// The project list changed (added, removed, renamed): clients read it again.
+	s.Svc.On("projects", func(any) { s.broadcast(O("type", "projects"), "") })
 	s.Svc.On("devices", func(any) { s.broadcast(O("type", "devices"), "") })
 	s.Svc.On("job", func(p any) { s.broadcast(O("type", "job", "job", p), "") })
 	s.Svc.On("meeting", func(any) { s.broadcast(O("type", "meeting"), "") })
@@ -1034,7 +1036,9 @@ func (s *Server) routesInit() {
 		}
 		b := c.body.Clone()
 		b.Delete("routing")
-		return st.UpdateProject(c.params[0], b), nil
+		p := st.UpdateProject(c.params[0], b)
+		svc.Emit("projects", nil)
+		return p, nil
 	})
 	s.route("DELETE", "/api/projects/:id", func(c *ctxt) (any, error) { svc.RemoveProject(c.params[0]); return O("ok", true), nil })
 	s.route("GET", "/api/projects/:id/tree", func(c *ctxt) (any, error) {

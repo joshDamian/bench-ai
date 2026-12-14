@@ -46,6 +46,7 @@ fun parseServerMessage(text: String): ServerMessage? {
             "suggestion" -> ServerMessage.Suggestion(o["session_id"].str()!!, o["text"].str() ?: "")
             "commands" -> ServerMessage.Commands(o["session_id"].str()!!, j.decodeFromJsonElement(o["commands"] ?: JsonArray(emptyList())))
             "git" -> ServerMessage.Git(o["project_id"].str() ?: "")
+            "projects" -> ServerMessage.ProjectsChanged
             "pong" -> ServerMessage.Pong
             "devices" -> ServerMessage.DevicesChanged
             "meeting" -> ServerMessage.MeetingChanged

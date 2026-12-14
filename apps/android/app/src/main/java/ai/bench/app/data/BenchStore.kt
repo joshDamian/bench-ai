@@ -280,6 +280,7 @@ class BenchStore(val api: BenchApi, private val scope: CoroutineScope) {
             is ServerMessage.Delta, is ServerMessage.Suggestion, is ServerMessage.Commands -> _session.tryEmit(m)
             is ServerMessage.Git, ServerMessage.Pong -> Unit
             ServerMessage.DevicesChanged -> loadDevices()
+            ServerMessage.ProjectsChanged -> scope.launch { runCatching { api.state() }.onSuccess { s -> _state.update { it.copy(projects = s.projects) } } }
             ServerMessage.MeetingChanged -> loadMeeting()
         }
     }

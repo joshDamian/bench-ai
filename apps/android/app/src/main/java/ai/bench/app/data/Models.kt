@@ -457,6 +457,8 @@ sealed interface ServerMessage {
     data class Commands(val sessionId: String, val commands: List<SlashCommand>) : ServerMessage
     data class Git(val projectId: String) : ServerMessage
     data object Pong : ServerMessage
+    /** The project list changed on the server (added, renamed, removed): read it again. */
+    data object ProjectsChanged : ServerMessage
     /** A device linked, went offline, or changed what it shares or what waits on it. */
     data object DevicesChanged : ServerMessage
     /** A call started or stopped, or how freely it speaks changed. */

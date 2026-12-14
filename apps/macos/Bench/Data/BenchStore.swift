@@ -257,6 +257,8 @@ final class BenchStore {
             listeners.values.forEach { $0(m) }
         case .event, .delta, .suggestion:
             listeners.values.forEach { $0(m) }
+        case .projectsChanged:
+            Task { if let s = try? await api.state() { projects = s.projects } }
         case .pong:
             break
         }

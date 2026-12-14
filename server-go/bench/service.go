@@ -209,6 +209,8 @@ func (s *Service) AddProject(o *Obj) (*Obj, error) {
 	if ex := s.Store.ProjectByPath(top); ex != nil {
 		return ex, nil
 	}
+	// Every connected device reads the project list once, when it connects: tell them it changed.
+	defer s.Emit("projects", nil)
 	name := strings.TrimSpace(o.Str("name"))
 	if name == "" {
 		name = filepath.Base(top)
@@ -292,6 +294,7 @@ func (s *Service) RemoveProject(id string) {
 		s.Runtime.DropScratch(ss.Str("id"))
 	}
 	s.Store.DeleteProject(id)
+	s.Emit("projects", nil)
 }
 
 func (s *Service) Git(id string) (*Obj, error) {
