@@ -1227,28 +1227,43 @@ enum SpecRules {
     static let runtimeForms = ["CLAUDE_CONFIG_DIR", "/login", "run claude", "~/", ".json", ".log", ".yaml", "changed ",
                                "answered 200", "http://", "https://", "state/", "undefined", "null", "NaN", "Optional("]
 
+    // The patterns are compiled once, and each distinct text is checked once: the exhaustive
+    // state walks check the same few hundred texts in thousands of states, and compiling a
+    // pattern per term per text made the Mac tests take minutes (2026-12-14).
+    private static let r1Patterns: [(String, NSRegularExpression)] = banned.map { term in
+        (term, try! NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: term) + "\\b"))
+    }
+    private static let r2Patterns: [(NSRegularExpression, String)] = [
+        ("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/", "path"),
+        ("\\b[\\w-]+\\.(log|json|yaml|yml|md|py|txt|sh|swift|go)\\b", "file"),
+        ("\\b[a-z]+_[a-z_]+\\b", "key"),
+        ("\\b\\d+ of \\d+\\b", "raw count"),
+        ("\\b[0-9a-f]{12,40}\\b", "id"),
+        ("[{}]", "json"),
+        ("\\bpid\\b", "pid"),
+    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+    private static let memoLock = NSLock()
+    private static var r1Memo: [String: String?] = [:]
+    private static var r2Memo: [String: String?] = [:]
+
+    private static func found(_ re: NSRegularExpression, in text: String) -> Bool {
+        re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     static func r1(_ text: String) -> String? {
+        memoLock.lock(); if let hit = r1Memo[text] { memoLock.unlock(); return hit }; memoLock.unlock()
         let lower = text.lowercased()
-        for term in banned {
-            let pattern = "\\b" + NSRegularExpression.escapedPattern(for: term) + "\\b"
-            if lower.range(of: pattern, options: .regularExpression) != nil { return term }
-        }
-        return nil
+        let result = r1Patterns.first { found($0.1, in: lower) }?.0
+        memoLock.lock(); if r1Memo.count > 20_000 { r1Memo.removeAll() }; r1Memo[text] = .some(result); memoLock.unlock()
+        return result
     }
 
     /// R2: raw fields: paths, file names, keys, counts "N of M", ids, JSON.
     static func r2(_ text: String) -> String? {
-        let checks: [(String, String)] = [
-            ("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/", "path"),
-            ("\\b[\\w-]+\\.(log|json|yaml|yml|md|py|txt|sh|swift|go)\\b", "file"),
-            ("\\b[a-z]+_[a-z_]+\\b", "key"),
-            ("\\b\\d+ of \\d+\\b", "raw count"),
-            ("\\b[0-9a-f]{12,40}\\b", "id"),
-            ("[{}]", "json"),
-            ("\\bpid\\b", "pid"),
-        ]
-        for (p, what) in checks where text.range(of: p, options: .regularExpression) != nil { return what }
-        return nil
+        memoLock.lock(); if let hit = r2Memo[text] { memoLock.unlock(); return hit }; memoLock.unlock()
+        let result = r2Patterns.first { found($0.0, in: text) }?.1
+        memoLock.lock(); if r2Memo.count > 20_000 { r2Memo.removeAll() }; r2Memo[text] = .some(result); memoLock.unlock()
+        return result
     }
 
     private static let stop: Set<String> = ["the", "a", "an", "it", "its", "is", "are", "was", "of", "to", "in", "on", "and", "for", "with", "at", "by", "you", "your"]

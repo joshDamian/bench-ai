@@ -1092,9 +1092,22 @@ enum LabDate {
 
     static func iso(_ date: Date) -> String { plain.string(from: date) }
 
+    // Parsing goes through ICU and is slow; the same timestamps are read again and again (every
+    // render, every state a spec test walks), so each distinct string is parsed once.
+    private static let parsedLock = NSLock()
+    private static var parsed: [String: Date?] = [:]
+
     static func parse(_ iso: String?) -> Date? {
         guard let iso, !iso.isEmpty else { return nil }
-        return fractional.date(from: iso) ?? plain.date(from: iso)
+        parsedLock.lock()
+        if let hit = parsed[iso] { parsedLock.unlock(); return hit }
+        parsedLock.unlock()
+        let d = fractional.date(from: iso) ?? plain.date(from: iso)
+        parsedLock.lock()
+        if parsed.count > 20_000 { parsed.removeAll() }
+        parsed[iso] = .some(d)
+        parsedLock.unlock()
+        return d
     }
 
     static let weekdayDayMonth: DateFormatter = {
