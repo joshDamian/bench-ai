@@ -243,25 +243,23 @@ struct ProjectPulse {
     @MainActor
     static func of(_ p: Project, store: BenchStore) -> ProjectPulse {
         let tasks = store.tasks.filter { $0.project_id == p.id && $0.state == "active" }
-        let sessions = store.sessions.filter { $0.project_id == p.id && $0.archived_at == nil }
+        // As the phone counts them: a conversation that belongs to an automation is not the code's work.
+        let sessions = store.sessions.filter { $0.project_id == p.id && $0.archived_at == nil && $0.unit_id == nil }
         let failed = tasks.filter { $0.check_status == "failed" }.count
         let review = tasks.filter { $0.check_status == "passed" }.count
         let asking = sessions.filter { Mark.of($0, store: store) == .needs }.count
         let running = sessions.filter { $0.status == "running" }.count
-        var bits: [String] = []
-        if running > 0 { bits.append("\(running) running") }
-        if failed > 0 { bits.append("\(failed) check\(failed == 1 ? "" : "s") failed") }
-        if review > 0 { bits.append("\(review) wait\(review == 1 ? "s" : "") for your review") }
-        if asking > 0 { bits.append("\(asking) asking you") }
-        if bits.isEmpty {
-            let open = tasks.count
-            return ProjectPulse(line: open == 0 ? "Nothing in flight." : "\(open) open task\(open == 1 ? "" : "s"), all quiet.", state: nil, rank: 3)
-        }
-        let joined = bits.joined(separator: ", ")
-        let line = joined.prefix(1).uppercased() + String(joined.dropFirst()) + "."
+        // The phone's words for a project (HomeCode, projectLine on Android), so All code reads the same.
+        let line: String
+        if failed > 0 { line = failed == 1 ? "1 change fails its checks" : "\(failed) changes fail their checks" }
+        else if review > 0 { line = review == 1 ? "1 change waits for your review" : "\(review) changes wait for your review" }
+        else if running > 0 { line = "Bench is changing it now" }
+        else if !tasks.isEmpty { line = tasks.count == 1 ? "1 change in progress" : "\(tasks.count) changes in progress" }
+        else { line = "No changes in progress" }
         if failed > 0 { return ProjectPulse(line: line, state: "broken", rank: 0) }
         if review > 0 || asking > 0 { return ProjectPulse(line: line, state: "at_risk", rank: 1) }
-        return ProjectPulse(line: line, state: "kept", rank: 2)
+        if running > 0 || !tasks.isEmpty { return ProjectPulse(line: line, state: "kept", rank: 2) }
+        return ProjectPulse(line: line, state: nil, rank: 3)
     }
 }
 

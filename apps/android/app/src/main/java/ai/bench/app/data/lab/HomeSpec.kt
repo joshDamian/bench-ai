@@ -381,7 +381,8 @@ fun appsSpec(units: List<LabUnit>): Spec {
     val out = page("apps", "Apps")
     val apps = units.filter { it.isApp && !it.isDraft && !it.isArchived }.sortedBy { it.name.lowercase() }
     if (apps.isEmpty()) out += SpecElement(Role.Empty, text = "No apps yet", fact = "apps:none", tone = Tone.Muted)
-    apps.forEach { out += appElement(it, units, "apps") }
+    // The same line as Home's rows (what it belongs to); a paused App says its pause there instead.
+    apps.forEach { a -> out += appElement(a, units, "apps").let { e -> e.copy(detail = e.detail.ifBlank { appBelongs(a, units) }) } }
     return Spec("apps", out)
 }
 

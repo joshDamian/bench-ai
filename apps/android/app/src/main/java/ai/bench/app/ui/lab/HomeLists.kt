@@ -70,8 +70,7 @@ fun NeedsView(store: BenchStore, lab: LabStore, onBack: () -> Unit, onUnit: (Str
     }
 }
 
-/** Apps, in full: every App by name, as tiles that wrap. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** Apps, in full: every App by name, as the same rows Home uses (option D), each with its own pause line. */
 @Composable
 fun AppsView(lab: LabStore, onBack: () -> Unit, onApp: (String) -> Unit) {
     val units by lab.units.collectAsState()
@@ -79,11 +78,13 @@ fun AppsView(lab: LabStore, onBack: () -> Unit, onApp: (String) -> Unit) {
     DetailPage(spec.first(Role.Back)!!.text, spec.first(Role.Name)!!.text, onBack = onBack) {
         val apps = spec.of(Role.App)
         if (apps.isEmpty()) Text(spec.first(Role.Empty)?.text.orEmpty(), fontSize = Type.md, color = Bench.colors.muted, modifier = Modifier.padding(horizontal = Space.s20, vertical = Space.s20))
-        else androidx.compose.foundation.layout.FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = Space.s20, vertical = Space.s20).testTag("apps.all"),
-            horizontalArrangement = Arrangement.spacedBy(Space.s14), verticalArrangement = Arrangement.spacedBy(Space.s20),
-        ) {
-            apps.forEach { a -> AppTile(a) { AppOpened.shared.opened(a.target); onApp(a.target) } }
+        else Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md).testTag("apps.all")) {
+            InsetGroup {
+                apps.forEachIndexed { k, a ->
+                    if (k > 0) RowDivider()
+                    AppRow(a) { AppOpened.shared.opened(a.target); onApp(a.target) }
+                }
+            }
         }
     }
 }

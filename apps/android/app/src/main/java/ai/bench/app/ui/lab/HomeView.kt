@@ -328,7 +328,7 @@ private fun HomeApps(title: String, items: List<SpecElement>, act: (SpecElement)
 
 /** One App on Home: its 32pt icon (the pause mark on it when a pause reaches it), its name, what it belongs to, the pin mark, a chevron. */
 @Composable
-private fun AppRow(a: SpecElement, onClick: () -> Unit) {
+internal fun AppRow(a: SpecElement, onClick: () -> Unit) {
     val c = Bench.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = Size.row).clickable(onClick = onClick).padding(start = Space.lg, end = Space.s14, top = Space.md, bottom = Space.md).testTag("home.app"),
@@ -352,29 +352,6 @@ private fun AppRow(a: SpecElement, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(Space.sm))
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = c.dotIdle, modifier = Modifier.size(Size.icon))
-    }
-}
-
-/** One App on Home or in the Apps view: its icon, name and pause line. */
-@Composable
-internal fun AppTile(a: SpecElement, onClick: () -> Unit) {
-    val c = Bench.colors
-    Column(
-        Modifier.width(Size.appIconLabel).clip(RoundedCornerShape(Bench.spec.radius.dp)).clickable(onClick = onClick).padding(vertical = Space.xxs),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // An App whose automation is paused carries the pause mark on its icon; one stopped
-        // with it is quieter, icon and name faded (Design-brief.md, "View: Home").
-        Box {
-            Box(Modifier.alpha(if (a.quiet) Tint.quiet else 1f)) { AppIcon(a.text, a.tint, Size.appIcon) }
-            if (a.tone == Tone.Paused) Box(Modifier.align(Alignment.TopEnd).offset(x = Space.xs, y = -Space.xs).clip(CircleShape).background(c.bg).padding(Space.hair)) {
-                Glyph(Tone.Paused, Size.iconXs)
-            }
-        }
-        Text(a.text, fontSize = Type.sm, lineHeight = Leading.sm, fontWeight = weightOf(a.type), color = if (a.quiet) c.muted else c.text, textAlign = TextAlign.Center, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s6 + Space.hair))
-        if (a.detail.isNotBlank()) Text(a.detail, fontSize = Type.xs, lineHeight = Leading.sm, color = c.muted, textAlign = TextAlign.Center, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.xxs).testTag("home.app.pause"))
     }
 }
 

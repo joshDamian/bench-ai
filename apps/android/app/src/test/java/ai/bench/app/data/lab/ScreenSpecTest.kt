@@ -333,7 +333,7 @@ class ScreenSpecTest {
                     assertTrue("$w: no pause line on Home", spec.words.none { it == "Meme hunter is paused" || it.startsWith("Paused with") })
                 }
                 when {
-                    !k.paused -> { assertEquals(w, "", tile.detail); assertEquals(w, Tone.Plain, tile.tone); assertFalse(w, tile.quiet) }
+                    !k.paused -> { assertEquals("$w: what it belongs to, as on Home", "Meme hunter", tile.detail); assertEquals(w, Tone.Plain, tile.tone); assertFalse(w, tile.quiet) }
                     k.stop -> { assertEquals(w, "Paused with Meme hunter", tile.detail); assertEquals(w, Tone.Paused, tile.tone); assertTrue(w, tile.quiet) }
                     else -> { assertEquals(w, "Meme hunter is paused", tile.detail); assertEquals(w, Tone.Paused, tile.tone); assertFalse(w, tile.quiet) }
                 }
