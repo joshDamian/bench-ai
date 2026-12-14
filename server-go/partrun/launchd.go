@@ -74,6 +74,11 @@ func LaunchdLogPath(home string, s *Spec) string {
 }
 
 func (l *Launchd) Apply(ctx context.Context, s *Spec) State {
+	if localRoot(s) == "" && s.Root != "" {
+		c := *s
+		c.Root = ""
+		s = &c
+	}
 	body, err := Plist(s, l.Home, l.Path)
 	if err != nil {
 		return st("unknown", err.Error(), 0)
@@ -199,6 +204,8 @@ func (l *Launchd) status(ctx context.Context, s *Spec) State {
 		got = st("done", "Finished with exit code 0.", 0)
 	case s.Kind == "job" && last != nil:
 		got = st("failed", "Exited with code "+strconv.Itoa(*last)+".", 0)
+	case s.Kind == "schedule" && pid == 0 && last != nil && *last != 0:
+		got = st("failed", "The last run exited with code "+strconv.Itoa(*last)+"; launchd could not run it.", 0)
 	case s.Kind == "schedule":
 		detail := "launchd holds the schedule."
 		if pid != 0 {
@@ -389,4 +396,16 @@ func expand(in []map[string]int, key string, values []int) []map[string]int {
 		}
 	}
 	return out
+}
+
+// localRoot is the unit's folder when it exists on this machine, else "". A part sent to a
+// worker carries the server's path, which the worker's machine usually does not have.
+func localRoot(s *Spec) string {
+	if s.Root == "" {
+		return ""
+	}
+	if fi, err := os.Stat(s.Root); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return s.Root
 }

@@ -231,3 +231,21 @@ func TestLaunchdJobPastItsTimeoutIsStoppedAndFails(t *testing.T) {
 		t.Fatalf("a new run %+v", st)
 	}
 }
+
+// A part sent to a worker carries the server's folder. When that folder is not on this
+// machine, the plist leaves WorkingDirectory out, or launchd fails with exit 78.
+func TestLaunchdSkipsAFolderThatIsNotOnThisMachine(t *testing.T) {
+	home := t.TempDir()
+	fake := &fakeLaunchctl{loaded: map[string]bool{}, print: "gui/501/bench.u.ping = {\n\tstate = not running\n\tlast exit code = 0\n}\n"}
+	l := &Launchd{Home: home, UID: 501, Ctl: fake, Path: "/usr/bin:/bin"}
+	s := &Spec{Slug: "u", Name: "ping", Kind: "schedule", Run: "true", Every: "5m", Root: "/home/dev/not-here"}
+	l.Apply(context.Background(), s)
+	body, err := os.ReadFile(l.PlistPath(s))
+	if err != nil || strings.Contains(string(body), "WorkingDirectory") {
+		t.Fatalf("plist should have no WorkingDirectory: %v\n%s", err, body)
+	}
+	fake.print = "gui/501/bench.u.ping = {\n\tstate = not running\n\tlast exit code = 78\n}\n"
+	if got := l.Status(context.Background(), s); got.Status != "failed" {
+		t.Fatalf("a schedule that last exited 78 is %+v", got)
+	}
+}

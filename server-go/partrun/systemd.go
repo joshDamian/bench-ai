@@ -27,13 +27,15 @@ func (Systemd) Apply(ctx context.Context, s *Spec) State {
 	args := []string{
 		"--user",
 		"--unit=" + name,
-		"--working-directory=" + s.Root,
 		"--property=Restart=" + systemdRestart(s.Restart),
 		"--property=RestartSec=5s",
 		// Never give up: a service that crashes for an hour must still be there when its cause
 		// is fixed.
 		"--property=StartLimitIntervalSec=0",
 		"--property=TimeoutStopSec=15s",
+	}
+	if dir := localRoot(s); dir != "" {
+		args = append(args, "--working-directory="+dir)
 	}
 	for _, k := range sortedKeys(s.Env) {
 		args = append(args, "--setenv="+k+"="+s.Env[k])
@@ -42,8 +44,11 @@ func (Systemd) Apply(ctx context.Context, s *Spec) State {
 		// One run, never restarted. RemainAfterExit keeps a run that ended well as
 		// active (exited), and without --collect a failed run stays failed, so how the job
 		// ended can still be read after Bench restarts.
-		args = []string{"--user", "--unit=" + name, "--working-directory=" + s.Root,
+		args = []string{"--user", "--unit=" + name,
 			"--property=Restart=no", "--property=RemainAfterExit=yes", "--property=TimeoutStopSec=15s"}
+		if dir := localRoot(s); dir != "" {
+			args = append(args, "--working-directory="+dir)
+		}
 		for _, k := range sortedKeys(s.Env) {
 			args = append(args, "--setenv="+k+"="+s.Env[k])
 		}
